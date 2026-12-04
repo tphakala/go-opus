@@ -30,8 +30,9 @@ import (
 //     the pool's whole job is to keep per-clip allocation flat.
 //   - DecodeStream: NewDecoder + WriteTo over a whole stream.
 //   - Seek: one SeekToSample or SeekToSampleExact plus a 20 ms Read on a built index,
-//     over three page layouts (5 s, 1.7 s and 30.6 s pages). The page span is what a
-//     seek can decode and discard, so it is reported as page_s next to the time.
+//     over three page layouts (5 s, 1.7 s and 30.6 s pages). The page span bounds what
+//     a SeekToSample can decode and discard beyond its pre-roll, so it is reported as
+//     page_s next to the time.
 //
 // Run them with
 //
@@ -227,8 +228,8 @@ func BenchmarkDecodeStreamPooled(b *testing.B) {
 
 // pageSeconds returns the longest stretch of audio one page of stream covers: the
 // largest step between the granule positions of consecutive pages that carry one,
-// starting from the header pages' granule 0, in seconds. A seek decodes and discards
-// at most about this much beyond its landing.
+// starting from the header pages' granule 0, in seconds. A SeekToSample decodes and
+// discards at most about this much beyond the seekPreRoll samples before its target.
 func pageSeconds(b *testing.B, stream []byte) float64 {
 	b.Helper()
 	_, grans, _ := pageMetaOf(b, stream)
@@ -246,8 +247,7 @@ func pageSeconds(b *testing.B, stream []byte) float64 {
 // BenchmarkSeek measures one seek plus a 20 ms Read on a decoder whose index is
 // already built, over the three page layouts this package's encoder writes:
 //
-//   - mono/20ms/64k: packets under 255 bytes, one lacing value each; pages of 5.00 s
-//     (page_s).
+//   - mono/20ms/64k: pages of 5.00 s (page_s).
 //   - stereo/20ms/256k: packets of several lacing values, so a page holds fewer
 //     packets; pages of 1.66 s.
 //   - mono/120ms/16k-cbr: 240-byte packets of 120 ms, one lacing value each, so a
@@ -255,8 +255,8 @@ func pageSeconds(b *testing.B, stream []byte) float64 {
 //     the worst landing cost.
 //
 // Each op is the seek and a Read; the Read moves the decoder past the target so the
-// next SeekToSampleExact restarts instead of returning at once (the in-sequence
-// branch at seek.go:370). The sub-benchmarks:
+// next SeekToSampleExact restarts instead of returning at once (the d.inSequence
+// branch of SeekToSampleExact). The sub-benchmarks:
 //
 //   - landing: SeekToSample to two thirds of the stream, which rebuilds the codec
 //     from a landing page and decodes seekPreRoll samples plus up to a page.
@@ -265,8 +265,8 @@ func pageSeconds(b *testing.B, stream []byte) float64 {
 //     first audio page.
 //   - exact: SeekToSampleExact to the middle, a restart and a linear decode.
 //
-// page_s is the longest page in seconds of audio. allocs/op is expected to be 0 for
-// all three (decoder_alloc_test.go asserts it).
+// page_s is the longest page in seconds of audio. allocs/op was 0 on all nine
+// sub-benchmarks in a -benchmem run.
 func BenchmarkSeek(b *testing.B) {
 	layouts := []struct {
 		name    string
