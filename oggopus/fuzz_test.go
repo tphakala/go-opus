@@ -216,9 +216,10 @@ func oversizedPacketSeed(f *testing.F) []byte {
 
 // pageGapSeed returns a stream with the page that ends the first audio packet and
 // starts the second removed, so the page after it continues a packet whose start
-// is gone. The reader checks each page's CRC (page.go:237-239), so a mutation can
-// open a sequence gap only by deleting a whole page; this seed starts the fuzzer on
-// that path.
+// is gone. The CRC covers a page's sequence number and the reader checks it
+// (page.go:171-174), so a mutation cannot renumber a page; a gap opens only when a
+// whole page is removed, repeated or moved. This seed removes one, so the fuzzer
+// starts on the gap path.
 func pageGapSeed(f *testing.F) []byte {
 	f.Helper()
 	pk := filled(600) // lacing values 255, 255, 90
