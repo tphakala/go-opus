@@ -64,7 +64,8 @@ Chosen over approach (b) (autotools/CMake static lib): it is the most
 self-contained for CI. The only build dependency is a C compiler with
 `CGO_ENABLED=1`; no autotools, no meson, no prebuilt library. The CI `reftest`
 job checks out submodules recursively and runs
-`go test -tags refc ./internal/reftest/...` directly.
+`go test -tags refc ./internal/reftest/... ./oggopus/` directly (`./oggopus/`
+holds a `refc`-tagged test that uses this oracle).
 
 ### Why one wrapper per source (not an amalgamation)
 
@@ -178,8 +179,8 @@ oracle is fixed-point).
 ## Running
 
 ```
-CGO_ENABLED=1 go test -tags refc ./internal/reftest/...   # what CI runs (amd64 + arm64)
-task reftest                                              # same, via Taskfile
+CGO_ENABLED=1 go test -tags refc ./internal/reftest/... ./oggopus/   # what CI runs (amd64 + arm64)
+task reftest                                                         # same, via Taskfile
 ```
 
 The pure-Go module is unaffected:

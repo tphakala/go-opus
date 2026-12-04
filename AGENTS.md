@@ -4,7 +4,7 @@ Orientation for coding agents and automated reviewers working on this repository
 
 ## What this is
 
-`github.com/tphakala/go-opus` is a pure-Go Opus codec (RFC 6716), a transliteration of libopus v1.6.1 built as `FIXED_POINT + DISABLE_FLOAT_API`. It is the Opus member of a family with go-wav, go-flac, go-aac and go-m4a, and it presents the same API shape as them (`pcm` facade, `NewX` plus `Reset`, flat `Config`, one-shot helpers). It aims to:
+`github.com/tphakala/go-opus` is a pure-Go Opus codec (RFC 6716), a transliteration of libopus v1.6.1 built as `FIXED_POINT + DISABLE_FLOAT_API`. It is the Opus member of a family with go-wav, go-flac, go-aac, go-m4a and go-mp3, and it presents the same API shape as them (`pcm` facade, `NewX` plus `Reset`, flat `Config`, one-shot helpers). It aims to:
 
 1. **Build anywhere Go builds.** No cgo in the published module. The runtime dependency is `github.com/tphakala/simd` (assembly plus pure-Go fallback, also cgo-free) with its indirect `golang.org/x/sys`. `go-ruleguard/dsl` is lint-only behind a build tag.
 2. **Be bit-exact with libopus.** Every ported layer, and the encoder's whole packets, are asserted byte-identical to the pinned C reference. The decoder passes all 12 RFC 6716 / RFC 8251 test vectors. Bit-exactness is the correctness contract of the internal codec packages.
@@ -25,7 +25,7 @@ Packages:
 | `internal/packet` | TOC, frame codes 0-3, self-delimited framing, padding, repacketizer |
 | `internal/opuscompare` | Go port of `opus_compare.c`, the RFC conformance comparator |
 | `internal/reftest` | cgo differential harness against pinned libopus (build tag `refc`, test-only) |
-| `internal/opustest` | Synthetic SILK and hybrid packet generator for tests (the encoder is CELT-only); imported only by `_test.go` files |
+| `internal/opustest` | Synthetic SILK and hybrid packet generator for tests (the encoder is CELT-only) and the shared heap-allocation counter (`MallocsUntilZero`); imported only by `_test.go` files |
 | `internal/wav` | Minimal 16-bit PCM WAV reader for the CLIs |
 | `cmd/goopusdec`, `cmd/wav2opus`, `cmd/gentables` | Decoder CLI, encoder CLI and benchmark side, table generator |
 | `rules`, `tools` | gocritic ruleguard matchers (build tag `ruleguard`, lint-only); pinned tool dependencies |
@@ -78,10 +78,10 @@ testdata/        README.md, vectors.sha256 (payloads are fetched, not committed)
 
 - **Regression tests.** New behaviour gets a test; a bug fix gets a regression test that fails before the fix. A test must be able to fail: break the line it pins and confirm.
 - **Conformance.** `opus/conformance_test.go` decodes the RFC 6716 / RFC 8251 vectors and skips without them. `task vectors` (`scripts/fetch-vectors.sh`) fetches them and verifies sha256 against `testdata/vectors.sha256`; the payloads are never committed.
-- **Differential gate.** `task reftest` (`go test -tags refc ./internal/reftest/...`) builds the pinned libopus oracle (needs the submodule and a C compiler) and asserts bit-exactness layer by layer and for whole encoder packets. CI runs it on amd64 and arm64, plus a nightly full-length tier (`gate-long`).
+- **Differential gate.** `task reftest` (`go test -tags refc ./internal/reftest/... ./oggopus/`, the second package holds the only `refc` test outside `internal/reftest`) builds the pinned libopus oracle (needs the submodule and a C compiler) and asserts bit-exactness layer by layer and for whole encoder packets. CI runs it on amd64 and arm64, plus a nightly full-length tier (`gate-long`).
 - **SIMD parity.** `*_simd_test.go` compare each dispatcher with its scalar reference over exhaustive lengths and adversarial patterns. The `forcego` CI job sets `SIMD_DISABLE=all` to exercise the pure-Go fallback; the `dispatchcount` tag proves the dispatchers actually reach the vector kernels (a green parity suite alone cannot tell).
 - **Poison harness.** `task test:poison` (`-tags poison`) stamps reused scratch memory to catch a read-before-write.
-- **Fuzzing.** CI smoke-runs `FuzzParsePacket` (`internal/packet`), `FuzzDecode` (`opus`), `FuzzReadPage`, `FuzzParseOpusHead`, `FuzzParseOpusTags`, `FuzzContainerReader` (`oggopus`) and the celt SIMD differentials `FuzzXcorrKernel`, `FuzzCombFilterConst`, `FuzzHaar1`, `FuzzBandGainRequant`. A `-fuzz` pattern that matches nothing passes without running, so run a new target in the package that defines it. Crashers are committed under `testdata/fuzz` as regression seeds.
+- **Fuzzing.** CI smoke-runs `FuzzParsePacket` (`internal/packet`), `FuzzDecode` and `FuzzMultistreamDecode` (`opus`), `FuzzReadPage`, `FuzzParseOpusHead`, `FuzzParseOpusTags`, `FuzzContainerReader` and `FuzzDecoderSeek` (`oggopus`) and the celt SIMD differentials `FuzzXcorrKernel`, `FuzzCombFilterConst`, `FuzzHaar1`, `FuzzBandGainRequant`, `FuzzSpreadingHist`, `FuzzCeltInnerProd`, `FuzzCeltMaxabs32`, `FuzzCeltMaxabs16`. A `-fuzz` pattern that matches nothing passes without running, so run a new target in the package that defines it. Crashers are committed under `testdata/fuzz` as regression seeds.
 - **Benchmarks.** `task bench`; allocation counts matter on the hot paths. The Go-versus-C comparison lives in `internal/reftest/oracle` (`-tags refc`).
 
 ## Commands

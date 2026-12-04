@@ -1,7 +1,9 @@
 // Package pcm is the uniform <module>/pcm PCM codec facade for go-opus, matching
-// github.com/tphakala/go-flac/pcm and github.com/tphakala/go-aac/pcm so the three
-// codec libraries present the same import path and the same API shape. A consumer
-// that wraps all three behind one interface swaps only the import path.
+// github.com/tphakala/go-flac/pcm, github.com/tphakala/go-aac/pcm and
+// github.com/tphakala/go-mp3/pcm so the four codec libraries present the same
+// import path and the same API shape, and a consumer can wrap all four behind one
+// interface. What a Config accepts stays specific to each codec: the supported
+// sample rates differ, for one.
 //
 // It is a thin facade over the oggopus package: interleaved little-endian int16
 // PCM goes in, an RFC 7845 Ogg Opus stream comes out, and back. Every type here
@@ -11,8 +13,8 @@
 // documentation (the Ogg pages and the OpusHead details) lives in oggopus; this
 // package only re-presents the codec under the shared name.
 //
-// The package name deliberately collides with go-flac/pcm and go-aac/pcm. Import
-// it under an alias when using more than one:
+// The package name deliberately collides with go-flac/pcm, go-aac/pcm and
+// go-mp3/pcm. Import it under an alias when using more than one:
 //
 //	import opuspcm "github.com/tphakala/go-opus/pcm"
 //
@@ -34,10 +36,10 @@
 //
 // When the source is an io.ReadSeeker, Decoder.Length reports the exact number of
 // per-channel samples the stream decodes to and Decoder.SeekToSample repositions
-// the decoder at a sample index, the same shape as go-flac's and go-mp3's pcm
-// decoders. SeekToSample lands on the exact sample and is fast, but the audio
-// after it can differ slightly from sequential decoding; Decoder.SeekToSampleExact
-// gives output identical to sequential decoding, at a cost linear in the distance
-// it decodes. Other sources return ErrSeekUnsupported from all three and decode
-// sequentially as before.
+// the decoder at a sample index. SeekToSample has the same signature as in
+// go-flac's and go-mp3's pcm decoders. It lands on the exact sample and is fast,
+// but the audio after it can differ slightly from sequential decoding;
+// Decoder.SeekToSampleExact gives output identical to sequential decoding, at a
+// cost linear in the distance it decodes. Other sources return ErrSeekUnsupported
+// from all three and decode sequentially as before.
 package pcm

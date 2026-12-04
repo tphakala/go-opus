@@ -278,33 +278,6 @@ func TestDecoderResetReusesCodecAllocs(t *testing.T) {
 	}
 }
 
-// mallocsUntilZero runs prepare and then the measured function it returns, up to
-// three times, and returns the exact number of heap allocations the measured
-// function made in each attempt. It stops at the first attempt that allocates
-// nothing. A decoder allocation is deterministic on a fresh decoder and repeats in
-// every attempt, while the runtime occasionally attributes a stray malloc to the
-// window, so one clean attempt is the pass condition. The two GCs empty any
-// sync.Pool, so a retry cannot pass on what an earlier attempt allocated.
-func mallocsUntilZero(prepare func() (measured func())) []uint64 {
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	var counts []uint64
-	var ms runtime.MemStats
-	for range 3 {
-		runtime.GC()
-		runtime.GC()
-		measured := prepare()
-		runtime.ReadMemStats(&ms)
-		before := ms.Mallocs
-		measured()
-		runtime.ReadMemStats(&ms)
-		counts = append(counts, ms.Mallocs-before)
-		if ms.Mallocs == before {
-			break
-		}
-	}
-	return counts
-}
-
 // allocNoise returns n frames of uniform noise of the given peak amplitude.
 func allocNoise(r *rand.Rand, n, ch int, amp float64) []int16 {
 	pcm := make([]int16, n*ch)
@@ -487,7 +460,7 @@ func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 				requireSeekShape(t, row.stream, row.seekTo, row.landing)
 			}
 			var readErr error
-			counts := mallocsUntilZero(func() func() {
+			counts := opustest.MallocsUntilZero(func() func() {
 				first := row.stream
 				if row.before != nil {
 					first = row.before
