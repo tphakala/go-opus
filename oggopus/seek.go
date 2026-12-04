@@ -231,7 +231,10 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // below the initial granule position plus the pre-skip, or whose granule positions
 // overflow the sample count. A stream that starts at a nonzero granule position
 // (cropped or joined, RFC 7845 section 4.5) is supported: sample indexes count from
-// the first sample after the pre-skip, whatever the first granule position. A
+// the first sample after the pre-skip. A first audio page that section 4.5 forbids
+// (a packet completes on it but it has no granule position, or its granule position
+// is below its samples without the end-of-stream flag) returns an error that does
+// not wrap ErrSeekUnsupported; the Decoder stays usable for sequential decoding. A
 // zero-value Decoder returns an error.
 //
 // The first call finds the last page of the stream with a CRC-verified backward

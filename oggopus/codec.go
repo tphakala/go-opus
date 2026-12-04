@@ -272,8 +272,8 @@ func frameDecoderFor(prev frameDecoder, head opusHead) (frameDecoder, error) {
 
 // packetSamples48k reports how many samples per channel at 48 kHz the Opus packet
 // pkt decodes to, from its TOC byte alone. For a multistream packet it reads the
-// first sub-packet, whose duration is shared by every sub-stream. The container
-// uses it to check a stream's first granule without decoding.
+// first sub-packet, whose duration is shared by every sub-stream. The seek index
+// uses it to measure a stream without decoding.
 func packetSamples48k(pkt []byte) (int, error) {
 	n, err := opus.PacketDuration(pkt)
 	if err != nil {
@@ -299,7 +299,7 @@ const (
 // g0 = granule - sum, in [0, MaxInt64] because granule >= sum >= 0. sum cannot
 // overflow: a page completes at most maxPageSegments (255) packets of at most 5760
 // samples each (internal/packet/parse.go:367). A granule below sum is an
-// end-trimmed single page when eos is set (g0 = 0) and invalid otherwise. g0 is 0
+// end-trimmed page when eos is set (g0 = 0) and invalid otherwise. g0 is 0
 // whenever fault is not initOK. It does not allocate, on any path: the duration
 // check returns sentinel errors (internal/packet/parse.go:361-371,
 // internal/packet/errors.go:18-22), so callers that need the cause rebuild it.
