@@ -228,10 +228,11 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // Seek works, including Seek relative to the end; otherwise it returns an error
 // wrapping ErrSeekUnsupported. It also returns ErrSeekUnsupported for a stream
 // with audio data on the OpusTags page and for one whose final granule position is
-// below the initial granule position plus the pre-skip. A stream that starts at a
-// nonzero granule position (cropped or joined, RFC 7845 section 4.5) is supported:
-// sample indexes count from the first sample after the pre-skip, whatever the first
-// granule position. A zero-value Decoder returns an error.
+// below the initial granule position plus the pre-skip, or whose granule positions
+// overflow the sample count. A stream that starts at a nonzero granule position
+// (cropped or joined, RFC 7845 section 4.5) is supported: sample indexes count from
+// the first sample after the pre-skip, whatever the first granule position. A
+// zero-value Decoder returns an error.
 //
 // The first call finds the last page of the stream with a CRC-verified backward
 // scan, through the source directly: the read position is restored afterwards (a failed restore is latched as described for SeekToSample), so

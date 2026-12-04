@@ -849,8 +849,9 @@ func TestSeekSourceWithPriorOffset(t *testing.T) {
 
 // TestSeekLandingMatchesLinearScan pins the bisection against a brute-force scan:
 // for every target, the chosen landing is the last page whose granule minus the
-// pre-skip lies in [0, target-seekPreRoll], and none when there is none. The stream is
-// longer than the scan window, so the bisection loop (not just the final walk) runs.
+// initial granule position and the pre-skip lies in [0, target-seekPreRoll], and none
+// when there is none. The stream is longer than the scan window, so the bisection
+// loop (not just the final walk) runs.
 func TestSeekLandingMatchesLinearScan(t *testing.T) {
 	base := seekFixture(t, 1, 20, 8*48000, 256000)
 	for _, o := range []repageOpts{{maxSegs: 1}, {maxSegs: 3}, {maxSegs: 3, offset: 1 << 40}} {
