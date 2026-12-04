@@ -340,13 +340,7 @@ func EncodeInterleavedContext(ctx context.Context, w io.Writer, cfg Config, pcm 
 		return errNilContext
 	}
 	e, _ := encoderPool.Get().(*Encoder)
-	defer func() {
-		// Do not hand the pooled Encoder back holding the caller's sink: both the
-		// Encoder and its container writer reference it. reset rebinds both.
-		e.w = nil
-		e.cw = nil
-		encoderPool.Put(e)
-	}()
+	defer encoderPool.Put(e)
 	return encodeInterleaved(ctx, e, w, &cfg, pcm)
 }
 
@@ -362,7 +356,15 @@ func encodeCanceled(err error) error {
 // is already done leaves w untouched (reset writes the OpusHead page). A cancel
 // returns without Close and so writes no end-of-stream page; the next reset
 // clears the codec and carry state it leaves behind.
+//
+// Whatever the outcome, e no longer references w on return, because the one-shot
+// hands e back to encoderPool: both e.w and its container writer hold w, and
+// reset rebinds them.
 func encodeInterleaved(ctx context.Context, e *Encoder, w io.Writer, cfg *Config, pcm []byte) error {
+	defer func() {
+		e.w = nil
+		e.cw = nil
+	}()
 	if err := ctx.Err(); err != nil {
 		return encodeCanceled(err)
 	}

@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"runtime"
 	"testing"
-	"weak"
 )
 
 // countingCtx is a deterministic context whose Err returns cancelErr from its
@@ -80,6 +78,13 @@ func TestEncodeInterleavedContextCancel(t *testing.T) {
 			ctx := &countingCtx{Context: t.Context(), k: tc.k, cancelErr: cause}
 			var w bytes.Buffer
 			err := encodeInterleaved(ctx, e, &w, &cfg, pcm)
+			// The one-shot returns e to encoderPool, which would keep the caller's
+			// sink reachable through either reference. The check is on e itself:
+			// sync.Pool may drop an entry at any time, so watching the sink through
+			// the pool could pass on code that still holds it.
+			if e.w != nil || e.cw != nil {
+				t.Fatalf("Encoder still references the sink after return (w set: %t, container writer set: %t)", e.w != nil, e.cw != nil)
+			}
 
 			if tc.cause == nil {
 				if err != nil {
@@ -138,28 +143,6 @@ func TestEncodeInterleavedContextCanceledExported(t *testing.T) {
 	}
 	if w.Len() != 0 {
 		t.Fatalf("pre-canceled call wrote %d bytes, want 0", w.Len())
-	}
-}
-
-// TestEncodeInterleavedReleasesSink pins that the pooled Encoder does not keep
-// the caller's sink reachable after a one-shot returns: both Encoder.w and the
-// container writer hold it.
-//
-// It must use exactly one GC. sync.Pool moves its entries to a victim cache on
-// the first GC and drops them on the second, so a second GC would free a pinned
-// sink too and the test would pass on the unfixed code.
-func TestEncodeInterleavedReleasesSink(t *testing.T) {
-	encodeOnce := func() weak.Pointer[bytes.Buffer] {
-		sink := new(bytes.Buffer)
-		if err := EncodeInterleaved(sink, Config{SampleRate: 48000, Channels: 1}, make([]byte, 2*960)); err != nil {
-			t.Fatalf("EncodeInterleaved: %v", err)
-		}
-		return weak.Make(sink)
-	}
-	p := encodeOnce()
-	runtime.GC()
-	if p.Value() != nil {
-		t.Fatal("pooled Encoder still references the caller's sink after EncodeInterleaved returned")
 	}
 }
 
