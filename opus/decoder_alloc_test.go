@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"testing"
 
+	"github.com/tphakala/go-opus/internal/opustest"
+	"github.com/tphakala/go-opus/internal/packet"
 	"github.com/tphakala/go-opus/opus"
 )
 
@@ -40,17 +42,17 @@ func mallocsUntilZero(prepare func() (measured func())) []uint64 {
 	return counts
 }
 
-// requireDecodeAllocatesNothing builds a fresh rate Hz, ch-channel Decoder for
-// each mallocsUntilZero attempt and fails t unless run decodes with it without
-// an error and allocates nothing in at least one attempt. what names the decoded
+// requireAllocatesNothing builds a fresh decoder with newDec for each
+// mallocsUntilZero attempt and fails t unless run decodes with it without an
+// error and allocates nothing in at least one attempt. what names the decoded
 // sequence in the failure message.
-func requireDecodeAllocatesNothing(t *testing.T, rate, ch int, what string, run func(*opus.Decoder) error) {
+func requireAllocatesNothing[D any](t *testing.T, newDec func() (D, error), what string, run func(D) error) {
 	t.Helper()
 	var runErr error
 	counts := mallocsUntilZero(func() func() {
-		d, err := opus.NewDecoder(rate, ch)
+		d, err := newDec()
 		if err != nil {
-			t.Fatalf("NewDecoder: %v", err)
+			t.Fatalf("new decoder: %v", err)
 		}
 		return func() { runErr = run(d) }
 	})
@@ -60,6 +62,13 @@ func requireDecodeAllocatesNothing(t *testing.T, rate, ch int, what string, run 
 	if counts[len(counts)-1] != 0 {
 		t.Errorf("decoding %s from the first Decode allocated %v times (one count per attempt), want 0 in at least one attempt", what, counts)
 	}
+}
+
+// requireDecodeAllocatesNothing is requireAllocatesNothing for a rate Hz,
+// ch-channel Decoder.
+func requireDecodeAllocatesNothing(t *testing.T, rate, ch int, what string, run func(*opus.Decoder) error) {
+	t.Helper()
+	requireAllocatesNothing(t, func() (*opus.Decoder, error) { return opus.NewDecoder(rate, ch) }, what, run)
 }
 
 // celtAllocPackets returns a CELT packet sequence that reaches every decode
@@ -218,21 +227,8 @@ func silkAllocSteps(t *testing.T) []silkAllocStep {
 		}
 		return bytes.Clone(encBuf[:nb])
 	}
-	// packet returns a code 0 packet with a TOC config in [cfgLo, cfgLo+cfgN)
-	// (0..11 SILK NB/MB/WB at 10 to 60 ms, 12..15 hybrid), random stereo flag
-	// and a random payload of minLen to maxLen bytes.
-	packet := func(cfgLo, cfgN, minLen, maxLen int) []byte {
-		cfg := cfgLo + r.IntN(cfgN)
-		stereo := r.IntN(2)
-		p := make([]byte, 1+minLen+r.IntN(maxLen-minLen+1))
-		p[0] = byte(cfg<<3 | stereo<<2)
-		for i := 1; i < len(p); i++ {
-			p[i] = byte(r.IntN(256))
-		}
-		return p
-	}
-	silk := func(minLen, maxLen int) []byte { return packet(0, 12, minLen, maxLen) }
-	hybrid := func(minLen, maxLen int) []byte { return packet(12, 4, minLen, maxLen) }
+	silk := func(minLen, maxLen int) []byte { return opustest.RandomPacket(r, opustest.SILK, minLen, maxLen) }
+	hybrid := func(minLen, maxLen int) []byte { return opustest.RandomPacket(r, opustest.Hybrid, minLen, maxLen) }
 	shortSILK := func() []byte { return silk(2, 2) }
 
 	var steps []silkAllocStep
@@ -283,8 +279,8 @@ func silkAllocSteps(t *testing.T) []silkAllocStep {
 
 // TestDecoderSILKHybridAllocatesNothing pins that SILK and hybrid decoding
 // allocates nothing from a fresh decoder's first Decode, including packet loss,
-// short concealment, CNG, DTX, in-band FEC, SILK-only redundancy and every mode
-// transition. The rows cover the largest buffers (48 kHz stereo, which also runs
+// short concealment, CNG, DTX, in-band FEC, SILK-only redundancy and mode
+// transitions. The rows cover the largest buffers (48 kHz stereo, which also runs
 // the IIR_FIR upsampler) and the down_FIR resampler at 12 kHz mono (stereo
 // packets into a mono decoder) and at 8 kHz stereo. Before the fix this
 // sequence took 2,447 to 2,845 allocations per row.
@@ -303,24 +299,84 @@ func TestDecoderSILKHybridAllocatesNothing(t *testing.T) {
 			pcm := make([]int16, rate/1000*120*ch) // 120 ms
 			fecPCM := pcm[:3*rate/50*ch]           // 60 ms covers any SILK packet
 			requireDecodeAllocatesNothing(t, rate, ch, fmt.Sprintf("%d steps", len(steps)), func(d *opus.Decoder) error {
-				for i, s := range steps {
-					out := pcm
-					if s.lossMS != 0 {
-						out = pcm[:rate/1000*s.lossMS*ch]
-					}
-					if s.fec {
-						if _, err := d.DecodeFEC(s.packet, fecPCM); err != nil {
-							return fmt.Errorf("step %d DecodeFEC: %w", i, err)
-						}
-					}
-					if _, err := d.Decode(s.packet, out); err != nil {
-						return fmt.Errorf("step %d Decode: %w", i, err)
-					}
-				}
-				return nil
+				return decodeSILKSteps(d, steps, rate, ch, pcm, fecPCM)
 			})
 		})
 	}
+}
+
+// stepDecoder is the part of Decoder and MultistreamDecoder that decodeSILKSteps
+// drives.
+type stepDecoder interface {
+	Decode(pkt []byte, pcm []int16) (int, error)
+	DecodeFEC(pkt []byte, pcm []int16) (int, error)
+}
+
+// decodeSILKSteps feeds steps to d. pcm holds 120 ms of ch channels at rate Hz
+// and fecPCM, a prefix of it, 60 ms; a lost step decodes lossMS of concealment
+// into pcm. It returns the first decode error.
+func decodeSILKSteps(d stepDecoder, steps []silkAllocStep, rate, ch int, pcm, fecPCM []int16) error {
+	for i, s := range steps {
+		out := pcm
+		if s.lossMS != 0 {
+			out = pcm[:rate/1000*s.lossMS*ch]
+		}
+		if s.fec {
+			if _, err := d.DecodeFEC(s.packet, fecPCM); err != nil {
+				return fmt.Errorf("step %d DecodeFEC: %w", i, err)
+			}
+		}
+		if _, err := d.Decode(s.packet, out); err != nil {
+			return fmt.Errorf("step %d Decode: %w", i, err)
+		}
+	}
+	return nil
+}
+
+// multistreamSteps returns steps with each packet framed for a two-stream
+// multistream decoder: the packet self-delimited for the first stream, then the
+// packet itself for the last. Lost steps are copied unchanged.
+func multistreamSteps(t *testing.T, steps []silkAllocStep) []silkAllocStep {
+	t.Helper()
+	var rp packet.Repacketizer
+	buf := make([]byte, 4000)
+	out := make([]silkAllocStep, len(steps))
+	for i, s := range steps {
+		out[i] = s
+		if len(s.packet) == 0 {
+			continue
+		}
+		rp.Init()
+		if err := rp.Cat(s.packet); err != nil {
+			t.Fatalf("step %d: repacketizer Cat: %v", i, err)
+		}
+		n, err := rp.OutSelfDelimited(buf)
+		if err != nil {
+			t.Fatalf("step %d: OutSelfDelimited: %v", i, err)
+		}
+		out[i].packet = append(bytes.Clone(buf[:n]), s.packet...)
+	}
+	return out
+}
+
+// TestMultistreamDecoderSILKHybridAllocatesNothing pins that the SILK and hybrid
+// sequence of TestDecoderSILKHybridAllocatesNothing allocates nothing through a
+// MultistreamDecoder either, from its first Decode: both stream kinds of a family
+// 1 layout (one coupled and one mono stream, so the stereo and the mono copy-out
+// loops), self-delimited framing, the decoder's reused stream buffer, loss, CNG,
+// DTX, FEC, redundancy and the mode transitions of that sequence. Each packet is
+// sent to both streams. Before the SILK decode fix this sequence took 5,452
+// allocations.
+func TestMultistreamDecoderSILKHybridAllocatesNothing(t *testing.T) {
+	const rate, ch = 48000, 3
+	steps := multistreamSteps(t, silkAllocSteps(t))
+	pcm := make([]int16, rate/1000*120*ch) // 120 ms
+	fecPCM := pcm[:3*rate/50*ch]           // 60 ms covers any SILK packet
+	requireAllocatesNothing(t, func() (*opus.MultistreamDecoder, error) {
+		return opus.NewMultistreamDecoder(rate, ch, 2, 1, []byte{0, 2, 1})
+	}, fmt.Sprintf("%d steps", len(steps)), func(d *opus.MultistreamDecoder) error {
+		return decodeSILKSteps(d, steps, rate, ch, pcm, fecPCM)
+	})
 }
 
 // TestDecoderRFCVectorsAllocateNothing pins that decoding the SILK, hybrid and

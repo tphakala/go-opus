@@ -11,6 +11,7 @@ import (
 	"testing"
 	"weak"
 
+	"github.com/tphakala/go-opus/internal/opustest"
 	"github.com/tphakala/go-opus/opus"
 )
 
@@ -381,19 +382,23 @@ func growingPacketsStream(t *testing.T) []byte {
 	return b.Bytes()
 }
 
-// TestDecoderReadCELTAllocatesNothingAfterFirstRead pins that once the first Read
-// has decoded the first packet, reading a CELT stream to the end allocates
-// nothing: the codec's scratch is sized for the worst case when it is built
+// TestDecoderReadAllocatesNothingAfterFirstRead pins that once the first Read
+// has decoded the first packet, reading a stream to the end allocates nothing:
+// the codec's scratch is sized for the worst case when it is built
 // (bitstream-dependent sizes, two coded channels, packet-loss concealment), and
 // the decoded-PCM buffer for the longest frame of the stream's channel count; the
 // container's page and packet buffers are sized when the Decoder is bound, and
 // packets that start and end on one page are read from the page buffer. The rows
 // include later pages that are larger or complete more packets than the first
-// audio page, packets that grow and continue across pages, and restarts from the
-// first audio page by both seek methods. Before the codec fix the first rows took
-// between 3 and 64 allocations; before the container fix the rising-page,
-// more-packets, growing-packets and rewind rows took 2, 1, 8 and 38.
-func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
+// audio page, packets that grow and continue across pages, a SILK, hybrid and
+// CELT stream with mode transitions, and restarts by both seek methods: to the
+// first audio page, and past the pre-roll with and without a landing page, where
+// the page scan runs. Before the codec fix the first rows took between 3 and 64
+// allocations; before the container fix the rising-page, more-packets,
+// growing-packets and rewind rows took 2, 1, 8 and 38. The SILK and hybrid row
+// took 1,407 before the SILK decode fix, and the no-landing and landing seek
+// rows took 2 and 3 while parsePage returned a pointer.
+func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 	r := rand.New(rand.NewPCG(1, 2))
 	preSkip3840 := preSkip3840Stream(t)
 
@@ -429,14 +434,25 @@ func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
 		}
 	}
 
+	// A seek target past the pre-roll needs a stream longer than the scan window and
+	// a known landing layout, so it gets its own source and leaves r untouched for
+	// the rows built from it.
+	silkHybrid := silkHybridStream(t)
+	seekStream := encodeOgg(t, Config{SampleRate: 48000, Channels: 2, Bitrate: 256000},
+		allocNoise(rand.New(rand.NewPCG(122, 2)), 6*48000, 2, 32767))
+
 	rows := []struct {
 		name   string
 		stream []byte
 		before []byte // when set, decoded to the end and then Reset onto stream
-		// rewind measures SeekToSample(0) and SeekToSampleExact(0), each followed by
-		// reading to the end, instead of reading on from the first Read. The index
-		// they need is built before the measurement.
-		rewind bool
+		// seek measures SeekToSample(seekTo) and SeekToSampleExact(seekTo), each
+		// followed by reading to the end, instead of reading on from the first Read.
+		// The index they need is built before the measurement. For a seekTo of at
+		// least seekPreRoll, landing is whether the stream has a landing page for it,
+		// and the stream must be longer than the scan window so the bisection runs.
+		seek    bool
+		seekTo  int64
+		landing bool
 	}{
 		// The issue's reproduction: full-scale stereo noise at the defaults.
 		{name: "stereo/20ms/noise", stream: encodeOgg(t, Config{SampleRate: 48000, Channels: 2}, allocNoise(r, 5*48000, 2, 32767))},
@@ -456,10 +472,20 @@ func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
 		{name: "stereo/160k/dtx-long-silence", stream: encodeOgg(t, Config{SampleRate: 48000, Channels: 2, Bitrate: 160000, DTX: true},
 			append(tone(4*48000, 2, 440, 48000), make([]int16, 12*48000*2)...))},
 		{name: "stereo/growing-packets", stream: growingPacketsStream(t)},
-		{name: "stereo/rewind", stream: encodeOgg(t, Config{SampleRate: 48000, Channels: 2}, allocNoise(r, 3*48000, 2, 20000)), rewind: true},
+		{name: "stereo/rewind", stream: encodeOgg(t, Config{SampleRate: 48000, Channels: 2}, allocNoise(r, 3*48000, 2, 20000)), seek: true, seekTo: 0},
+		// The pre-roll of 61,440 samples puts the landing target at 38,560 for the
+		// first row, below the first audio granule, so no page lands and the
+		// bisection scans the whole span; the second lands on a page.
+		{name: "stereo/256k/seek-no-landing", stream: seekStream, seek: true, seekTo: 100000},
+		{name: "stereo/256k/seek-landing", stream: seekStream, seek: true, seekTo: 250000, landing: true},
+		{name: "stereo/20ms/silk-hybrid", stream: silkHybrid},
+		{name: "stereo/20ms/silk-hybrid/rewind", stream: silkHybrid, seek: true, seekTo: 0},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
+			if row.seek && row.seekTo >= seekPreRoll {
+				requireSeekShape(t, row.stream, row.seekTo, row.landing)
+			}
 			var readErr error
 			counts := mallocsUntilZero(func() func() {
 				first := row.stream
@@ -476,7 +502,7 @@ func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
 						t.Fatalf("Reset: %v", err)
 					}
 				}
-				if row.rewind {
+				if row.seek {
 					if _, err := d.Length(); err != nil {
 						t.Fatalf("Length: %v", err)
 					}
@@ -497,7 +523,7 @@ func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
 						}
 					}
 				}
-				if !row.rewind {
+				if !row.seek {
 					return readToEnd
 				}
 				// SeekToSample leaves the decoder out of sequence, so the exact seek
@@ -506,7 +532,7 @@ func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
 				seeks := []func(int64) (int64, error){d.SeekToSample, d.SeekToSampleExact}
 				return func() {
 					for _, seek := range seeks {
-						if _, err := seek(0); err != nil {
+						if _, err := seek(row.seekTo); err != nil {
 							readErr = err
 							return
 						}
@@ -525,4 +551,92 @@ func TestDecoderReadCELTAllocatesNothingAfterFirstRead(t *testing.T) {
 			}
 		})
 	}
+}
+
+// requireSeekShape fails t unless a seek to target in stream has the layout a
+// seek row names: SeekToSample looks for a landing page below target-seekPreRoll
+// and finds one exactly when landing is set, and the audio pages span at least
+// scanWindow bytes, so chooseLanding bisects with findForward instead of only
+// walking pages with pageAt. The layout depends on encoder output, so it is
+// asserted rather than assumed.
+func requireSeekShape(t *testing.T, stream []byte, target int64, landing bool) {
+	t.Helper()
+	d, err := NewDecoder(bytes.NewReader(stream))
+	if err != nil {
+		t.Fatalf("NewDecoder: %v", err)
+	}
+	if _, err := d.Length(); err != nil {
+		t.Fatalf("Length: %v", err)
+	}
+	_, have, err := d.chooseLanding(target - seekPreRoll)
+	if err != nil {
+		t.Fatalf("chooseLanding: %v", err)
+	}
+	if have != landing {
+		t.Fatalf("a seek to %d has a landing page = %v, want %v: the stream no longer has the shape this row needs", target, have, landing)
+	}
+	if span := d.idx.linkEnd - d.idx.audioStart; span < scanWindow {
+		t.Fatalf("audio span is %d bytes, below the %d-byte scan window: the stream no longer has the shape this row needs", span, scanWindow)
+	}
+}
+
+// silkHybridStream returns a stereo Ogg Opus stream of 109 packets of 20 ms each
+// whose payloads are SILK, hybrid and CELT in the sequence below, so a Read
+// crosses the mode transitions listed below through the container. SILK and hybrid packets
+// are random payloads behind a valid TOC (the encoder is CELT-only); CELT packets
+// come from the encoder. Every packet lasts 20 ms because writeContainer takes one
+// duration for all of them and derives the page granules from it. The sequence:
+// 40 SILK, one TOC-only SILK (DTX), 5 (short SILK, CELT) pairs, 5 (CELT, short
+// SILK) pairs, 10 long SILK (long enough to carry in-band redundancy), 20 hybrid, 5 (hybrid, short
+// SILK) pairs, 3 CELT and 5 hybrid. A short SILK packet is 2 payload bytes, too
+// short to carry the redundancy flag.
+func silkHybridStream(t *testing.T) []byte {
+	t.Helper()
+	r := rand.New(rand.NewPCG(122, 1))
+	enc, err := opus.NewEncoder(opus.EncoderConfig{SampleRate: 48000, Channels: 2})
+	if err != nil {
+		t.Fatalf("opus.NewEncoder: %v", err)
+	}
+	encBuf := make([]byte, 4000)
+	celt := func() []byte {
+		n, err := enc.Encode(allocNoise(r, 960, 2, 10000), encBuf)
+		if err != nil {
+			t.Fatalf("Encode: %v", err)
+		}
+		return slices.Clone(encBuf[:n])
+	}
+	silk := func(minLen, maxLen int) []byte { return opustest.RandomPacket(r, opustest.SILK20ms, minLen, maxLen) }
+	hybrid := func(minLen, maxLen int) []byte { return opustest.RandomPacket(r, opustest.Hybrid20ms, minLen, maxLen) }
+	shortSILK := func() []byte { return silk(2, 2) }
+
+	pkts := make([][]byte, 0, 109)
+	for range 40 {
+		pkts = append(pkts, silk(20, 80))
+	}
+	pkts = append(pkts, silk(0, 0)) // TOC only: DTX
+	for range 5 {
+		pkts = append(pkts, shortSILK(), celt())
+	}
+	for range 5 {
+		pkts = append(pkts, celt(), shortSILK())
+	}
+	for range 10 {
+		pkts = append(pkts, silk(120, 250))
+	}
+	for range 20 {
+		pkts = append(pkts, hybrid(40, 200))
+	}
+	for range 5 {
+		pkts = append(pkts, hybrid(40, 200), shortSILK())
+	}
+	for range 3 {
+		pkts = append(pkts, celt())
+	}
+	for range 5 {
+		pkts = append(pkts, hybrid(40, 200))
+	}
+	const frame, preSkip = 960, 312
+	var b bytes.Buffer
+	writeContainer(t, &b, testHead(2, preSkip), opusTags{vendor: "go-opus"}, pkts, frame, int64(len(pkts)*frame-preSkip))
+	return b.Bytes()
 }

@@ -103,6 +103,16 @@ func writePage(w io.Writer, flags headerType, granule int64, serial, sequence ui
 // It is unwrapped by the reader to distinguish resync-worthy framing errors.
 var errBadCapture = errors.New("oggopus: missing OggS capture pattern")
 
+// errBadPageVersion, errEmptySegTable and errBadPageCRC report the other ways a
+// page can be invalid. parsePage returns them unwrapped, so a seek scan that
+// tries a false capture pattern inside packet data allocates nothing; readPage
+// wraps the version and CRC errors with the values it found.
+var (
+	errBadPageVersion = errors.New("oggopus: unsupported page version")
+	errEmptySegTable  = errors.New("oggopus: page has empty segment table")
+	errBadPageCRC     = errors.New("oggopus: page CRC mismatch")
+)
+
 // readPage reads and validates one Ogg page from r into pg. It returns io.EOF only
 // when r is exhausted at a clean page boundary (no bytes buffered for a new page);
 // a truncated page in progress returns io.ErrUnexpectedEOF. The CRC is verified
@@ -134,12 +144,12 @@ func readPage(r *bufio.Reader, pg *page) error {
 		return errBadCapture
 	}
 	if buf[4] != pageVersion {
-		return fmt.Errorf("oggopus: unsupported page version %d", buf[4])
+		return fmt.Errorf("%w %d", errBadPageVersion, buf[4])
 	}
 
 	segCount := int(buf[26])
 	if segCount == 0 {
-		return errors.New("oggopus: page has empty segment table")
+		return errEmptySegTable
 	}
 	hdrLen := pageHeaderFixedLen + segCount
 	buf = buf[:hdrLen]
@@ -160,7 +170,7 @@ func readPage(r *bufio.Reader, pg *page) error {
 	// zeroed, exactly as the writer produced it.
 	stored := binary.LittleEndian.Uint32(buf[crcFieldOffset : crcFieldOffset+4])
 	if sum := pageCRC(buf[:pageHeaderFixedLen], buf[pageHeaderFixedLen:hdrLen], buf[hdrLen:]); sum != stored {
-		return fmt.Errorf("oggopus: page CRC mismatch (stored %#08x, computed %#08x)", stored, sum)
+		return fmt.Errorf("%w (stored %#08x, computed %#08x)", errBadPageCRC, stored, sum)
 	}
 
 	pg.flags = headerType(buf[5])
@@ -193,24 +203,26 @@ var errShortPage = errors.New("oggopus: buffer ends inside a page")
 // its total encoded length. A buffer that ends before the page does returns
 // errShortPage; a buffer that does not begin with a valid page returns another
 // error. It accepts exactly the pages readPage accepts. The returned page's
-// segTable and body alias b.
-func parsePage(b []byte) (*page, int, error) {
+// segTable and body alias b. The page is returned by value and every error is a
+// package-level value, so parsePage allocates nothing, whether or not it finds a
+// page.
+func parsePage(b []byte) (page, int, error) {
 	if len(b) < pageHeaderFixedLen {
-		return nil, 0, errShortPage
+		return page{}, 0, errShortPage
 	}
 	if string(b[0:4]) != capturePattern {
-		return nil, 0, errBadCapture
+		return page{}, 0, errBadCapture
 	}
 	if b[4] != pageVersion {
-		return nil, 0, fmt.Errorf("oggopus: unsupported page version %d", b[4])
+		return page{}, 0, errBadPageVersion
 	}
 	segCount := int(b[26])
 	if segCount == 0 {
-		return nil, 0, errors.New("oggopus: page has empty segment table")
+		return page{}, 0, errEmptySegTable
 	}
 	hdrLen := pageHeaderFixedLen + segCount
 	if len(b) < hdrLen {
-		return nil, 0, errShortPage
+		return page{}, 0, errShortPage
 	}
 	segTable := b[pageHeaderFixedLen:hdrLen]
 	bodyLen := 0
@@ -219,14 +231,14 @@ func parsePage(b []byte) (*page, int, error) {
 	}
 	total := hdrLen + bodyLen
 	if len(b) < total {
-		return nil, 0, errShortPage
+		return page{}, 0, errShortPage
 	}
 	body := b[hdrLen:total]
 	stored := binary.LittleEndian.Uint32(b[crcFieldOffset : crcFieldOffset+4])
 	if sum := pageCRC(b[:pageHeaderFixedLen], segTable, body); sum != stored {
-		return nil, 0, fmt.Errorf("oggopus: page CRC mismatch (stored %#08x, computed %#08x)", stored, sum)
+		return page{}, 0, errBadPageCRC
 	}
-	return &page{
+	return page{
 		flags:    headerType(b[5]),
 		granule:  int64(binary.LittleEndian.Uint64(b[6:14])),
 		serial:   binary.LittleEndian.Uint32(b[14:18]),
