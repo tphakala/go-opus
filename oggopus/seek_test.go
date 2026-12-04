@@ -914,9 +914,12 @@ func TestSeekLandingMatchesLinearScan(t *testing.T) {
 }
 
 // FuzzDecoderSeek feeds arbitrary bytes and a target through NewDecoder, Length,
-// SeekToSample, SeekToSampleExact (on a second decoder) and a bounded drain. It
-// must not panic or hang, and when the seek succeeds the drain must not exceed
-// what Length says remains.
+// SeekToSample, SeekToSampleExact (after a Reset) and a bounded drain. It must not
+// panic or hang, and when SeekToSample succeeds on a stream whose last page has the
+// end-of-stream flag the drain must not exceed what Length says remains. Each input
+// runs a second time with its page checksums recomputed (resignPages), so a
+// mutation inside a page reaches the granule arithmetic instead of failing the
+// page check.
 func FuzzDecoderSeek(f *testing.F) {
 	var valid bytes.Buffer
 	cw, _ := newContainerWriter(&valid, 1, testHead(1, 312), opusTags{vendor: "v"})
@@ -927,9 +930,9 @@ func FuzzDecoderSeek(f *testing.F) {
 	f.Add(valid.Bytes(), int64(0))
 	f.Add(valid.Bytes(), int64(500))
 	f.Add(valid.Bytes(), int64(1<<40))
-	// Streams that start at a nonzero granule position. A mutated seed cannot reach
-	// them: the page CRC rejects a changed granule.
-	pkts := slices.Repeat([][]byte{{0xFC, 0xFF, 0xFE}}, 5)
+	// Streams that start at a nonzero granule position. hostileStream takes as many
+	// of pkts as its pages name.
+	pkts := slices.Repeat([][]byte{{0xFC, 0xFF, 0xFE}}, 257)
 	for _, pages := range [][]hostilePage{
 		{{5, 5*960 + 1<<40}},
 		{{3, 3*960 + math.MaxInt64 - 10000}, {2, 5*960 + math.MaxInt64 - 10000}},
@@ -939,42 +942,111 @@ func FuzzDecoderSeek(f *testing.F) {
 			f.Add(hostileStream(f, pkts, pages, 312, true), target)
 		}
 	}
+
+	// The seeds above are too short for a seek to land on a page: a landing needs
+	// seekPreRoll samples before the target. addLanding adds a longer stream with
+	// each target, after checking that the seed is what its comment says: Length
+	// returns length, and a seek to the first target lands on a page.
+	addLanding := func(stream []byte, length int64, targets ...int64) {
+		f.Helper()
+		d, err := NewDecoder(bytes.NewReader(stream))
+		if err != nil {
+			f.Fatalf("seed: NewDecoder: %v", err)
+		}
+		if got, err := d.Length(); err != nil || got != length {
+			f.Fatalf("seed: Length = %d, %v; want %d", got, err, length)
+		}
+		if _, have, err := d.chooseLanding(targets[0] - seekPreRoll); err != nil || !have {
+			f.Fatalf("seed: no landing page for target %d (have %v, err %v)", targets[0], have, err)
+		}
+		for _, target := range targets {
+			f.Add(stream, target)
+		}
+	}
+
+	// Granule positions near the largest int64, with more audio after the page a
+	// seek lands on than fits below that limit, with and without an end-of-stream
+	// page: the layouts of TestSeekNearGranuleLimitDoesNotOverflow. A seek to just
+	// below Length lands on the second page, and the drain then counts delivered
+	// samples up to the limit.
+	const landing = math.MaxInt64 - 100000
+	addLanding(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {3, landing}, {115, math.MaxInt64}}, 312, true),
+		math.MaxInt64-312, math.MaxInt64-312-1, math.MaxInt64-312, landing)
+	addLanding(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {3, landing}, {250, math.MaxInt64 - 1000}, {1, math.MaxInt64 - 40}}, 312, false),
+		math.MaxInt64-1000+960-312, math.MaxInt64-1000+960-312-1, landing)
+
+	// A stream cut at a page that continues a packet (RFC 7845 section 4.5), with
+	// and without an end-of-stream page. Each packet is 120 ms (six CELT frames)
+	// in 260 bytes, two lacing values, so with one lacing value to a page every
+	// packet spans two pages. The cut removes two whole packets and the start of a
+	// third, which leaves 37 of the 40.
+	long := append([]byte{0xFB, 0x06}, bytes.Repeat([]byte{0x55}, 258)...)
+	for _, eos := range []bool{true, false} {
+		whole := limitStream(f, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), slices.Repeat([][]byte{long}, 40), 1, eos)
+		cut, _ := croppedAt(f, whole, func(pg *page, before int) bool {
+			return before >= 4 && pg.flags&flagContinued != 0
+		})
+		addLanding(cut, 37*5760-312, 100000, 0, 37*5760-312-1)
+	}
+	// An end-of-stream page whose granule position is below what the first page
+	// holds: Length is 2000-312 = 1688, and sequential decoding has delivered the
+	// first page (3*960-312 = 2568 samples) before it reads that granule position.
+	f.Add(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {2, 2000}}, 312, true), int64(0))
 	f.Add(goldenHeadPage(), int64(3))
 	f.Add([]byte("OggS garbage"), int64(-1))
 
 	f.Fuzz(func(_ *testing.T, data []byte, target int64) {
-		d, err := NewDecoder(bytes.NewReader(data))
-		if err != nil {
-			return
-		}
-		for _, exact := range []bool{false, true} {
-			if exact {
-				if err := d.Reset(bytes.NewReader(data)); err != nil {
-					return
-				}
-			}
-			length, lerr := d.Length()
-			seek := d.SeekToSample
-			if exact {
-				seek = d.SeekToSampleExact
-			}
-			got, serr := seek(target)
-			buf := make([]byte, 4096)
-			var drained int64
-			for range 4096 {
-				n, err := d.Read(buf)
-				drained += int64(n)
-				if err != nil {
-					if errors.Is(err, io.EOF) && lerr == nil && serr == nil {
-						if limit := max(length-got, 0) * int64(2*d.Info().Channels); drained > limit {
-							panic("drained more than Length - target")
-						}
-					}
-					break
-				}
-			}
+		fuzzSeek(data, target)
+		if signed := resignPages(data); !bytes.Equal(signed, data) {
+			fuzzSeek(signed, target)
 		}
 	})
+}
+
+// fuzzSeek is the body of FuzzDecoderSeek for one stream.
+func fuzzSeek(data []byte, target int64) {
+	d, err := NewDecoder(bytes.NewReader(data))
+	if err != nil {
+		return
+	}
+	for _, exact := range []bool{false, true} {
+		if exact {
+			if err := d.Reset(bytes.NewReader(data)); err != nil {
+				return
+			}
+		}
+		length, lerr := d.Length()
+		seek := d.SeekToSample
+		if exact {
+			seek = d.SeekToSampleExact
+		}
+		got, serr := seek(target)
+		buf := make([]byte, 4096)
+		var drained int64
+		for range 4096 {
+			n, err := d.Read(buf)
+			drained += int64(n)
+			if err != nil {
+				// The bound holds where the seek trims to Length: SeekToSample on a
+				// stream whose last page has the end-of-stream flag. Without the flag
+				// the seek sets no limit, and a stream whose granule positions claim
+				// less audio than it holds yields more than Length says after a
+				// landing: the second row of TestSeekNearGranuleLimitDoesNotOverflow
+				// pins that count.
+				// SeekToSampleExact reproduces sequential decoding, which learns the
+				// limit only when it reads the end-of-stream page, too late to trim
+				// what the earlier pages hold beyond it.
+				if !exact && errors.Is(err, io.EOF) && lerr == nil && serr == nil && d.idx.eos {
+					// Compared in samples: Length minus the position can be near the
+					// largest int64, so a byte count of it does not fit.
+					if samples := drained / int64(2*d.Info().Channels); samples > max(length-got, 0) {
+						panic("drained more than Length - target")
+					}
+				}
+				break
+			}
+		}
+	}
 }
 
 // TestSeekIgnoresGranuleOnPagesWithoutPacket pins that a page on which no packet

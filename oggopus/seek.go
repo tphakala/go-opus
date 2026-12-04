@@ -30,7 +30,7 @@ type seekIndex struct {
 	ready      bool
 	audioStart int64 // absolute offset of the first audio page
 	linkEnd    int64 // absolute offset just past the last page of the first logical stream
-	length     int64 // samples per channel sequential decoding yields
+	length     int64 // samples per channel, as the Decoder.Length doc defines it
 	start      int64 // initial granule position (RFC 7845 section 4.5): granules minus start count samples from the first decoded one
 	eos        bool  // the last page of the first link carries the end-of-stream flag
 	err        error // a deterministic rejection of the stream, returned on every call
@@ -228,25 +228,46 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // Seek works, including Seek relative to the end; otherwise it returns an error
 // wrapping ErrSeekUnsupported. It also returns ErrSeekUnsupported for a stream
 // with audio data on the OpusTags page, for one whose final granule position is
-// below the initial granule position plus the pre-skip, and for one with no
+// below the initial granule position plus the pre-skip, for one with no
 // end-of-stream page whose granule positions fall below the initial one or
-// overflow the sample count. A stream that starts at a nonzero granule position
-// (cropped or joined, RFC 7845 section 4.5) is supported: sample indexes count from
-// the first sample after the pre-skip. A first audio page that section 4.5 forbids
-// (a packet completes on it but it has no granule position, or its granule position
-// is below its samples without the end-of-stream flag) returns an error that does
-// not wrap ErrSeekUnsupported; the Decoder stays usable for sequential decoding. A
-// zero-value Decoder returns an error.
+// overflow the sample count, and for one in which a packet that Length has to
+// measure has no readable duration (opus.PacketDuration fails on it): a packet on
+// the first audio page that completes one, or, with no end-of-stream page, a
+// packet counted as the last paragraph describes. A stream that starts at a
+// nonzero granule position (cropped or joined, RFC 7845 section 4.5) is supported:
+// sample indexes count from the first sample after the pre-skip. A first audio
+// page that section 4.5 forbids (a packet completes on it but it has no granule
+// position, or its granule position is below its samples without the
+// end-of-stream flag) returns an error that does not wrap ErrSeekUnsupported; the
+// Decoder stays usable for sequential decoding. The first audio page is checked
+// after the source and the OpusTags page and before the rest of the stream, for a
+// missing granule position (-1), then an unreadable packet, then a granule
+// position below its samples: its error is the one returned even when a condition
+// about later pages also holds. A zero-value Decoder returns an error.
 //
 // The first call finds the last page of the stream with a CRC-verified backward
 // scan, through the source directly: the read position is restored afterwards (a failed restore is latched as described for SeekToSample), so
 // Read output is the same whether or not Length was called. The result is cached
 // for the bound stream; a source that grows afterwards is not re-measured. Length
 // trusts the stream's final granule position, so a malformed stream whose granule
-// exceeds what it can decode reports more than sequential decoding yields.
-// A stream whose last page has no end-of-stream flag is not end-trimmed by
-// sequential decoding, so for it Length is the decoded total (the last granule
-// plus the packets that complete after it) and SeekToSample does not trim either.
+// exceeds what it can decode reports more than sequential decoding yields, and one
+// whose final granule position is below what its earlier pages hold reports less:
+// Read and SeekToSampleExact have delivered those pages before they reach it,
+// while SeekToSample stops at Length.
+// For a stream whose last page has no end-of-stream flag Length is counted: the
+// granule position of the next-to-last page that carries one, less the initial
+// granule position, plus the packets that complete after that page, or every
+// packet when only one page carries one, and in both cases less the pre-skip (not
+// below zero). A page carries a granule position here when a packet ends on it
+// and the position is zero or more. The position the count starts from is trusted
+// in the same way as a final one. Neither sequential decoding nor SeekToSample
+// end-trims such a stream, except at an end-of-stream page earlier in it (the
+// chain described above).
+// When the stream has whole audio pages and none of them carries a granule
+// position, with or without the end-of-stream flag, there is nothing to measure
+// from: Length returns 0 (after the source and OpusTags checks above) although
+// Read still decodes the stream, every seek lands at its end, and the checks of
+// the first audio page and of packet durations are not made.
 func (d *Decoder) Length() (int64, error) {
 	if d.dec == nil {
 		return 0, errUninitialized
@@ -523,8 +544,9 @@ func (d *Decoder) ensureIndex() error {
 // I/O. A stream sequential decoding cannot be described by a length (audio on the
 // OpusTags page, a final granule below the initial granule plus the pre-skip)
 // returns a cached error wrapping ErrSeekUnsupported. When the last page of the
-// link lacks the end-of-stream flag, length is the decoded total instead of the
-// last granule position, and idx.eos is false.
+// link lacks the end-of-stream flag, length is counted by decodedTotal (when a
+// page carries a granule position to count from) instead of taken from the last
+// granule position, and idx.eos is false.
 func (d *Decoder) buildIndex() (idx seekIndex, cache bool, err error) {
 	idx = d.idx
 	if d.tagsBad {
@@ -628,10 +650,10 @@ func (d *Decoder) measureLength(idx seekIndex, final int64, prev pageRef, havePr
 	}
 	idx.start = start
 	if !idx.eos {
-		// Without an end-of-stream page sequential decoding never trims, so the
-		// length is the decoded total: the last earlier granule plus the packets
-		// that complete after it. A granule that disagrees with the samples
-		// (a malformed stream) is not trusted.
+		// The last page lacks the end-of-stream flag, so the length is counted:
+		// the last earlier granule plus the packets that complete after it. The
+		// final granule is not used, since it may disagree with the samples (a
+		// malformed stream); the earlier one is taken as given.
 		total, c, err := d.decodedTotal(idx, prev, havePrev)
 		if err != nil {
 			return idx, c, err
@@ -651,11 +673,11 @@ func (d *Decoder) measureLength(idx seekIndex, final int64, prev pageRef, havePr
 	return idx, false, nil
 }
 
-// decodedTotal returns the samples per channel at 48 kHz that decoding every packet
-// of the first link yields before the pre-skip is dropped. It starts from the
-// granule of prev (the last granule-bearing page before the final one) minus the
-// initial granule, or from zero at the first audio page when there is none, and
-// adds the duration of every packet that completes after that point. A granule of
+// decodedTotal counts the samples per channel at 48 kHz of the first link, before
+// the pre-skip is dropped. It starts from the granule of prev (the last
+// granule-bearing page before the final one), taken as given, minus the initial
+// granule, or from zero at the first audio page when there is none, and adds the
+// duration of every packet that completes after that point. A granule of
 // prev below the initial granule, or a total that would pass MaxInt64, returns a
 // cached error wrapping ErrSeekUnsupported: the granule positions do not describe
 // the audio, so no length matches what sequential decoding yields. cache has the
