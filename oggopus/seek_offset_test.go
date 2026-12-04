@@ -317,3 +317,47 @@ func TestInitialGranuleAudioOnTagsPage(t *testing.T) {
 		t.Fatalf("audio on the OpusTags page: Read yields %d bytes, the same packets on their own pages %d", len(got), len(want))
 	}
 }
+
+// TestInitialGranuleStreamCutMidPacket pins the usual shape of a stream cut out of a
+// longer one: it starts on a page that continues a packet, so its first page begins
+// with a fragment the reader drops, and every granule position is far above the
+// samples the stream holds. The initial granule is then the position just after the
+// dropped packet, and the length is what is left after it: every packet of the
+// fixture is 960 samples, so the expectation comes from the packet count, not from
+// the code under test. ffmpeg 9.0.2 and opusdec from opus-tools 0.2 decode a stream
+// cut this way to the same count.
+func TestInitialGranuleStreamCutMidPacket(t *testing.T) {
+	const (
+		pkt     = 960
+		preSkip = 312
+	)
+	base := seekFixture(t, 2, 20, 2*48000, 256000)
+	stream := repage(t, base, &repageOpts{maxSegs: 2})
+	whole, _ := readContainer(t, bytes.NewReader(stream))
+	cropped, completedBefore := croppedAt(t, stream, func(pg *page, before int) bool {
+		return before >= 20 && pg.flags&flagContinued != 0 && pg.segTable[0] < maxSegmentLen
+	})
+	// The dropped packet is number completedBefore, counting from 0, so the stream
+	// starts at the granule position just after it.
+	want := whole.finalGranule - int64(completedBefore+1)*pkt - preSkip
+
+	if got := int64(len(streamingDecode(t, cropped)) / 4); got != want {
+		t.Errorf("Read yields %d samples per channel, want %d", got, want)
+	}
+	d := seekDecoder(t, cropped)
+	length, err := d.Length()
+	if err != nil || length != want {
+		t.Fatalf("Length = %d, %v; want %d", length, err, want)
+	}
+	// A seek past the pre-roll lands on a page and reads to the end of the stream.
+	target := want - 5000
+	if _, have, err := d.chooseLanding(target - seekPreRoll); err != nil || !have {
+		t.Fatalf("a seek to %d has no landing page (have %v, err %v)", target, have, err)
+	}
+	if got, err := d.SeekToSample(target); err != nil || got != target {
+		t.Fatalf("SeekToSample(%d) = %d, %v", target, got, err)
+	}
+	if rest := int64(len(readAll(t, d)) / 4); rest != want-target {
+		t.Errorf("read %d samples per channel after the seek, want %d", rest, want-target)
+	}
+}
