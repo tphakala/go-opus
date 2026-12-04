@@ -378,10 +378,10 @@ jobs:
       # packet and Ogg readers parse untrusted bytes, so this guards against
       # panics and unbounded allocation on malformed input; a crash a run finds
       # is committed under testdata/fuzz as a regression seed. The steps after the
-      # Ogg container reader fuzz a SIMD kernel against its scalar reference. Smoke
-      # runs, not a
-      # substitute for a long local fuzz session. The libopus submodule is not
-      # needed: these targets are pure Go, the C reference is build-tagged out.
+      # multistream decode one fuzz a SIMD kernel against its scalar reference.
+      # Smoke runs, not a substitute for a long local fuzz session. The libopus
+      # submodule is not needed: these targets are pure Go, the C reference is
+      # build-tagged out.
       - name: Fuzz Opus packet parser
         run: go test -run='^$' -fuzz='^FuzzParsePacket$' -fuzztime=20s ./internal/packet
       - name: Fuzz Opus decode
