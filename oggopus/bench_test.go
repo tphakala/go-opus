@@ -291,16 +291,15 @@ func BenchmarkSeek(b *testing.B) {
 			target  int64
 			exact   bool
 			landing bool
-			shape   bool // assert the layout the row is named for
 		}{
-			{"landing", length * 2 / 3, false, true, true},
-			{"no-landing", 100000, false, false, true},
-			{"exact", length / 2, true, false, false},
+			{"landing", length * 2 / 3, false, true},
+			{"no-landing", 100000, false, false},
+			{"exact", length / 2, true, false},
 		}
 		b.Run(lay.name, func(b *testing.B) {
 			for _, row := range rows {
 				b.Run(row.name, func(b *testing.B) {
-					if row.shape {
+					if !row.exact {
 						requireSeekShape(b, stream, row.target, row.landing)
 					}
 					d, err := NewDecoder(bytes.NewReader(stream))
