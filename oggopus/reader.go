@@ -292,7 +292,9 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 }
 
 // processPage reassembles the packets that complete on one page into the queue
-// and updates the granule and end-of-stream accounting. An audio packet whose
+// and updates the granule and end-of-stream accounting. The tail of an audio packet
+// whose start was never read (a page that continues a packet when none is pending)
+// is dropped, not queued. An audio packet whose
 // bytes all lie on pg aliases pg.body, so pg must not be rewritten while the queue
 // is in use; the packet that continues to the next page is copied into partial. An
 // audio packet longer than cr.limit fails with ErrPacketTooLarge; a header packet
@@ -314,6 +316,12 @@ func (cr *containerReader) processPage(pg *page) error {
 	if pg.flags&flagContinued == 0 && len(cr.partial) > 0 {
 		cr.resetPartial()
 	}
+	// The opposite mismatch: the page continues a packet but none is pending, so it
+	// begins with the tail of a packet whose start was never read. The stream was
+	// cut out of a longer one (RFC 7845 section 4.5), or pages before this one are
+	// missing. Those bytes are not a packet, so the lacing values up to the end of
+	// that packet are skipped. A header packet is left to the header handling.
+	skip := pg.flags&flagContinued != 0 && len(cr.partial) == 0 && cr.headers == 0
 
 	cr.queue = cr.queue[:0]
 	cr.qi = 0
@@ -330,6 +338,13 @@ func (cr *containerReader) processPage(pg *page) error {
 	for _, l := range pg.segTable {
 		seg := pg.body[off : off+int(l)]
 		off += int(l)
+		if skip {
+			// A lacing value below 255 ends the packet; a page of 255s leaves it
+			// open, and the next page, continued again, is skipped the same way.
+			start = off
+			skip = l == maxSegmentLen
+			continue
+		}
 		// The check runs on the packet's length so far, partial plus its bytes on
 		// this page, before anything is kept, so partial never exceeds the limit.
 		// Acceptance of an audio packet depends on its length alone, not on how pages

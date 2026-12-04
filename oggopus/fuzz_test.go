@@ -151,7 +151,8 @@ func FuzzContainerReader(f *testing.F) {
 // refPackets reassembles the packets of the logical stream in data, OpusHead and
 // OpusTags first, into owned copies, as a reference for the container reader. It
 // keeps the first maxHeaderPacketLen bytes of each header packet, drops a
-// fragment a page without the continued flag leaves dangling, and stops after the
+// fragment a page without the continued flag leaves dangling, drops the tail of an
+// audio packet a continued page brings when no fragment is pending, and stops after the
 // end-of-stream page, at the first page that does not parse or belongs to
 // another stream, or at the end of data. It applies no size limit, so it agrees
 // with the reader only on the packets the reader returns without an error.
@@ -176,8 +177,14 @@ func refPackets(data []byte) [][]byte {
 		if pg.flags&flagContinued == 0 {
 			cur = nil
 		}
+		skip := pg.flags&flagContinued != 0 && len(cur) == 0 && len(pkts) >= 2
 		off := 0
 		for _, l := range pg.segTable {
+			if skip {
+				off += int(l)
+				skip = l == maxSegmentLen
+				continue
+			}
 			cur = append(cur, pg.body[off:off+int(l)]...)
 			off += int(l)
 			if l < maxSegmentLen {
