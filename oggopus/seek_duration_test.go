@@ -2,6 +2,7 @@ package oggopus
 
 import (
 	"errors"
+	"io"
 	"slices"
 	"testing"
 
@@ -89,11 +90,12 @@ func TestLengthUnreadablePacketDuration(t *testing.T) {
 				t.Fatalf("Length = %d, %v; want %d", length, err, row.length)
 			}
 
-			// The first packet decodes whatever Length said: 960 samples minus the
-			// pre-skip, in mono 16-bit.
-			buf := make([]byte, 2*pkt)
-			if n, err := d.Read(buf); err != nil || n != 2*(pkt-312) {
-				t.Fatalf("Read after Length = %d, %v; want %d bytes of the first packet", n, err, 2*(pkt-312))
+			// Whatever Length said, Read yields every packet before the unreadable one:
+			// 960 samples each minus the pre-skip, in mono 16-bit. ReadAll stops at
+			// the error the unreadable packet raises.
+			pcm, _ := io.ReadAll(d)
+			if want := 2 * (row.badAt*pkt - 312); len(pcm) != want {
+				t.Fatalf("read %d bytes before the unreadable packet, want %d", len(pcm), want)
 			}
 		})
 	}

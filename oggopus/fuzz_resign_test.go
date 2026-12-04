@@ -110,4 +110,26 @@ func TestResignPagesKeepsMutatedPagesValid(t *testing.T) {
 			}
 		})
 	}
+
+	// signPage on a page cut inside its fixed header and inside its segment table.
+	// The slices are capped at their length: behind the second, spare capacity
+	// would let a missing guard read the segment table past the cut instead of
+	// failing.
+	if stream[last+26] < 2 {
+		t.Fatalf("the last page has %d lacing values, want at least 2", stream[last+26])
+	}
+	for name, n := range map[string]int{
+		"fixed header cut short":  pageHeaderFixedLen - 1,
+		"segment table cut short": pageHeaderFixedLen + 1,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cut := bytes.Clone(stream[last : last+n])
+			if got := signPage(cut[:n:n]); got != 0 {
+				t.Fatalf("signPage = %d on %d bytes of a page, want 0", got, n)
+			}
+			if !bytes.Equal(cut, stream[last:last+n]) {
+				t.Fatal("signPage wrote to a page it did not sign")
+			}
+		})
+	}
 }
