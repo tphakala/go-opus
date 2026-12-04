@@ -1,0 +1,146 @@
+package oggopus
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"runtime"
+	"testing"
+	"weak"
+)
+
+// countingCtx is a deterministic context whose Err returns cancelErr from its
+// k-th call on (0-based) and counts every call, so a test can cancel at an exact
+// check point of the one-shot loop.
+type countingCtx struct {
+	context.Context
+	k         int
+	cancelErr error
+	calls     int
+}
+
+func (c *countingCtx) Err() error {
+	n := c.calls
+	c.calls++
+	if n >= c.k {
+		return c.cancelErr
+	}
+	return nil
+}
+
+// TestEncodeInterleavedContextCancel cancels at each check point of the loop.
+// Input is 3 whole 20 ms frames plus 100 samples, so the checks are: 0 before
+// reset, 1..3 after each whole-frame Write, 4 after the partial chunk (400 bytes
+// pending in the carry) and before Close.
+func TestEncodeInterleavedContextCancel(t *testing.T) {
+	cfg := Config{SampleRate: 48000, Channels: 2, FrameDurationMS: 20}
+	pcm := int16sToBytes(tone(3*960+100, 2, 440, 48000))
+
+	var full bytes.Buffer
+	if err := EncodeInterleaved(&full, cfg, pcm); err != nil {
+		t.Fatalf("EncodeInterleaved: %v", err)
+	}
+	want := streamingDecode(t, full.Bytes())
+
+	tests := []struct {
+		name  string
+		k     int
+		cause error // nil: the call must succeed
+	}{
+		{"pre-canceled", 0, context.Canceled},
+		{"mid-stream deadline", 2, context.DeadlineExceeded},
+		{"before Close with pending carry", 4, context.Canceled},
+		{"after the last check", 5, nil},
+	}
+	e := &Encoder{}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cause := tc.cause
+			if cause == nil {
+				cause = context.Canceled
+			}
+			ctx := &countingCtx{Context: t.Context(), k: tc.k, cancelErr: cause}
+			var w bytes.Buffer
+			err := encodeInterleaved(ctx, e, &w, &cfg, pcm)
+
+			if tc.cause == nil {
+				if err != nil {
+					t.Fatalf("err = %v, want nil: a cancel past the last check is not reported", err)
+				}
+				pages := scanPages(t, w.Bytes())
+				if len(pages) == 0 || pages[len(pages)-1].flags&flagEOS == 0 {
+					t.Fatal("complete call did not end with an end-of-stream page")
+				}
+			} else {
+				if !errors.Is(err, tc.cause) {
+					t.Fatalf("err = %v, want it to wrap %v", err, tc.cause)
+				}
+				if ctx.calls != tc.k+1 {
+					t.Fatalf("ctx.Err called %d times, want %d (stop at the first failing check)", ctx.calls, tc.k+1)
+				}
+				if tc.k == 0 {
+					if w.Len() != 0 {
+						t.Fatalf("pre-canceled call wrote %d bytes, want 0", w.Len())
+					}
+				} else {
+					pages := scanPages(t, w.Bytes())
+					if len(pages) == 0 || pages[0].flags&flagBOS == 0 {
+						t.Fatal("canceled stream does not start with a BOS page")
+					}
+					for i, p := range pages {
+						if p.flags&flagEOS != 0 {
+							t.Fatalf("page %d of a canceled stream carries the EOS flag", i)
+						}
+					}
+				}
+			}
+
+			// The same Encoder, reused after the cancel, must encode as a fresh one.
+			var again bytes.Buffer
+			if err := encodeInterleaved(t.Context(), e, &again, &cfg, pcm); err != nil {
+				t.Fatalf("reuse after cancel: %v", err)
+			}
+			if got := streamingDecode(t, again.Bytes()); !bytes.Equal(got, want) {
+				t.Fatal("reused Encoder decodes differently from a fresh encode")
+			}
+		})
+	}
+}
+
+// TestEncodeInterleavedContextCanceledExported pins the exported wrapper: it must
+// pass the caller's context through (the table test above calls the unexported
+// function and would not notice a Background context).
+func TestEncodeInterleavedContextCanceledExported(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var w bytes.Buffer
+	err := EncodeInterleavedContext(ctx, &w, Config{SampleRate: 48000, Channels: 1}, make([]byte, 2*960))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want it to wrap context.Canceled", err)
+	}
+	if w.Len() != 0 {
+		t.Fatalf("pre-canceled call wrote %d bytes, want 0", w.Len())
+	}
+}
+
+// TestEncodeInterleavedReleasesSink pins that the pooled Encoder does not keep
+// the caller's sink reachable after a one-shot returns: both Encoder.w and the
+// container writer hold it.
+//
+// It must use exactly one GC. sync.Pool moves its entries to a victim cache on
+// the first GC and drops them on the second, so a second GC would free a pinned
+// sink too and the test would pass on the unfixed code.
+func TestEncodeInterleavedReleasesSink(t *testing.T) {
+	encodeOnce := func() weak.Pointer[bytes.Buffer] {
+		sink := new(bytes.Buffer)
+		if err := EncodeInterleaved(sink, Config{SampleRate: 48000, Channels: 1}, make([]byte, 2*960)); err != nil {
+			t.Fatalf("EncodeInterleaved: %v", err)
+		}
+		return weak.Make(sink)
+	}
+	p := encodeOnce()
+	runtime.GC()
+	if p.Value() != nil {
+		t.Fatal("pooled Encoder still references the caller's sink after EncodeInterleaved returned")
+	}
+}

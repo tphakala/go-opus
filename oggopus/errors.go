@@ -60,13 +60,17 @@ var (
 // caller can act on. In-package tests assert against it directly.
 var errUninitialized = errors.New("oggopus: encoder or decoder is not initialized")
 
-// errNilWriter and errNilReader report a nil sink or source passed to the public
-// constructors. They are plain errors, not exported sentinels: a nil io.Writer or
-// io.Reader is a programming error, not a condition a caller branches on (matching
-// go-flac's and go-aac's pcm packages). They replace the panic that the first
-// header-page write (nil io.Writer) or the first container read (nil io.Reader)
-// would otherwise raise, so a caller that passes nil gets a clean error instead.
+// errNilWriter, errNilReader and errNilContext report a nil sink, source or
+// context passed to the public constructors and one-shot helpers. They are plain
+// errors, not exported sentinels: a nil io.Writer, io.Reader or context.Context is
+// a programming error, not a condition a caller branches on (matching go-flac's
+// and go-aac's pcm packages). They replace the panic that the first header-page
+// write (nil io.Writer), the first container read (nil io.Reader) or the first
+// ctx.Err call (nil context) would otherwise raise, so a caller that passes nil
+// gets a clean error instead.
 var (
 	errNilWriter = errors.New("oggopus: nil writer")
 	errNilReader = errors.New("oggopus: nil reader")
+	// errNilContext is returned by EncodeInterleavedContext for a nil ctx.
+	errNilContext = errors.New("oggopus: nil context")
 )
