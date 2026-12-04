@@ -176,8 +176,8 @@ func seekDecoder(t *testing.T, stream []byte) *Decoder {
 }
 
 // pageMetaOf returns the offsets and granules of every page of a stream.
-func pageMetaOf(t *testing.T, stream []byte) (offs []int, grans []int64, serials []uint32) {
-	t.Helper()
+func pageMetaOf(tb testing.TB, stream []byte) (offs []int, grans []int64, serials []uint32) {
+	tb.Helper()
 	off := 0
 	for off < len(stream) {
 		pg, n, err := parsePage(stream[off:])

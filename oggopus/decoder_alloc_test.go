@@ -526,30 +526,30 @@ func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 	}
 }
 
-// requireSeekShape fails t unless a seek to target in stream has the layout a
+// requireSeekShape fails tb unless a seek to target in stream has the layout a
 // seek row names: SeekToSample looks for a landing page below target-seekPreRoll
 // and finds one exactly when landing is set, and the audio pages span at least
 // scanWindow bytes, so chooseLanding bisects with findForward instead of only
 // walking pages with pageAt. The layout depends on encoder output, so it is
 // asserted rather than assumed.
-func requireSeekShape(t *testing.T, stream []byte, target int64, landing bool) {
-	t.Helper()
+func requireSeekShape(tb testing.TB, stream []byte, target int64, landing bool) {
+	tb.Helper()
 	d, err := NewDecoder(bytes.NewReader(stream))
 	if err != nil {
-		t.Fatalf("NewDecoder: %v", err)
+		tb.Fatalf("NewDecoder: %v", err)
 	}
 	if _, err := d.Length(); err != nil {
-		t.Fatalf("Length: %v", err)
+		tb.Fatalf("Length: %v", err)
 	}
 	_, have, err := d.chooseLanding(target - seekPreRoll)
 	if err != nil {
-		t.Fatalf("chooseLanding: %v", err)
+		tb.Fatalf("chooseLanding: %v", err)
 	}
 	if have != landing {
-		t.Fatalf("a seek to %d has a landing page = %v, want %v: the stream no longer has the shape this row needs", target, have, landing)
+		tb.Fatalf("a seek to %d has a landing page = %v, want %v: the stream no longer has the shape this row needs", target, have, landing)
 	}
 	if span := d.idx.linkEnd - d.idx.audioStart; span < scanWindow {
-		t.Fatalf("audio span is %d bytes, below the %d-byte scan window: the stream no longer has the shape this row needs", span, scanWindow)
+		tb.Fatalf("audio span is %d bytes, below the %d-byte scan window: the stream no longer has the shape this row needs", span, scanWindow)
 	}
 }
 
