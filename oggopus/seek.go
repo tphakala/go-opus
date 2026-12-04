@@ -228,11 +228,15 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // Seek works, including Seek relative to the end; otherwise it returns an error
 // wrapping ErrSeekUnsupported. It also returns ErrSeekUnsupported for a stream
 // with audio data on the OpusTags page, for one whose final granule position is
-// below the initial granule position plus the pre-skip, and for one with no
+// below the initial granule position plus the pre-skip, for one with no
 // end-of-stream page whose granule positions fall below the initial one or
-// overflow the sample count. A stream that starts at a nonzero granule position
-// (cropped or joined, RFC 7845 section 4.5) is supported: sample indexes count from
-// the first sample after the pre-skip. A first audio page that section 4.5 forbids
+// overflow the sample count, and for one in which a packet that Length has to
+// measure has no readable duration (opus.PacketDuration fails on it): a packet on
+// the first audio page that completes one, or, with no end-of-stream page, a
+// packet counted into the decoded total described below. A stream that starts at
+// a nonzero granule position (cropped or joined, RFC 7845 section 4.5) is
+// supported: sample indexes count from the first sample after the pre-skip. A
+// first audio page that section 4.5 forbids
 // (a packet completes on it but it has no granule position, or its granule position
 // is below its samples without the end-of-stream flag) returns an error that does
 // not wrap ErrSeekUnsupported; the Decoder stays usable for sequential decoding. A
@@ -245,8 +249,10 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // trusts the stream's final granule position, so a malformed stream whose granule
 // exceeds what it can decode reports more than sequential decoding yields.
 // A stream whose last page has no end-of-stream flag is not end-trimmed by
-// sequential decoding, so for it Length is the decoded total (the last granule
-// plus the packets that complete after it) and SeekToSample does not trim either.
+// sequential decoding, so for it Length is the decoded total (the granule position
+// of the next-to-last page that carries one plus the packets that complete after
+// that page, or every packet when only one page carries a granule position) and
+// SeekToSample does not trim either.
 func (d *Decoder) Length() (int64, error) {
 	if d.dec == nil {
 		return 0, errUninitialized
