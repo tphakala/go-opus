@@ -414,6 +414,8 @@ func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 	seekStream := encodeOgg(t, Config{SampleRate: 48000, Channels: 2, Bitrate: 256000},
 		allocNoise(rand.New(rand.NewPCG(122, 2)), 6*48000, 2, 32767))
 
+	seekOffsetStream := repage(t, seekStream, &repageOpts{offset: 1 << 32})
+
 	rows := []struct {
 		name   string
 		stream []byte
@@ -451,6 +453,9 @@ func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 		// bisection scans the whole span; the second lands on a page.
 		{name: "stereo/256k/seek-no-landing", stream: seekStream, seek: true, seekTo: 100000},
 		{name: "stereo/256k/seek-landing", stream: seekStream, seek: true, seekTo: 250000, landing: true},
+		// The same layout starting at a nonzero granule position: the initial granule
+		// is learned once, so seeking and rewinding allocate nothing for it either.
+		{name: "stereo/256k/seek-landing/offset", stream: seekOffsetStream, seek: true, seekTo: 250000, landing: true},
 		{name: "stereo/20ms/silk-hybrid", stream: silkHybrid},
 		{name: "stereo/20ms/silk-hybrid/rewind", stream: silkHybrid, seek: true, seekTo: 0},
 	}

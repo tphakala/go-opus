@@ -271,7 +271,8 @@ input, prints both caveats, and skips any comparator that is not installed.
   checked by decoding an impulse back to the exact sample it went in at, and the
   output is validated against ffmpeg rather than only against our own reader.
   The decoder reports its exact length and seeks to a sample index when the
-  source is an `io.ReadSeeker`. `SeekToSample` is fast and sample-aligned, but
+  source is an `io.ReadSeeker`, including for streams that start at a nonzero
+  granule position (RFC 7845 section 4.5). `SeekToSample` is fast and sample-aligned, but
   its output can differ slightly from sequential decoding; `SeekToSampleExact`
   gives output bit-identical to sequential decoding, at a cost linear in the
   distance it decodes. The decoder bounds the memory a packet spanning pages can
