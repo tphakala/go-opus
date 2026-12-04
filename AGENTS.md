@@ -50,7 +50,8 @@ A change that violates one of these is wrong even if tests pass.
    - `opus`: `ErrBadArg`, `ErrBufferTooSmall`, `ErrInvalidPacket`, `ErrInternal`, `ErrUnsupported`.
    - `oggopus`: `ErrInvalidConfig`, `ErrClosed`, `ErrNotOpus` (first packet is not an OpusHead; not returned for non-Ogg input, a corrupt OpusHead or OpusTags errors), `ErrSeekUnsupported`, `ErrInvalidSeek`, `ErrPacketTooLarge`. The `oggopus` decoder also returns a wrapped `opus.ErrUnsupported` for an OpusHead channel mapping family it cannot decode (3, reserved 4 to 254).
    - `ErrDecodeLimit` and `ErrPacketTooLarge` are resource limits, not verdicts on the stream. Keep them distinct from the corruption errors.
-   - A nil sink or source, and the zero-value encoder or decoder, return plain errors rather than panicking.
+   - A nil sink, source or context, and the zero-value encoder or decoder, return plain errors rather than panicking.
+   - `EncodeInterleavedContext` returns an error wrapping `ctx.Err()` on cancellation (a caller decision, not a stream error) and may leave a partial stream, with no end-of-stream page, on the sink.
 9. **Decode output is always 48 kHz interleaved little-endian `int16`.** `Info.InputSampleRate` is informational only; label decoded PCM with the output rate (`OutputSampleRate`). The encoder accepts 8, 12, 16, 24 and 48 kHz, mono or stereo; `Config.Complexity` zero means the default (10), so the useful range is 1..10; frame durations are multiples of 20 ms (20 to 120).
 10. **Container timing is inline.** The Ogg writer carries duration in per-page granule positions, so no seeking is required on the sink. Pre-skip and end trim must decode back to the exact sample (impulse test), and output is validated against ffmpeg, not only the package's own reader.
 11. **The version is single-sourced.** The OpusTags vendor string derives from `opus.Version`; do not restate it as a literal.

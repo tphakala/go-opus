@@ -21,7 +21,8 @@
 // NewEncoder wraps any io.Writer; no seeking is ever required, because per-page
 // granule positions carry the duration inline. Reset rebinds an encoder to a new
 // sink for pooling, and EncodeInterleaved is the one-shot helper for a complete
-// in-memory buffer.
+// in-memory buffer. EncodeInterleavedContext is its cancellable form; a canceled
+// call can leave a partial stream on the sink, to be discarded.
 //
 // # Decoding
 //

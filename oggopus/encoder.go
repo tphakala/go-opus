@@ -1,6 +1,7 @@
 package oggopus
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -20,7 +21,8 @@ const sampleRate48k = OutputSampleRate
 // Encoder streams interleaved little-endian int16 PCM (as []byte) to an Ogg
 // Opus stream on an io.Writer, implementing io.WriteCloser. It is shaped exactly
 // like go-flac's pcm.Encoder: a flat Config, NewEncoder(w, cfg), Reset(w, cfg)
-// for pooling, and a one-shot EncodeInterleaved.
+// for pooling, and a one-shot EncodeInterleaved (with the cancellable form
+// EncodeInterleavedContext).
 //
 // Duration is carried in per-page granule positions written inline as the
 // stream progresses, so the Encoder is correct on a plain io.Writer with no
@@ -87,9 +89,10 @@ func (e *Encoder) reset(w io.Writer, cfg *Config) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
-	// Reject a nil sink after validation, so NewEncoder and EncodeInterleaved (which
-	// validates before it ever calls reset) both report a bad config first and agree
-	// on precedence. Without this, writing the header pages to a nil io.Writer panics.
+	// Reject a nil sink after validation, so NewEncoder and Reset report a bad config
+	// first. EncodeInterleavedContext validates and rejects a nil sink itself before
+	// its context check, so it agrees on precedence. Without this, writing the header
+	// pages to a nil io.Writer panics.
 	if w == nil {
 		return errNilWriter
 	}
@@ -289,16 +292,37 @@ func (e *Encoder) Close() error {
 	return e.cw.close(src48k)
 }
 
-// encoderPool backs EncodeInterleaved so repeated same-shape calls are
-// allocation-light, mirroring go-flac pcm.EncodeInterleaved.
+// encoderPool backs EncodeInterleaved and EncodeInterleavedContext so repeated
+// same-shape calls are allocation-light, mirroring go-flac pcm.EncodeInterleaved.
 var encoderPool = sync.Pool{New: func() any { return &Encoder{} }}
 
 // EncodeInterleaved encodes a complete interleaved little-endian int16 PCM
 // buffer to an Ogg Opus stream on w in a single call, mirroring go-flac
 // pcm.EncodeInterleaved. It draws an Encoder from an internal sync.Pool, so
 // repeated same-shape calls are allocation-light, and it is safe for concurrent
-// use. pcm must hold a whole number of samples for cfg.
+// use. pcm must hold a whole number of samples for cfg. EncodeInterleaved cannot
+// be canceled; EncodeInterleavedContext is the cancellable form.
 func EncodeInterleaved(w io.Writer, cfg Config, pcm []byte) error { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
+	return EncodeInterleavedContext(context.Background(), w, cfg, pcm)
+}
+
+// EncodeInterleavedContext is EncodeInterleaved with cancellation. It checks ctx
+// before writing anything and after each input frame (the frame length is set by
+// Config.FrameDurationMS), so the last check comes before the stream is closed.
+// Close still codes up to two more frames after that check: the zero-padded final
+// frame and the end padding.
+//
+// On cancellation it returns an error wrapping ctx.Err(), so errors.Is matches
+// context.Canceled or context.DeadlineExceeded. The stream is written to w as it
+// is encoded, so after a cancel w may already hold the start of a stream (the
+// header pages and any audio pages completed so far) with no end-of-stream page.
+// A caller writing to a file should discard it. A call whose ctx is already done
+// writes nothing. A cancel that lands after the last check is not reported: the
+// stream on w is then complete and the call returns nil.
+//
+// A bad Config, a pcm length that is not a whole number of samples, a nil w and a
+// nil ctx are reported before ctx is consulted.
+func EncodeInterleavedContext(ctx context.Context, w io.Writer, cfg Config, pcm []byte) error { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (as EncodeInterleaved)
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -306,13 +330,56 @@ func EncodeInterleaved(w io.Writer, cfg Config, pcm []byte) error { //nolint:goc
 	if len(pcm)%bytesPerSample != 0 {
 		return fmt.Errorf("%w: pcm length %d is not a whole number of %d-channel samples", ErrInvalidConfig, len(pcm), cfg.Channels)
 	}
+	// reset repeats the nil-writer check for NewEncoder and Reset; it is needed
+	// here too because the first ctx check runs before reset, and a canceled ctx
+	// must not mask a nil writer.
+	if w == nil {
+		return errNilWriter
+	}
+	if ctx == nil {
+		return errNilContext
+	}
 	e, _ := encoderPool.Get().(*Encoder)
 	defer encoderPool.Put(e)
-	if err := e.reset(w, &cfg); err != nil {
+	return encodeInterleaved(ctx, e, w, &cfg, pcm)
+}
+
+// encodeCanceled wraps a context error with the package prefix.
+func encodeCanceled(err error) error {
+	return fmt.Errorf("oggopus: encode canceled: %w", err)
+}
+
+// encodeInterleaved feeds pcm to e one input frame per Write, so ctx is checked
+// at frame granularity. Chunks of exactly frameBytes take Write's no-copy path
+// and the final short chunk lands in the carry, so the packets are the same as
+// one Write of the whole buffer. The first check precedes reset, so a ctx that
+// is already done leaves w untouched (reset writes the OpusHead page). A cancel
+// returns without Close and so writes no end-of-stream page; the next reset
+// clears the codec and carry state it leaves behind.
+//
+// Whatever the outcome, e no longer references w on return, because the one-shot
+// hands e back to encoderPool: both e.w and its container writer hold w, and
+// reset rebinds them.
+func encodeInterleaved(ctx context.Context, e *Encoder, w io.Writer, cfg *Config, pcm []byte) error {
+	defer func() {
+		e.w = nil
+		e.cw = nil
+	}()
+	if err := ctx.Err(); err != nil {
+		return encodeCanceled(err)
+	}
+	if err := e.reset(w, cfg); err != nil {
 		return err
 	}
-	if _, err := e.Write(pcm); err != nil {
-		return err
+	for len(pcm) > 0 {
+		n := min(len(pcm), e.frameBytes)
+		if _, err := e.Write(pcm[:n]); err != nil {
+			return err
+		}
+		pcm = pcm[n:]
+		if err := ctx.Err(); err != nil {
+			return encodeCanceled(err)
+		}
 	}
 	return e.Close()
 }
