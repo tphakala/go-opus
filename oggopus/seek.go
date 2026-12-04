@@ -105,8 +105,8 @@ func refOf(pg *page, off int64, n int) pageRef {
 	}
 }
 
-// pageAt parses the page that starts exactly at off. It returns nil, nil when no
-// valid page starts there.
+// pageAt parses the page that starts exactly at off. It reports ok false, with a
+// nil error, when no valid page starts there.
 func (s *pageScanner) pageAt(off int64) (ref pageRef, ok bool, err error) {
 	buf, err := s.window(off)
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *pageScanner) pageAt(off int64) (ref pageRef, ok bool, err error) {
 var capture = []byte(capturePattern)
 
 // findForward returns the first CRC-valid page whose start offset is in
-// [from, bound), or nil. The page itself may extend past bound.
+// [from, bound), or ok false. The page itself may extend past bound.
 func (s *pageScanner) findForward(from, bound int64) (ref pageRef, ok bool, err error) {
 	pos := from
 	for pos < bound {
@@ -174,7 +174,7 @@ func (s *pageScanner) findForward(from, bound int64) (ref pageRef, ok bool, err 
 }
 
 // findBackward returns the last CRC-valid page that starts at or after floor and
-// ends at or before end, or nil.
+// ends at or before end, or ok false.
 func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err error) {
 	for end > floor {
 		start := max(floor, end-scanWindow)

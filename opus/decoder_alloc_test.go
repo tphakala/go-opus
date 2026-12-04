@@ -279,8 +279,8 @@ func silkAllocSteps(t *testing.T) []silkAllocStep {
 
 // TestDecoderSILKHybridAllocatesNothing pins that SILK and hybrid decoding
 // allocates nothing from a fresh decoder's first Decode, including packet loss,
-// short concealment, CNG, DTX, in-band FEC, SILK-only redundancy and every mode
-// transition. The rows cover the largest buffers (48 kHz stereo, which also runs
+// short concealment, CNG, DTX, in-band FEC, SILK-only redundancy and mode
+// transitions. The rows cover the largest buffers (48 kHz stereo, which also runs
 // the IIR_FIR upsampler) and the down_FIR resampler at 12 kHz mono (stereo
 // packets into a mono decoder) and at 8 kHz stereo. Before the fix this
 // sequence took 2,447 to 2,845 allocations per row.
