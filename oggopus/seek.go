@@ -785,11 +785,16 @@ func (d *Decoder) chooseLanding(pre int64) (best pageRef, have bool, err error) 
 		if err != nil {
 			return pageRef{}, false, err
 		}
-		if !ok || d.samplePos(p.granule) > pre {
+		if !ok {
 			hi = mid
 			continue
 		}
-		if d.samplePos(p.granule) >= 0 {
+		pos := d.samplePos(p.granule)
+		if pos > pre {
+			hi = mid
+			continue
+		}
+		if pos >= 0 {
 			best, have = p, true
 		}
 		lo = p.end
