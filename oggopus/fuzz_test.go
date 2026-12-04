@@ -155,9 +155,10 @@ func FuzzContainerReader(f *testing.F) {
 // fragment a page without the continued flag leaves dangling, drops an audio
 // fragment when the next page's sequence number does not follow the previous
 // page's, drops the tail of an audio packet a continued page brings when no
-// fragment is pending, and stops after the end-of-stream page, at the first page that does not parse or belongs to
-// another stream, or at the end of data. It applies no size limit, so it agrees
-// with the reader only on the packets the reader returns without an error.
+// fragment is pending, and stops after the end-of-stream page, at the first page
+// that does not parse or belongs to another stream, or at the end of data. It
+// applies no size limit, so it agrees with the reader only on the packets the
+// reader returns without an error.
 func refPackets(data []byte) [][]byte {
 	var pkts [][]byte
 	var cur []byte

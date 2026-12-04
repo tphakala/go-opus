@@ -8,10 +8,10 @@ import (
 
 // findAudioPage walks stream's pages and returns where the first audio page that
 // satisfies pick starts (pageOff) and how long it is (pageLen), where the first
-// audio page starts (audioStart), and how many audio packets complete on the audio pages
-// before it. pick sees the page and how many audio pages precede it. The two header
-// pages must each hold exactly one whole header packet, so a caller can drop pages
-// after them.
+// audio page starts (audioStart), and how many audio packets complete on the
+// audio pages before it. pick sees the page and how many audio pages precede it.
+// The two header pages must each hold exactly one whole header packet, so a
+// caller can drop pages after them.
 func findAudioPage(tb testing.TB, stream []byte, pick func(pg *page, before int) bool) (audioStart, pageOff, pageLen, completedBefore int) {
 	tb.Helper()
 	off, index := 0, 0
