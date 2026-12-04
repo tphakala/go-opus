@@ -162,3 +162,84 @@ func TestEncodeInterleavedReleasesSink(t *testing.T) {
 		t.Fatal("pooled Encoder still references the caller's sink after EncodeInterleaved returned")
 	}
 }
+
+// errSinkFull is the error failingSink returns once it is full.
+var errSinkFull = errors.New("sink full")
+
+// failingSink accepts limit bytes, then fails every Write.
+type failingSink struct {
+	limit, n int
+	failed   bool
+}
+
+func (s *failingSink) Write(p []byte) (int, error) {
+	if s.n+len(p) > s.limit {
+		s.failed = true
+		return 0, errSinkFull
+	}
+	s.n += len(p)
+	return len(p), nil
+}
+
+// sinkCtx reports cancellation once its sink has failed, so a sink error that is
+// returned can be told apart from one hidden behind the context check after it.
+type sinkCtx struct {
+	context.Context
+	sink *failingSink
+}
+
+func (c sinkCtx) Err() error {
+	if c.sink.failed {
+		return context.Canceled
+	}
+	return nil
+}
+
+// TestEncodeInterleavedContextSinkError pins that a sink error is returned, both
+// when the OpusHead page fails inside reset and when the first audio page fails
+// in the frame loop. In the frame loop a context check follows each write, and
+// sinkCtx reports a cancel as soon as the sink fails, so that row also pins that
+// the write error is not replaced by a cancellation; reset has no check after
+// it, so there the context plays no part.
+func TestEncodeInterleavedContextSinkError(t *testing.T) {
+	cfg := Config{SampleRate: 48000, Channels: 1, FrameDurationMS: 20}
+	// reset writes only the OpusHead page; OpusTags goes out with the first audio
+	// packet. 7 s is 350 packets, more than one page holds, so the first audio page
+	// is written by a Write in the frame loop rather than by Close.
+	pcm := int16sToBytes(tone(7*48000, 1, 440, 48000))
+	var whole bytes.Buffer
+	if err := EncodeInterleaved(&whole, cfg, pcm); err != nil {
+		t.Fatalf("EncodeInterleaved: %v", err)
+	}
+	headers := 0 // OpusHead and OpusTags
+	for range 2 {
+		_, n, err := parsePage(whole.Bytes()[headers:])
+		if err != nil {
+			t.Fatalf("parsing header page: %v", err)
+		}
+		headers += n
+	}
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{"OpusHead page", 0},
+		{"first audio page", headers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &failingSink{limit: tc.limit}
+			err := EncodeInterleavedContext(sinkCtx{Context: t.Context(), sink: sink}, sink, cfg, pcm)
+			if !errors.Is(err, errSinkFull) {
+				t.Fatalf("err = %v, want it to wrap the sink error", err)
+			}
+			if errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want the sink error, not a cancellation", err)
+			}
+			// The sink took exactly the bytes before the page meant to fail, so the
+			// failure happened where the row says.
+			if sink.n != tc.limit {
+				t.Fatalf("sink accepted %d bytes before failing, want %d", sink.n, tc.limit)
+			}
+		})
+	}
+}
