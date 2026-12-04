@@ -21,6 +21,12 @@ type containerReader struct {
 	tags      opusTags
 
 	partial []byte // bytes of a packet still spanning pages
+	// seq is the sequence number of the last page processPage took. It is read only
+	// while partial holds a fragment, and only processPage fills partial, from a page
+	// of the same pass: newContainerReader, repositionAt (so restart too) and
+	// auxReader start with partial empty, so seq needs no reset when the reader is
+	// rebuilt or moved.
+	seq uint32
 	// queue holds the packets completed on the current page. An audio packet whose
 	// bytes all lie on the page aliases pg.body; a header packet or one completed
 	// from earlier pages aliases arena.
@@ -314,12 +320,14 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 // processPage reassembles the packets that complete on one page into the queue
 // and updates the granule and end-of-stream accounting. The tail of an audio packet
 // whose start was never read (a page that continues a packet when none is pending)
-// is dropped, not queued. An audio packet whose
-// bytes all lie on pg aliases pg.body, so pg must not be rewritten while the queue
-// is in use; the packet that continues to the next page is copied into partial. An
-// audio packet longer than cr.limit fails with ErrPacketTooLarge; a header packet
-// is cut to maxHeaderPacketLen instead, and fails with ErrPacketTooLarge only once
-// it spans more than maxHeaderSpan.
+// is dropped, not queued. An audio packet still pending when the next page does not
+// follow the previous one in sequence (pages are missing or repeated) is dropped
+// too, and that page's continued bytes are skipped, so bytes of different packets
+// are never joined. An audio packet whose bytes all lie on pg aliases pg.body, so
+// pg must not be rewritten while the queue is in use; the packet that continues to
+// the next page is copied into partial. An audio packet longer than cr.limit fails
+// with ErrPacketTooLarge; a header packet is cut to maxHeaderPacketLen instead, and
+// fails with ErrPacketTooLarge only once it spans more than maxHeaderSpan.
 func (cr *containerReader) processPage(pg *page) error {
 	if !cr.serialSet {
 		cr.serial = pg.serial
@@ -331,16 +339,25 @@ func (cr *containerReader) processPage(pg *page) error {
 		return fmt.Errorf("oggopus: unexpected serial %#08x (chained or multiplexed streams are unsupported)", pg.serial)
 	}
 
-	// If this page does not continue a packet but one was left dangling, the
-	// previous packet was truncated; drop it rather than fuse across a gap.
-	if pg.flags&flagContinued == 0 && len(cr.partial) > 0 {
+	gap := pg.sequence != cr.seq+1
+	cr.seq = pg.sequence
+
+	// A packet was left dangling and this page does not continue it: the previous
+	// packet was truncated. Or, for audio, the sequence number does not follow the
+	// previous page's, so pages between are missing or this one repeats one, and the
+	// bytes that open this page belong to a packet whose start is gone or to the rest
+	// of a packet whose middle is gone. Either way drop the fragment rather than fuse
+	// across the gap. A header packet is left to the header handling, as for skip
+	// below.
+	if len(cr.partial) > 0 && (pg.flags&flagContinued == 0 || (gap && cr.headers == 0)) {
 		cr.resetPartial()
 	}
 	// The opposite mismatch: the page continues a packet but none is pending, so it
 	// begins with the tail of a packet whose start was never read. The stream was
 	// cut out of a longer one (RFC 7845 section 4.5), or pages before this one are
-	// missing. Those bytes are not a packet, so the lacing values up to the end of
-	// that packet are skipped. A header packet is left to the header handling.
+	// missing, which includes a fragment the check above just dropped. Those bytes
+	// are not a packet, so the lacing values up to the end of that packet are
+	// skipped. A header packet is left to the header handling.
 	skip := pg.flags&flagContinued != 0 && len(cr.partial) == 0 && cr.headers == 0
 
 	hdrs := cr.headers
