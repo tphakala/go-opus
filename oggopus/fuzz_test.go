@@ -114,6 +114,7 @@ func FuzzContainerReader(f *testing.F) {
 	}
 	p.flush(true)
 	f.Add(p.out.Bytes())
+	f.Add(pageGapSeed(f))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		cr, err := newContainerReader(bufio.NewReader(bytes.NewReader(data)), nil)
@@ -151,15 +152,16 @@ func FuzzContainerReader(f *testing.F) {
 // refPackets reassembles the packets of the logical stream in data, OpusHead and
 // OpusTags first, into owned copies, as a reference for the container reader. It
 // keeps the first maxHeaderPacketLen bytes of each header packet, drops a
-// fragment a page without the continued flag leaves dangling, drops the tail of an
-// audio packet a continued page brings when no fragment is pending, and stops after the
-// end-of-stream page, at the first page that does not parse or belongs to
+// fragment a page without the continued flag leaves dangling, drops an audio
+// fragment when the next page's sequence number does not follow the previous
+// page's, drops the tail of an audio packet a continued page brings when no
+// fragment is pending, and stops after the end-of-stream page, at the first page that does not parse or belongs to
 // another stream, or at the end of data. It applies no size limit, so it agrees
 // with the reader only on the packets the reader returns without an error.
 func refPackets(data []byte) [][]byte {
 	var pkts [][]byte
 	var cur []byte
-	var serial uint32
+	var serial, prev uint32
 	for first := true; len(data) > 0; first = false {
 		pg, n, err := parsePage(data)
 		if err != nil {
@@ -174,9 +176,10 @@ func refPackets(data []byte) [][]byte {
 		} else if pg.serial != serial {
 			return pkts
 		}
-		if pg.flags&flagContinued == 0 {
+		if len(cur) > 0 && (pg.flags&flagContinued == 0 || (len(pkts) >= 2 && pg.sequence != prev+1)) {
 			cur = nil
 		}
+		prev = pg.sequence
 		skip := pg.flags&flagContinued != 0 && len(cur) == 0 && len(pkts) >= 2
 		off := 0
 		for _, l := range pg.segTable {
@@ -209,6 +212,20 @@ func oversizedPacketSeed(f *testing.F) []byte {
 	f.Helper()
 	return limitStream(f, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(),
 		[][]byte{filled(streamPacketLimit + 1)}, maxPageSegments, false)
+}
+
+// pageGapSeed returns a stream with the page that ends the first audio packet and
+// starts the second removed, so the page after it continues a packet whose start
+// is gone. The reader checks each page's CRC (page.go:237-239), so a mutation can
+// open a sequence gap only by deleting a whole page; this seed starts the fuzzer on
+// that path.
+func pageGapSeed(f *testing.F) []byte {
+	f.Helper()
+	pk := filled(600) // lacing values 255, 255, 90
+	stream := limitStream(f, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(),
+		[][]byte{pk, pk, pk, pk}, 2, true)
+	damaged, _ := withoutPage(f, stream, func(_ *page, before int) bool { return before == 1 })
+	return damaged
 }
 
 // oversizedTagsSeed returns a stream whose OpusTags is longer than the header

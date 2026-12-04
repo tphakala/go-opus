@@ -268,7 +268,7 @@ func TestContainerReleasesOversizedPacketBuffers(t *testing.T) {
 		if i > 0 {
 			flags = flagContinued
 		}
-		pg := page{flags: flags, serial: cr.serial, granule: granuleNone, segTable: full, body: make([]byte, maxPageBodyLen)}
+		pg := page{flags: flags, serial: cr.serial, sequence: uint32(i), granule: granuleNone, segTable: full, body: make([]byte, maxPageBodyLen)}
 		if err := cr.processPage(&pg); err != nil {
 			t.Fatalf("processPage: %v", err)
 		}
@@ -276,7 +276,7 @@ func TestContainerReleasesOversizedPacketBuffers(t *testing.T) {
 	if c := cap(cr.partial); c <= maxReusedBuf {
 		t.Fatalf("partial capacity %d after three full pages, want it above maxReusedBuf (%d)", c, maxReusedBuf)
 	}
-	pg := page{serial: cr.serial, granule: dur, segTable: []byte{17}, body: make([]byte, 17)}
+	pg := page{serial: cr.serial, sequence: 3, granule: dur, segTable: []byte{17}, body: make([]byte, 17)}
 	if err := cr.processPage(&pg); err != nil {
 		t.Fatalf("processPage: %v", err)
 	}
