@@ -281,3 +281,42 @@ func packetSamples48k(pkt []byte) (int, error) {
 	}
 	return n, nil
 }
+
+// initFault names why initialGranule could not apply RFC 7845 section 4.5.
+type initFault uint8
+
+const (
+	initOK           initFault = iota
+	initNoGranule              // the page completes a packet but carries no granule position
+	initBadPacket              // a packet's duration cannot be read
+	initBelowSamples           // granule below the page's samples without end-of-stream (invalid)
+)
+
+// initialGranule applies RFC 7845 section 4.5 to the first audio page that
+// completes a packet: granule is its granule position, eos its end-of-stream flag
+// and pkts the packets completing on it. It returns the initial granule g0 and sum,
+// the samples those packets decode to. A granule at or above sum gives
+// g0 = granule - sum, in [0, MaxInt64] because sum is at most 255 * 5760. A granule
+// below sum is an end-trimmed single page when eos is set (g0 = 0) and invalid
+// otherwise. g0 is 0 whenever fault is not initOK. It does not allocate, on any
+// path: the duration check returns sentinel errors (internal/packet/parse.go:361-371,
+// internal/packet/errors.go:18-22), so callers that need the cause rebuild it.
+func initialGranule(granule int64, eos bool, pkts [][]byte) (g0, sum int64, fault initFault) {
+	if granule == granuleNone {
+		return 0, 0, initNoGranule
+	}
+	for _, pkt := range pkts {
+		n, err := opus.PacketDuration(pkt)
+		if err != nil {
+			return 0, 0, initBadPacket
+		}
+		sum += int64(n)
+	}
+	switch {
+	case granule >= sum:
+		return granule - sum, sum, initOK
+	case eos:
+		return 0, sum, initOK
+	}
+	return 0, sum, initBelowSamples
+}
