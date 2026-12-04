@@ -229,19 +229,22 @@ func TestInitialGranuleHostile(t *testing.T) {
 			decoded: allDecoded(9),
 		},
 		{
+			// Without an end page the length starts from the last earlier granule. One
+			// below the initial granule cannot be turned into a count: counting only
+			// the packets after it would report fewer samples than Read yields.
 			name:    "granule below the initial granule before the final page, no end page",
 			pages:   []hostilePage{{3, 3*pkt + 1<<40}, {3, 50}, {3, 60}},
-			length:  -1,
+			wantErr: true,
 			decoded: allDecoded(9),
 		},
 		{
-			// The initial granule is MaxInt64 minus one page, the last earlier granule
-			// is 0 and the pre-skip is larger than what the packets after it decode
-			// to, so the unclamped total minus the pre-skip would pass MinInt64.
+			// The initial granule is MaxInt64 minus one page and the last earlier
+			// granule is 0, so their difference minus a large pre-skip would pass
+			// MinInt64 if it were computed.
 			name:    "last earlier granule far below the initial granule, large pre-skip",
 			pages:   []hostilePage{{3, math.MaxInt64}, {3, 0}, {3, 0}},
 			preSkip: 6000,
-			length:  0,
+			wantErr: true,
 			decoded: 9*pkt - 6000,
 		},
 		{

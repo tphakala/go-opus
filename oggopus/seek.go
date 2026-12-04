@@ -227,8 +227,9 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // It needs the reader given to NewDecoder or Reset to be an io.ReadSeeker whose
 // Seek works, including Seek relative to the end; otherwise it returns an error
 // wrapping ErrSeekUnsupported. It also returns ErrSeekUnsupported for a stream
-// with audio data on the OpusTags page and for one whose final granule position is
-// below the initial granule position plus the pre-skip, or whose granule positions
+// with audio data on the OpusTags page, for one whose final granule position is
+// below the initial granule position plus the pre-skip, and for one with no
+// end-of-stream page whose granule positions fall below the initial one or
 // overflow the sample count. A stream that starts at a nonzero granule position
 // (cropped or joined, RFC 7845 section 4.5) is supported: sample indexes count from
 // the first sample after the pre-skip. A first audio page that section 4.5 forbids
@@ -655,12 +656,16 @@ func (d *Decoder) measureLength(idx seekIndex, final int64, prev pageRef, havePr
 // granule of prev (the last granule-bearing page before the final one) minus the
 // initial granule, or from zero at the first audio page when there is none, and
 // adds the duration of every packet that completes after that point. A granule of
-// prev below the initial granule counts as zero. A total that would pass MaxInt64
-// returns a cached error wrapping ErrSeekUnsupported. cache has the meaning it has
-// for buildIndex.
+// prev below the initial granule, or a total that would pass MaxInt64, returns a
+// cached error wrapping ErrSeekUnsupported: the granule positions do not describe
+// the audio, so no length matches what sequential decoding yields. cache has the
+// meaning it has for buildIndex.
 func (d *Decoder) decodedTotal(idx seekIndex, prev pageRef, havePrev bool) (total int64, cache bool, err error) {
 	start := idx.audioStart
 	if havePrev {
+		if prev.granule < idx.start {
+			return 0, true, fmt.Errorf("%w: granule position %d is below the initial granule position %d", ErrSeekUnsupported, prev.granule, idx.start)
+		}
 		start = prev.off
 	}
 	if _, err := d.rs.Seek(start, io.SeekStart); err != nil {
@@ -671,7 +676,7 @@ func (d *Decoder) decodedTotal(idx seekIndex, prev pageRef, havePrev bool) (tota
 	br := bufio.NewReader(io.LimitReader(d.rs, idx.linkEnd-start))
 	cr := d.cr.auxReader(br)
 	if havePrev {
-		total = max(prev.granule-idx.start, 0)
+		total = prev.granule - idx.start
 	}
 	for first := true; ; first = false {
 		pg := &cr.pg
