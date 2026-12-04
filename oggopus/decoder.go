@@ -403,7 +403,8 @@ func (d *Decoder) fill() (done bool, err error) {
 		// without hitting the same failure, so an exact seek must restart.
 		d.inSequence = false
 		if errors.Is(err, ErrPacketTooLarge) {
-			// Latched: a later page would continue the packet from its middle.
+			// Latched: the reader would drop the rest of the packet and carry on
+			// with the next one, a silent gap in the audio.
 			d.err = err
 		}
 		return false, err
