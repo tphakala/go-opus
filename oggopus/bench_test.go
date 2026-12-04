@@ -29,6 +29,9 @@ import (
 //     workload the sync.Pool exists for, and the number that matters is allocs/op:
 //     the pool's whole job is to keep per-clip allocation flat.
 //   - DecodeStream: NewDecoder + WriteTo over a whole stream.
+//   - DecodeStreamPooled: the same decode with one Decoder reused through Reset.
+//   - DecodeInterleaved: the pooled one-shot decode, the mirror of EncodeInterleaved;
+//     its allocs/op shows what the decoder pool saves per clip.
 //   - Seek: one SeekToSample or SeekToSampleExact plus a 20 ms Read on a built index,
 //     over three page layouts (5 s, 1.7 s and 30.6 s pages). The page span bounds what
 //     a SeekToSample can decode and discard beyond its pre-roll, so it is reported as
@@ -219,6 +222,26 @@ func BenchmarkDecodeStreamPooled(b *testing.B) {
 				}
 				if _, err := d.WriteTo(io.Discard); err != nil {
 					b.Fatalf("WriteTo: %v", err)
+				}
+			}
+			reportRealtime(b, benchClipSeconds)
+		})
+	}
+}
+
+// BenchmarkDecodeInterleaved measures the pooled one-shot: the "many short clips"
+// workload DecodeInterleaved's sync.Pool exists for. Its allocs/op is the pool's
+// scorecard.
+func BenchmarkDecodeInterleaved(b *testing.B) {
+	for _, ch := range []int{1, 2} {
+		b.Run(fmt.Sprintf("ch%d", ch), func(b *testing.B) {
+			stream := benchStream(b, ch)
+
+			b.ReportAllocs()
+			b.SetBytes(int64(len(stream)))
+			for b.Loop() {
+				if _, _, err := DecodeInterleaved(bytes.NewReader(stream)); err != nil {
+					b.Fatalf("DecodeInterleaved: %v", err)
 				}
 			}
 			reportRealtime(b, benchClipSeconds)

@@ -195,6 +195,35 @@ func (d *Decoder) Reset(r io.Reader) error {
 	return d.init(r, prev, prevDec)
 }
 
+// release drops every reference a Decoder holds to the caller's source, so a
+// Decoder parked in decoderPool does not keep a file or network buffer reachable:
+// the source behind d.br, d.rs and the scan window, the caller's *bufio.Reader the
+// container reader reads through, and the parsed OpusTags, which only
+// newContainerReader assigns and nothing reads, but whose strings would otherwise
+// stay live. It keeps the read buffer, the PCM buffer, the codec and the container's
+// page and packet buffers, with the arena and the partial-packet buffer trimmed to
+// maxReusedBuf, so a call that ends right after a large multistream packet does
+// not park that packet's memory in the pool.
+//
+// A released Decoder must be Reset before any other use. It does not latch an
+// error: it is meant for a Decoder about to go back to decoderPool, which no
+// caller can read from.
+func (d *Decoder) release() {
+	if d.br != nil {
+		d.br.Reset(nil)
+	}
+	d.rs = nil
+	if d.scan != nil {
+		d.scan.rebind(nil)
+	}
+	if d.cr != nil {
+		d.cr.br = nil
+		d.cr.tags = opusTags{}
+		d.cr.resetArena()
+		d.cr.resetPartial()
+	}
+}
+
 // init parses and validates the container headers from r and populates the
 // decoder's per-stream state. It backs both NewDecoder and Reset, so the two agree
 // on header handling and on rejecting a nil source before any read. It sizes
