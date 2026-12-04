@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"math"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -24,6 +25,8 @@ func repageVariants() []*repageOpts {
 		{eosDangling: true},
 		{maxSegs: 255, trimFinal: 2000},
 		{maxSegs: 1, bogusGran: 50000},
+		{maxSegs: 3, offset: 1000},
+		{maxSegs: 1, offset: 1 << 40},
 	}
 }
 
@@ -692,30 +695,6 @@ func TestSeekTrailingJunk(t *testing.T) {
 	}
 }
 
-// TestSeekInitialOffsetUnsupported covers the RFC 7845 4.5 refusal.
-func TestSeekInitialOffsetUnsupported(t *testing.T) {
-	base := seekFixture(t, 1, 20, 48000, 64000)
-	stream := repage(t, base, &repageOpts{maxSegs: 3, offset: 1000})
-	d := seekDecoder(t, stream)
-	if _, err := d.Length(); !errors.Is(err, ErrSeekUnsupported) {
-		t.Fatalf("Length err = %v, want ErrSeekUnsupported", err)
-	}
-	if _, err := d.SeekToSample(5000); !errors.Is(err, ErrSeekUnsupported) {
-		t.Fatalf("SeekToSample err = %v, want ErrSeekUnsupported", err)
-	}
-	fresh := seekDecoder(t, stream)
-	if !bytes.Equal(readAll(t, d), readAll(t, fresh)) {
-		t.Fatal("failed Length/SeekToSample changed the sequential output")
-	}
-
-	bad := repage(t, base, &repageOpts{maxSegs: 3, offset: -5})
-	d = seekDecoder(t, bad)
-	_, err := d.Length()
-	if err == nil || errors.Is(err, ErrSeekUnsupported) {
-		t.Fatalf("Length err = %v, want a non-nil error other than ErrSeekUnsupported", err)
-	}
-}
-
 // TestResetReevaluatesSeekability pins I8.
 func TestResetReevaluatesSeekability(t *testing.T) {
 	a := seekFixture(t, 1, 20, 30000, 64000)
@@ -874,8 +853,9 @@ func TestSeekSourceWithPriorOffset(t *testing.T) {
 // longer than the scan window, so the bisection loop (not just the final walk) runs.
 func TestSeekLandingMatchesLinearScan(t *testing.T) {
 	base := seekFixture(t, 1, 20, 8*48000, 256000)
-	for _, segs := range []int{1, 3} {
-		stream := repage(t, base, &repageOpts{maxSegs: segs})
+	for _, o := range []repageOpts{{maxSegs: 1}, {maxSegs: 3}, {maxSegs: 3, offset: 1 << 40}} {
+		segs := o.maxSegs
+		stream := repage(t, base, &o)
 		if len(stream) < 2*scanWindow {
 			t.Fatalf("segs=%d: stream is %d bytes, too short to exercise the bisection", segs, len(stream))
 		}
@@ -890,8 +870,8 @@ func TestSeekLandingMatchesLinearScan(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if serials[i] == 0x1234 && grans[i] >= 0 && pg.completesPacket() && grans[i] >= expectedPreSkip {
-				cands = append(cands, cand{int64(off), grans[i] - expectedPreSkip})
+			if serials[i] == 0x1234 && grans[i] >= 0 && pg.completesPacket() && grans[i]-o.offset >= expectedPreSkip {
+				cands = append(cands, cand{int64(off), grans[i] - o.offset - expectedPreSkip})
 			}
 		}
 		d := seekDecoder(t, stream)
@@ -946,6 +926,18 @@ func FuzzDecoderSeek(f *testing.F) {
 	f.Add(valid.Bytes(), int64(0))
 	f.Add(valid.Bytes(), int64(500))
 	f.Add(valid.Bytes(), int64(1<<40))
+	// Streams that start at a nonzero granule position. A mutated seed cannot reach
+	// them: the page CRC rejects a changed granule.
+	pkts := slices.Repeat([][]byte{{0xFC, 0xFF, 0xFE}}, 5)
+	for _, pages := range [][]hostilePage{
+		{{5, 5*960 + 1<<40}},
+		{{3, 3*960 + math.MaxInt64 - 10000}, {2, 5*960 + math.MaxInt64 - 10000}},
+		{{3, 3*960 + 1<<40}, {2, 2000}},
+	} {
+		for _, target := range []int64{0, 3000, 1 << 40} {
+			f.Add(hostileStream(f, pkts, pages, 312, true), target)
+		}
+	}
 	f.Add(goldenHeadPage(), int64(3))
 	f.Add([]byte("OggS garbage"), int64(-1))
 

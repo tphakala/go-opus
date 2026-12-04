@@ -67,6 +67,9 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 			}
 		}
 	}
+	// landOffset is land with every granule position raised by 1000, so the stream
+	// starts at a nonzero granule position (RFC 7845 section 4.5).
+	landOffset := repage(t, seekFixture(t, 2, 20, 3*48000, 64000), &repageOpts{maxSegs: 3, offset: 1000})
 	rows := []struct {
 		name    string
 		a, b    []byte
@@ -99,6 +102,9 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 		// run. A partial read of 20000 bytes passed even with a codec reset that did
 		// nothing.
 		{"silk and hybrid partial", silkHybridStream(t), silkHybridStream(t), 300000, nil},
+		// stereo is end-trimmed, so an initial granule that survived Reset would cut
+		// samples from its tail.
+		{"offset->plain after landing seek", landOffset, stereo, 0, landedAndRead(100000, false)},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
