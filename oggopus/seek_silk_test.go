@@ -33,10 +33,9 @@ const (
 )
 
 // vectorStream returns the named RFC 8251 vector (01..12) as an Ogg Opus stream, with
-// every packet muxed at its own duration and no end trim. The vectors mix mono and
-// stereo packets and frame durations from 10 to 60 ms, so the head declares two
-// channels, as the stereo conformance decode does. It skips the test when the vectors
-// are not fetched.
+// every packet muxed at its own duration and no end trim. The head declares two
+// channels, as the stereo conformance decode does, whatever channel count a vector's
+// packets carry. It skips the test when the vectors are not fetched.
 func vectorStream(t *testing.T, name string) []byte {
 	t.Helper()
 	path := filepath.Join(vectorsDir, "testvector"+name+".bit")
@@ -84,10 +83,9 @@ func vectorStream(t *testing.T, name string) []byte {
 // libopus SILK and hybrid output: within silkSeekMaxDiff everywhere and exactly from
 // silkSeekSettle samples after the target. The other seek accuracy tests use this
 // package's own CELT-only encoder, so a pre-roll too short for SILK's LPC, LTP and
-// stereo prediction state, or a codec reset that leaves hybrid or mode-transition
-// state behind, would pass them. Vectors 02 (SILK NB), 05 (hybrid SWB) and 12 (SILK
-// NB, MB and WB with hybrid transitions) are the SILK and hybrid streams of the RFC
-// 8251 set.
+// stereo prediction state would pass them. Vectors 02 (SILK NB), 05 (hybrid SWB) and
+// 12 (SILK NB, MB and WB with hybrid transitions) are SILK and hybrid streams of the
+// RFC 8251 set.
 func TestSeekConvergesOnSILKAndHybrid(t *testing.T) {
 	if _, err := os.Stat(vectorsDir); err != nil {
 		t.Skipf("conformance vectors not present (%v); run task vectors", err)
