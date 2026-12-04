@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"testing"
 	"weak"
+
+	"github.com/tphakala/go-opus/internal/opustest"
 )
 
 // writeOnly wraps an io.Writer while deliberately NOT implementing io.Seeker.
@@ -386,7 +388,7 @@ func TestContainerCarriedPacketsUpTo8KiBDoNotAllocate(t *testing.T) {
 
 	var got int
 	var readErr error
-	counts := mallocsUntilZero(func() func() {
+	counts := opustest.MallocsUntilZero(func() func() {
 		cr, err := newContainerReader(bufio.NewReader(bytes.NewReader(data)), nil)
 		if err != nil {
 			t.Fatalf("newContainerReader: %v", err)

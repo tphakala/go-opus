@@ -7,7 +7,6 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/tphakala/go-opus/internal/opustest"
@@ -15,41 +14,14 @@ import (
 	"github.com/tphakala/go-opus/opus"
 )
 
-// mallocsUntilZero runs prepare and then the measured function it returns, up to
-// three times, and returns the exact number of heap allocations the measured
-// function made in each attempt. It stops at the first attempt that allocates
-// nothing. A decoder allocation is deterministic on a fresh decoder and repeats in
-// every attempt, while the runtime occasionally attributes a stray malloc to the
-// window, so one clean attempt is the pass condition. The two GCs empty any
-// sync.Pool, so a retry cannot pass on what an earlier attempt allocated.
-func mallocsUntilZero(prepare func() (measured func())) []uint64 {
-	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	var counts []uint64
-	var ms runtime.MemStats
-	for range 3 {
-		runtime.GC()
-		runtime.GC()
-		measured := prepare()
-		runtime.ReadMemStats(&ms)
-		before := ms.Mallocs
-		measured()
-		runtime.ReadMemStats(&ms)
-		counts = append(counts, ms.Mallocs-before)
-		if ms.Mallocs == before {
-			break
-		}
-	}
-	return counts
-}
-
 // requireAllocatesNothing builds a fresh decoder with newDec for each
-// mallocsUntilZero attempt and fails t unless run decodes with it without an
+// opustest.MallocsUntilZero attempt and fails t unless run decodes with it without an
 // error and allocates nothing in at least one attempt. what names the decoded
 // sequence in the failure message.
 func requireAllocatesNothing[D any](t *testing.T, newDec func() (D, error), what string, run func(D) error) {
 	t.Helper()
 	var runErr error
-	counts := mallocsUntilZero(func() func() {
+	counts := opustest.MallocsUntilZero(func() func() {
 		d, err := newDec()
 		if err != nil {
 			t.Fatalf("new decoder: %v", err)

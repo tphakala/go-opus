@@ -25,7 +25,7 @@ Packages:
 | `internal/packet` | TOC, frame codes 0-3, self-delimited framing, padding, repacketizer |
 | `internal/opuscompare` | Go port of `opus_compare.c`, the RFC conformance comparator |
 | `internal/reftest` | cgo differential harness against pinned libopus (build tag `refc`, test-only) |
-| `internal/opustest` | Synthetic SILK and hybrid packet generator for tests (the encoder is CELT-only); imported only by `_test.go` files |
+| `internal/opustest` | Synthetic SILK and hybrid packet generator for tests (the encoder is CELT-only) and the shared heap-allocation counter (`MallocsUntilZero`); imported only by `_test.go` files |
 | `internal/wav` | Minimal 16-bit PCM WAV reader for the CLIs |
 | `cmd/goopusdec`, `cmd/wav2opus`, `cmd/gentables` | Decoder CLI, encoder CLI and benchmark side, table generator |
 | `rules`, `tools` | gocritic ruleguard matchers (build tag `ruleguard`, lint-only); pinned tool dependencies |
