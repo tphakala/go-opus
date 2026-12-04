@@ -323,12 +323,11 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 // is dropped, not queued. An audio packet still pending when the next page does not
 // follow the previous one in sequence (pages are missing or repeated) is dropped
 // too, and that page's continued bytes are skipped, so bytes of different packets
-// are never joined. An audio packet whose
-// bytes all lie on pg aliases pg.body, so pg must not be rewritten while the queue
-// is in use; the packet that continues to the next page is copied into partial. An
-// audio packet longer than cr.limit fails with ErrPacketTooLarge; a header packet
-// is cut to maxHeaderPacketLen instead, and fails with ErrPacketTooLarge only once
-// it spans more than maxHeaderSpan.
+// are never joined. An audio packet whose bytes all lie on pg aliases pg.body, so
+// pg must not be rewritten while the queue is in use; the packet that continues to
+// the next page is copied into partial. An audio packet longer than cr.limit fails
+// with ErrPacketTooLarge; a header packet is cut to maxHeaderPacketLen instead, and
+// fails with ErrPacketTooLarge only once it spans more than maxHeaderSpan.
 func (cr *containerReader) processPage(pg *page) error {
 	if !cr.serialSet {
 		cr.serial = pg.serial
