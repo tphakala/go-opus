@@ -164,38 +164,6 @@ func TestInitialGranuleSingleEOSPage(t *testing.T) {
 	}
 }
 
-// hostilePage is one page of a hand-built stream: the number of packets that
-// complete on it and the granule position it carries.
-type hostilePage struct {
-	packets int
-	granule int64
-}
-
-// hostileStream writes mono headers with the given pre-skip and the pages in order,
-// taking packets from pkts. The last page carries the end-of-stream flag when eos
-// is set.
-func hostileStream(tb testing.TB, pkts [][]byte, pages []hostilePage, preSkip uint16, eos bool) []byte {
-	tb.Helper()
-	var buf bytes.Buffer
-	sw := newStreamWriter(&buf, 0x1234)
-	if err := sw.writeHeaders(testHead(1, preSkip), opusTags{vendor: "go-opus"}); err != nil {
-		tb.Fatal(err)
-	}
-	next := 0
-	for i, pg := range pages {
-		for range pg.packets {
-			if err := sw.writeAudioPacket(pkts[next], pg.granule); err != nil {
-				tb.Fatal(err)
-			}
-			next++
-		}
-		if err := sw.commit(eos && i == len(pages)-1); err != nil {
-			tb.Fatal(err)
-		}
-	}
-	return buf.Bytes()
-}
-
 // TestInitialGranuleHostile feeds attacker-chosen granule positions to the initial
 // granule arithmetic. Every row must return without a panic, report a length that
 // is never negative, and leave sequential decoding alone.
