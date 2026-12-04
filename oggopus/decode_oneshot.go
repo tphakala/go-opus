@@ -57,9 +57,9 @@ func DecodeInterleavedLimit(r io.Reader, maxBytes int) ([]byte, Info, error) {
 	d, _ := decoderPool.Get().(*Decoder)
 	out, info, err := decodeInterleaved(d, r, maxBytes)
 	// Put is not deferred: a panic inside the decode must not recycle a Decoder
-	// whose state is unknown. Every other exit, error returns included, goes back,
-	// because the next call's Reset makes it decode like a new Decoder whatever the
-	// last stream did.
+	// whose state is unknown. Every other exit, error returns included, goes back
+	// when poolable allows it, because the next call's Reset makes it decode like a
+	// new Decoder whatever the last stream did.
 	if d.poolable() {
 		decoderPool.Put(d)
 	}

@@ -95,8 +95,9 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 		}},
 		{"family1 after a mid-stream decode error", family1CorruptStream(t), family1Stream(t, 30), 0, readUntil(opus.ErrInvalidPacket)},
 		// A 20 ms stereo packet decodes to 3840 bytes, so 300000 bytes is past the first 40
-		// SILK packets and into the SILK/CELT transition pairs. A partial read of 20000
-		// bytes passed even with a codec reset that did nothing.
+		// SILK packets, the transition pairs and the long SILK packets, into the hybrid
+		// run. A partial read of 20000 bytes passed even with a codec reset that did
+		// nothing.
 		{"silk and hybrid partial", silkHybridStream(t), silkHybridStream(t), 300000, nil},
 	}
 	for _, row := range rows {
