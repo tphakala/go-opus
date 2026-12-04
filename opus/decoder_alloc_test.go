@@ -364,8 +364,9 @@ func multistreamSteps(t *testing.T, steps []silkAllocStep) []silkAllocStep {
 // MultistreamDecoder either, from its first Decode: both stream kinds of a family
 // 1 layout (one coupled and one mono stream, so the stereo and the mono copy-out
 // loops), self-delimited framing, the decoder's reused stream buffer, loss, CNG,
-// DTX, FEC, redundancy and every mode transition. Each packet is sent to both
-// streams. Before the SILK decode fix this sequence took 5,452 allocations.
+// DTX, FEC, redundancy and the mode transitions of that sequence. Each packet is
+// sent to both streams. Before the SILK decode fix this sequence took 5,452
+// allocations.
 func TestMultistreamDecoderSILKHybridAllocatesNothing(t *testing.T) {
 	const rate, ch = 48000, 3
 	steps := multistreamSteps(t, silkAllocSteps(t))

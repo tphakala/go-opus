@@ -437,6 +437,7 @@ func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 	// A seek target past the pre-roll needs a stream longer than the scan window and
 	// a known landing layout, so it gets its own source and leaves r untouched for
 	// the rows built from it.
+	silkHybrid := silkHybridStream(t)
 	seekStream := encodeOgg(t, Config{SampleRate: 48000, Channels: 2, Bitrate: 256000},
 		allocNoise(rand.New(rand.NewPCG(122, 2)), 6*48000, 2, 32767))
 
@@ -477,7 +478,8 @@ func TestDecoderReadAllocatesNothingAfterFirstRead(t *testing.T) {
 		// bisection scans the whole span; the second lands on a page.
 		{name: "stereo/256k/seek-no-landing", stream: seekStream, seek: true, seekTo: 100000},
 		{name: "stereo/256k/seek-landing", stream: seekStream, seek: true, seekTo: 250000, landing: true},
-		{name: "stereo/20ms/silk-hybrid", stream: silkHybridStream(t)},
+		{name: "stereo/20ms/silk-hybrid", stream: silkHybrid},
+		{name: "stereo/20ms/silk-hybrid/rewind", stream: silkHybrid, seek: true, seekTo: 0},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -580,12 +582,12 @@ func requireSeekShape(t *testing.T, stream []byte, target int64, landing bool) {
 
 // silkHybridStream returns a stereo Ogg Opus stream of 109 packets of 20 ms each
 // whose payloads are SILK, hybrid and CELT in the sequence below, so a Read
-// crosses every mode transition through the container. SILK and hybrid packets
+// crosses the mode transitions listed below through the container. SILK and hybrid packets
 // are random payloads behind a valid TOC (the encoder is CELT-only); CELT packets
 // come from the encoder. Every packet lasts 20 ms because writeContainer takes one
 // duration for all of them and derives the page granules from it. The sequence:
 // 40 SILK, one TOC-only SILK (DTX), 5 (short SILK, CELT) pairs, 5 (CELT, short
-// SILK) pairs, 10 long SILK (in-band redundancy), 20 hybrid, 5 (hybrid, short
+// SILK) pairs, 10 long SILK (long enough to carry in-band redundancy), 20 hybrid, 5 (hybrid, short
 // SILK) pairs, 3 CELT and 5 hybrid. A short SILK packet is 2 payload bytes, too
 // short to carry the redundancy flag.
 func silkHybridStream(t *testing.T) []byte {
