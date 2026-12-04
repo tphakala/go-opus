@@ -16,8 +16,9 @@ No cgo. The one direct runtime dependency is github.com/tphakala/simd (pure Go p
 It is the Opus member of a family of pure-Go audio libraries that also covers
 [WAV](https://github.com/tphakala/go-wav),
 [FLAC](https://github.com/tphakala/go-flac),
-[AAC](https://github.com/tphakala/go-aac) and
-[M4A](https://github.com/tphakala/go-m4a), and it presents the same API shape as
+[AAC](https://github.com/tphakala/go-aac),
+[M4A](https://github.com/tphakala/go-m4a) and
+[MP3](https://github.com/tphakala/go-mp3), and it presents the same API shape as
 its siblings, so a program that already speaks one of them speaks this one too.
 
 ## Install
@@ -282,9 +283,10 @@ input, prints both caveats, and skips any comparator that is not installed.
   `opus.ErrUnsupported`.
 - `pcm`: a thin facade over `oggopus` that presents the codec under the uniform
   `<module>/pcm` import path, matching
-  [go-flac](https://github.com/tphakala/go-flac)'s and
-  [go-aac](https://github.com/tphakala/go-aac)'s `pcm` packages so a consumer
-  that wraps all three behind one codec interface swaps only the import path. Its
+  [go-flac](https://github.com/tphakala/go-flac)'s,
+  [go-aac](https://github.com/tphakala/go-aac)'s and
+  [go-mp3](https://github.com/tphakala/go-mp3)'s `pcm` packages so a consumer
+  that wraps all four behind one codec interface swaps only the import path. Its
   types are aliases of the `oggopus` types, so the two packages interoperate
   without conversion.
 

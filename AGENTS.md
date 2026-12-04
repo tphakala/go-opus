@@ -4,7 +4,7 @@ Orientation for coding agents and automated reviewers working on this repository
 
 ## What this is
 
-`github.com/tphakala/go-opus` is a pure-Go Opus codec (RFC 6716), a transliteration of libopus v1.6.1 built as `FIXED_POINT + DISABLE_FLOAT_API`. It is the Opus member of a family with go-wav, go-flac, go-aac and go-m4a, and it presents the same API shape as them (`pcm` facade, `NewX` plus `Reset`, flat `Config`, one-shot helpers). It aims to:
+`github.com/tphakala/go-opus` is a pure-Go Opus codec (RFC 6716), a transliteration of libopus v1.6.1 built as `FIXED_POINT + DISABLE_FLOAT_API`. It is the Opus member of a family with go-wav, go-flac, go-aac, go-m4a and go-mp3, and it presents the same API shape as them (`pcm` facade, `NewX` plus `Reset`, flat `Config`, one-shot helpers). It aims to:
 
 1. **Build anywhere Go builds.** No cgo in the published module. The runtime dependency is `github.com/tphakala/simd` (assembly plus pure-Go fallback, also cgo-free) with its indirect `golang.org/x/sys`. `go-ruleguard/dsl` is lint-only behind a build tag.
 2. **Be bit-exact with libopus.** Every ported layer, and the encoder's whole packets, are asserted byte-identical to the pinned C reference. The decoder passes all 12 RFC 6716 / RFC 8251 test vectors. Bit-exactness is the correctness contract of the internal codec packages.
