@@ -27,7 +27,7 @@ const (
 	// 02, 44 on 05 and 31 on 12, and the latest differing sample is 28188 samples
 	// after its target (vector 05). The bounds are at least twice those maxima. At
 	// seekPreRoll = 3840 (80 ms) the largest differences are 1151 (vector 02), 1581 (05)
-	// and 1597 (12), and every vector still differs 48000 samples after a target.
+	// and 1597 (12).
 	silkSeekMaxDiff = 128
 	silkSeekSettle  = 64000
 )

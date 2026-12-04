@@ -248,8 +248,7 @@ func pageSeconds(b *testing.B, stream []byte) float64 {
 // already built, over the three page layouts this package's encoder writes:
 //
 //   - mono/20ms/64k: pages of 5.00 s (page_s).
-//   - stereo/20ms/256k: packets of several lacing values, so a page holds fewer
-//     packets; pages of 1.66 s.
+//   - stereo/20ms/256k: pages of 1.66 s.
 //   - mono/120ms/16k-cbr: 240-byte packets of 120 ms, one lacing value each, so a
 //     page holds 255 of them: 30.60 s, the longest pages the encoder writes and so
 //     the worst landing cost.
