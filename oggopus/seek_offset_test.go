@@ -335,3 +335,17 @@ func TestInitialGranuleHostile(t *testing.T) {
 		})
 	}
 }
+
+// TestInitialGranuleAudioOnTagsPage pins that audio sharing the OpusTags page (an
+// RFC 7845 section 3 violation) leaves the initial granule at 0: Read yields what it
+// yields for the same packets on pages of their own, end trim included. Learning the
+// initial granule from the next page instead would cut the first packet's samples
+// from the tail.
+func TestInitialGranuleAudioOnTagsPage(t *testing.T) {
+	base := seekFixture(t, 1, 20, 48000, 64000)
+	want := streamingDecode(t, repage(t, base, &repageOpts{maxSegs: 3}))
+	got := streamingDecode(t, repage(t, base, &repageOpts{maxSegs: 3, audioOnTags: true}))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("audio on the OpusTags page: Read yields %d bytes, the same packets on their own pages %d", len(got), len(want))
+	}
+}
