@@ -72,6 +72,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       # The RFC 6716 / RFC 8251 conformance vectors are ~75 MB and are never
       # committed (.gitignore), so without this step opus/conformance_test.go SKIPS
+      # (and so does the SILK and hybrid seek test in oggopus/seek_silk_test.go)
       # and the RFC gate is not running on any push at all: 12/12 vectors passing
       # locally, nothing enforcing it in CI. Only the archive is cached (the
       # extracted 121 MB of PCM re-expands from it in a couple of seconds), and the
