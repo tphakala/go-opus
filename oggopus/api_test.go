@@ -258,6 +258,12 @@ func TestNilSinkAndSourceRejected(t *testing.T) {
 		t.Fatalf("EncodeInterleavedContext(canceled, nil, bad cfg): got %v, want ErrInvalidConfig", err)
 	}
 
+	// A pcm length that is not a whole number of samples is also reported before
+	// the context is consulted.
+	if err := EncodeInterleavedContext(canceled, &bytes.Buffer{}, valid, make([]byte, 3)); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("EncodeInterleavedContext(canceled, partial sample): got %v, want ErrInvalidConfig", err)
+	}
+
 	// A nil context is a plain error, not a panic on ctx.Err, and writes nothing.
 	var sink bytes.Buffer
 	//nolint:staticcheck // SA1012: a nil context is the case under test
@@ -266,5 +272,18 @@ func TestNilSinkAndSourceRejected(t *testing.T) {
 	}
 	if sink.Len() != 0 {
 		t.Fatalf("nil-context call wrote %d bytes, want 0", sink.Len())
+	}
+	// A nil context does not mask a nil writer, a partial sample or a bad config.
+	//nolint:staticcheck // SA1012: a nil context is the case under test
+	if err := EncodeInterleavedContext(nil, &sink, valid, make([]byte, 3)); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("EncodeInterleavedContext(nil ctx, partial sample): got %v, want ErrInvalidConfig", err)
+	}
+	//nolint:staticcheck // SA1012: a nil context is the case under test
+	if err := EncodeInterleavedContext(nil, nil, valid, make([]byte, 4)); !errors.Is(err, errNilWriter) {
+		t.Fatalf("EncodeInterleavedContext(nil ctx, nil writer): got %v, want errNilWriter", err)
+	}
+	//nolint:staticcheck // SA1012: a nil context is the case under test
+	if err := EncodeInterleavedContext(nil, &sink, Config{}, nil); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("EncodeInterleavedContext(nil ctx, bad cfg): got %v, want ErrInvalidConfig", err)
 	}
 }
