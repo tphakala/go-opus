@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	"github.com/tphakala/go-opus/opus"
 )
 
 // TestResetMatchesFreshDecoder pins that Reset onto a new stream yields exactly what
@@ -53,6 +55,18 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 			}
 		}
 	}
+	_, monoAudio := readContainer(t, bytes.NewReader(mono))
+	oversizeFirst := limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(),
+		append([][]byte{filled(audioPacketLimit(testHead(1, 312)) + 1)}, monoAudio...), maxPageSegments, true)
+	// readUntil reads a to the error want, the state a one-shot decode leaves it in.
+	readUntil := func(want error) func(t *testing.T, d *Decoder) {
+		return func(t *testing.T, d *Decoder) {
+			t.Helper()
+			if _, err := io.ReadAll(d); !errors.Is(err, want) {
+				t.Fatalf("ReadAll = %v, want an error wrapping %v", err, want)
+			}
+		}
+	}
 	rows := []struct {
 		name    string
 		a, b    []byte
@@ -71,6 +85,19 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 		{"family1->family1 after seek", family1Stream(t, 40), family1Stream(t, 30), 0, seekedAndRead},
 		{"stereo->stereo after landing seek", land, stereo, 0, landedAndRead(100000, false)},
 		{"stereo->stereo after exact seek", land, stereo, 0, landedAndRead(100000, true)},
+		{"mono after latched ErrPacketTooLarge", oversizeFirst, mono, 0, readUntil(ErrPacketTooLarge)},
+		{"stereo after ErrDecodeLimit", stereo, stereo, 0, func(t *testing.T, d *Decoder) {
+			t.Helper()
+			_, err := d.WriteTo(&cappedWriter{buf: new(bytes.Buffer), max: 10000})
+			if !errors.Is(err, ErrDecodeLimit) {
+				t.Fatalf("WriteTo = %v, want an error wrapping ErrDecodeLimit", err)
+			}
+		}},
+		{"family1 after a mid-stream decode error", family1CorruptStream(t), family1Stream(t, 30), 0, readUntil(opus.ErrInvalidPacket)},
+		// A 20 ms stereo packet decodes to 3840 bytes, so 300000 bytes is past the first 40
+		// SILK packets and into the SILK/CELT transition pairs. A partial read of 20000
+		// bytes passed even with a codec reset that did nothing.
+		{"silk and hybrid partial", silkHybridStream(t), silkHybridStream(t), 300000, nil},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

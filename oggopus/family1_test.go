@@ -94,6 +94,19 @@ func TestDecodeMultistreamFamilies(t *testing.T) {
 // its stream layout surfaces as opus.ErrInvalidPacket from Read, not as a panic or
 // silence.
 func TestDecoderFamily1CorruptPacket(t *testing.T) {
+	dec, err := NewDecoder(bytes.NewReader(family1CorruptStream(t)))
+	if err != nil {
+		t.Fatalf("NewDecoder: %v", err)
+	}
+	if _, err := io.ReadAll(dec); !errors.Is(err, opus.ErrInvalidPacket) {
+		t.Fatalf("ReadAll = %v, want an error wrapping opus.ErrInvalidPacket", err)
+	}
+}
+
+// family1CorruptStream is a family-1 stream with the layout of family1Stream (3
+// channels, 2 streams, 1 coupled) whose middle packet is too short for it.
+func family1CorruptStream(t *testing.T) []byte {
+	t.Helper()
 	const (
 		frameSize = 960
 		nFrames   = 8
@@ -117,13 +130,7 @@ func TestDecoderFamily1CorruptPacket(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	writeContainer(t, &buf, head, opusTags{vendor: "go-opus"}, packets, frameSize, int64(nFrames*frameSize))
-	dec, err := NewDecoder(&buf)
-	if err != nil {
-		t.Fatalf("NewDecoder: %v", err)
-	}
-	if _, err := io.ReadAll(dec); !errors.Is(err, opus.ErrInvalidPacket) {
-		t.Fatalf("ReadAll = %v, want an error wrapping opus.ErrInvalidPacket", err)
-	}
+	return buf.Bytes()
 }
 
 // TestNewFrameDecoderRejectsBadFamily1Header confirms a family-1 OpusHead with an
