@@ -3,6 +3,7 @@ package oggopus
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 	"testing"
 )
 
@@ -14,7 +15,7 @@ import (
 func resignPages(data []byte) []byte {
 	out := bytes.Clone(data)
 	for off := 0; ; {
-		i := bytes.Index(out[off:], []byte(capturePattern))
+		i := bytes.Index(out[off:], capture)
 		if i < 0 {
 			return out
 		}
@@ -52,31 +53,23 @@ func signPage(b []byte) int {
 	return total
 }
 
-// TestResignPagesKeepsMutatedPagesValid pins what the fuzz targets rely on: a
+// TestResignPagesKeepsMutatedPagesValid pins what FuzzDecoderSeek relies on: a
 // byte changed inside a page fails the page check, and after resignPages every
-// page parses again with the change in place. Bytes that hold no whole page are
-// returned as they were.
+// page parses again with the change in place. A page that parsePage rejects
+// before it reaches the checksum, and bytes that hold no page, are returned as
+// they were.
 func TestResignPagesKeepsMutatedPagesValid(t *testing.T) {
 	pkts := [][]byte{filled(300), filled(17), filled(600)}
 	stream := limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), pkts, 2, true)
 	if signed := resignPages(stream); !bytes.Equal(signed, stream) {
 		t.Fatal("resignPages changed a valid stream")
 	}
-
-	// Offsets of the pages, to mutate one field in each kind of position.
-	var offs []int
-	for off := 0; off < len(stream); {
-		_, n, err := parsePage(stream[off:])
-		if err != nil {
-			t.Fatalf("parsePage at %d: %v", off, err)
-		}
-		offs = append(offs, off)
-		off += n
-	}
+	offs, _, _ := pageMetaOf(t, stream)
 	if len(offs) < 4 {
 		t.Fatalf("fixture has %d pages, want at least 4", len(offs))
 	}
 	last := offs[len(offs)-1]
+
 	for name, at := range map[string]int{
 		"flags":    offs[2] + 5,
 		"granule":  offs[2] + 6,
@@ -86,15 +79,7 @@ func TestResignPagesKeepsMutatedPagesValid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			mutated := bytes.Clone(stream)
 			mutated[at] ^= 0x40
-			pages := 0
-			for off := 0; off < len(mutated); pages++ {
-				_, n, err := parsePage(mutated[off:])
-				if err != nil {
-					break
-				}
-				off += n
-			}
-			if pages == len(offs) {
+			if got, _, _ := pageMetaOf(t, mutated); len(got) == len(offs) {
 				t.Fatal("the mutated stream still parses: the mutation does not reach the page check")
 			}
 
@@ -102,31 +87,26 @@ func TestResignPagesKeepsMutatedPagesValid(t *testing.T) {
 			if len(signed) != len(mutated) || signed[at] != mutated[at] {
 				t.Fatal("resignPages lost the mutation")
 			}
-			off := 0
-			for i := range offs {
-				_, n, err := parsePage(signed[off:])
-				if err != nil {
-					t.Fatalf("page %d after resignPages: %v", i, err)
-				}
-				off += n
-			}
-			if off != len(signed) {
-				t.Fatalf("parsed %d of %d bytes", off, len(signed))
+			// No row changes a lacing value, so the pages start where they did.
+			if got, _, _ := pageMetaOf(t, signed); !slices.Equal(got, offs) {
+				t.Fatalf("after resignPages %d of %d pages parse", len(got), len(offs))
 			}
 		})
 	}
 
-	// A page cut short, a zero segment count and plain bytes hold no whole page.
+	badVersion, zeroSegs := bytes.Clone(stream), bytes.Clone(stream)
+	badVersion[last+4] = pageVersion + 1
+	zeroSegs[last+26] = 0
 	for name, data := range map[string][]byte{
-		"truncated": stream[:len(stream)-1],
-		"no pages":  []byte("OggS garbage that is not a page at all"),
-		"empty":     {},
+		"last page cut short": stream[:len(stream)-1],
+		"bad version":         badVersion,
+		"zero segment count":  zeroSegs,
+		"no pages":            []byte("OggS garbage that is not a page at all"),
+		"empty":               {},
 	} {
 		t.Run(name, func(t *testing.T) {
-			signed := resignPages(data)
-			// Only the cut page may differ: everything before it is already valid.
-			if !bytes.Equal(signed, data) {
-				t.Fatalf("resignPages changed %q input", name)
+			if signed := resignPages(data); !bytes.Equal(signed, data) {
+				t.Fatal("resignPages changed the input")
 			}
 		})
 	}

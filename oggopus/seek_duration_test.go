@@ -2,6 +2,7 @@ package oggopus
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/tphakala/go-opus/opus"
@@ -69,14 +70,8 @@ func TestLengthUnreadablePacketDuration(t *testing.T) {
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
-			need := 0
-			for _, pg := range row.pages {
-				need += pg.packets
-			}
-			pkts := make([][]byte, need)
-			for i := range pkts {
-				pkts[i] = good
-			}
+			// hostileStream takes as many packets as the pages name, seven at most.
+			pkts := slices.Repeat([][]byte{good}, 7)
 			pkts[row.badAt] = bad
 			d := seekDecoder(t, hostileStream(t, pkts, row.pages, 312, row.eos))
 
