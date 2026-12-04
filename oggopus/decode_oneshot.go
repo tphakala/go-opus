@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // DefaultMaxDecodedBytes is the ceiling DecodeInterleaved applies to its output.
@@ -36,6 +37,10 @@ var ErrDecodeLimit = errors.New("oggopus: decoded size limit exceeded")
 // a stream of unknown or unbounded length use NewDecoder, which streams the audio
 // without holding it in memory.
 //
+// It draws a Decoder from an internal sync.Pool, so repeated calls reuse the codec
+// and buffers instead of building them per call, and it is safe for concurrent
+// use.
+//
 // A stream whose first packet is not an OpusHead returns an error wrapping
 // ErrNotOpus.
 func DecodeInterleaved(r io.Reader) ([]byte, Info, error) {
@@ -46,10 +51,64 @@ func DecodeInterleaved(r io.Reader) ([]byte, Info, error) {
 // maxBytes is the largest decoded output it will return; a decode that would
 // exceed it stops and returns a wrapped ErrDecodeLimit. A maxBytes of zero or
 // less removes the ceiling, which is only safe for a stream the caller produced
-// or has otherwise bounded.
+// or has otherwise bounded. It shares DecodeInterleaved's pool and is safe for
+// concurrent use.
 func DecodeInterleavedLimit(r io.Reader, maxBytes int) ([]byte, Info, error) {
-	d, err := NewDecoder(r)
-	if err != nil {
+	d, _ := decoderPool.Get().(*Decoder)
+	out, info, err := decodeInterleaved(d, r, maxBytes)
+	// Put is not deferred: a panic inside the decode must not recycle a Decoder
+	// whose state is unknown. Every other exit, error returns included, goes back
+	// when poolable allows it, because the next call's Reset makes it decode like a
+	// new Decoder whatever the last stream did.
+	if d.poolable() {
+		decoderPool.Put(d)
+	}
+	return out, info, err
+}
+
+// decoderPool backs DecodeInterleaved and DecodeInterleavedLimit so repeated calls
+// reuse a Decoder's codec and buffers, mirroring encoderPool. An entry keeps the
+// codec, the read, page and PCM buffers and the packet buffers, up to the bound
+// poolable enforces. After a call, the last frame, page and packet of the previous
+// stream may stay in a pooled Decoder's memory until it is reused or collected;
+// they are rewritten before they are read, so they never reach another caller's
+// output. A test that installs a newFrameDecoder stub must call decodeInterleaved
+// with its own Decoder, not the exported one-shots: a pooled Decoder whose codec
+// fits would never reach the stub.
+var decoderPool = sync.Pool{New: func() any { return new(Decoder) }}
+
+// maxPooledChannels bounds what poolable keeps, both in API channels and in coded
+// channels (stream count plus coupled count). It is the largest family-1 layout:
+// 8 channels, at most 5 streams and 3 coupled, so 8 coded channels (RFC 7845
+// section 5.1.1.2).
+const maxPooledChannels = 8
+
+// poolable reports whether d may go back to decoderPool. It bounds the memory a
+// hostile OpusHead can park in the pool. The codec size follows the stream count
+// as well as the channel count: parseOpusHead puts no stream-count rule on mapping
+// family 255, so a 1-channel head with 255 streams builds a codec of about 15.4
+// MB, where the largest layout kept here, 8 channels and 8 mono streams, retains
+// about 0.61 MB (both measured on darwin/arm64, go1.27.4). The PCM buffer needs no
+// check of its own: Decoder.init grows it only after the codec is built and
+// nothing after that can fail, and a pooled Decoder starts within the bound. A
+// codec that is neither real adapter, which only a test stub is, is never pooled.
+func (d *Decoder) poolable() bool {
+	switch c := d.dec.(type) {
+	case nil, *opusFrameDecoder:
+		return true
+	case *opusMSFrameDecoder:
+		return c.channels <= maxPooledChannels &&
+			int(c.head.streamCount)+int(c.head.coupledCount) <= maxPooledChannels
+	default:
+		return false
+	}
+}
+
+// decodeInterleaved decodes the whole stream on r through d, which Reset rebinds
+// first. It releases d's references to r before returning, on every exit.
+func decodeInterleaved(d *Decoder, r io.Reader, maxBytes int) ([]byte, Info, error) {
+	defer d.release()
+	if err := d.Reset(r); err != nil {
 		return nil, Info{}, err
 	}
 	info := d.Info()
