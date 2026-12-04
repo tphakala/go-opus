@@ -122,7 +122,7 @@ type Decoder struct {
 // CELT, SILK or hybrid stream, also after SeekToSample or SeekToSampleExact
 // reposition it, except when a continued packet grows the buffers as above.
 // Those seeks allocate nothing either, whether or not they land on a page,
-// once Length or an earlier seek has allocated the window described below,
+// once Length or an earlier seek has built the stream's index (Reset discards it),
 // with the same exception.
 // OpusHead and OpusTags are cut as the package documentation describes, which
 // also covers the header packet size and the channel mapping families that make
