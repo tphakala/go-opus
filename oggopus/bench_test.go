@@ -15,8 +15,8 @@ import (
 // is what the CONTAINER adds on top: the deinterleave, the page assembly, the CRC, and
 // the per-stream setup.
 //
-// The four shapes here are the four ways a caller actually uses this package, and they
-// answer different questions:
+// The shapes here are the ways a caller actually uses this package, and they answer
+// different questions:
 //
 //   - EncodeFrame: steady-state Write of exactly one 20 ms frame. Isolates the
 //     container's per-frame cost from stream setup. This is the one whose allocs/op is
@@ -29,6 +29,10 @@ import (
 //     workload the sync.Pool exists for, and the number that matters is allocs/op:
 //     the pool's whole job is to keep per-clip allocation flat.
 //   - DecodeStream: NewDecoder + WriteTo over a whole stream.
+//   - Seek: one SeekToSample or SeekToSampleExact plus a 20 ms Read on a built index,
+//     over three page layouts (5 s, 1.7 s and 30.6 s pages). The page span bounds what
+//     a SeekToSample can decode and discard beyond its pre-roll, so it is reported as
+//     page_s next to the time.
 //
 // Run them with
 //
@@ -48,10 +52,17 @@ const benchClipSeconds = 1
 // int16 PCM: a swept tone plus a partial, decorrelated across channels so the stereo
 // decisions are live and the encoder is not sitting on the silence fast path.
 func benchAudio(channels int) []byte {
-	n := benchSampleRate * benchClipSeconds
+	return benchAudioSeconds(channels, benchClipSeconds)
+}
+
+// benchAudioSeconds is benchAudio for a clip of the given length. The sweep restarts
+// every second, so a long clip keeps the tone in audible range instead of aliasing,
+// and a one-second clip is exactly benchAudio's.
+func benchAudioSeconds(channels, seconds int) []byte {
+	n := benchSampleRate * seconds
 	out := make([]byte, 0, n*channels*2)
 	for i := range n {
-		t := float64(i)
+		t := float64(i % benchSampleRate)
 		v := 0.45*math.Sin(2*math.Pi*(440+0.05*t)*t/benchSampleRate) +
 			0.18*math.Sin(2*math.Pi*3100*t/benchSampleRate)
 		for c := range channels {
@@ -211,6 +222,110 @@ func BenchmarkDecodeStreamPooled(b *testing.B) {
 				}
 			}
 			reportRealtime(b, benchClipSeconds)
+		})
+	}
+}
+
+// pageSeconds returns the longest stretch of audio one page of stream covers: the
+// largest step between the granule positions of consecutive pages that carry one,
+// starting from the header pages' granule 0, in seconds. A SeekToSample decodes and
+// discards at most about this much beyond the seekPreRoll samples before its target.
+func pageSeconds(b *testing.B, stream []byte) float64 {
+	b.Helper()
+	_, grans, _ := pageMetaOf(b, stream)
+	var prev, widest int64
+	for _, g := range grans {
+		if g < 0 {
+			continue
+		}
+		widest = max(widest, g-prev)
+		prev = g
+	}
+	return float64(widest) / benchSampleRate
+}
+
+// BenchmarkSeek measures one seek plus a 20 ms Read on a decoder whose index is
+// already built, over the three page layouts this package's encoder writes:
+//
+//   - mono/20ms/64k: pages of 5.00 s (page_s).
+//   - stereo/20ms/256k: pages of 1.66 s.
+//   - mono/120ms/16k-cbr: 240-byte packets of 120 ms, one lacing value each, so a
+//     page holds 255 of them: 30.60 s, the longest pages the encoder writes and so
+//     the worst landing cost.
+//
+// Each op is the seek and a Read; the Read moves the decoder past the target so the
+// next SeekToSampleExact restarts instead of returning at once (the d.inSequence
+// branch of SeekToSampleExact). The sub-benchmarks:
+//
+//   - landing: SeekToSample to two thirds of the stream, which rebuilds the codec
+//     from a landing page and decodes seekPreRoll samples plus up to a page.
+//   - no-landing: SeekToSample to 100000, past the pre-roll but before any page
+//     ends 61440 samples earlier, so the bisection runs and decoding restarts at the
+//     first audio page.
+//   - exact: SeekToSampleExact to the middle, a restart and a linear decode.
+//
+// page_s is the longest page in seconds of audio. allocs/op was 0 on all nine
+// sub-benchmarks in a -benchmem run.
+func BenchmarkSeek(b *testing.B) {
+	layouts := []struct {
+		name    string
+		cfg     Config
+		seconds int
+	}{
+		{"mono/20ms/64k", Config{SampleRate: benchSampleRate, Channels: 1, Bitrate: 64000, FrameDurationMS: 20}, 30},
+		{"stereo/20ms/256k", Config{SampleRate: benchSampleRate, Channels: 2, Bitrate: 256000, FrameDurationMS: 20}, 30},
+		{"mono/120ms/16k-cbr", Config{SampleRate: benchSampleRate, Channels: 1, Bitrate: 16000, FrameDurationMS: 120, CBR: true}, 90},
+	}
+	for _, lay := range layouts {
+		var buf bytes.Buffer
+		if err := EncodeInterleaved(&buf, lay.cfg, benchAudioSeconds(lay.cfg.Channels, lay.seconds)); err != nil {
+			b.Fatalf("%s: EncodeInterleaved: %v", lay.name, err)
+		}
+		stream := buf.Bytes()
+		pageS := pageSeconds(b, stream)
+		length := int64(lay.seconds * benchSampleRate)
+		frame := benchSampleRate / 50 * lay.cfg.Channels * 2 // 20 ms of PCM
+		rows := []struct {
+			name    string
+			target  int64
+			exact   bool
+			landing bool
+		}{
+			{"landing", length * 2 / 3, false, true},
+			{"no-landing", 100000, false, false},
+			{"exact", length / 2, true, false},
+		}
+		b.Run(lay.name, func(b *testing.B) {
+			for _, row := range rows {
+				b.Run(row.name, func(b *testing.B) {
+					if !row.exact {
+						requireSeekShape(b, stream, row.target, row.landing)
+					}
+					d, err := NewDecoder(bytes.NewReader(stream))
+					if err != nil {
+						b.Fatalf("NewDecoder: %v", err)
+					}
+					if _, err := d.Length(); err != nil {
+						b.Fatalf("Length: %v", err)
+					}
+					out := make([]byte, frame)
+					seek := d.SeekToSample
+					if row.exact {
+						seek = d.SeekToSampleExact
+					}
+
+					b.ReportAllocs()
+					for b.Loop() {
+						if _, err := seek(row.target); err != nil {
+							b.Fatalf("seek to %d: %v", row.target, err)
+						}
+						if _, err := d.Read(out); err != nil {
+							b.Fatalf("Read: %v", err)
+						}
+					}
+					b.ReportMetric(pageS, "page_s")
+				})
+			}
 		})
 	}
 }

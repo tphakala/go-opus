@@ -25,6 +25,34 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 			t.Fatalf("read after seek: %v", err)
 		}
 	}
+	// land is 3 s on 60 ms pages, so a seek to 100000 has a landing page below
+	// 100000-seekPreRoll. landedAndRead leaves the decoder after a SeekToSample that
+	// lands, or, with exact set, after a SeekToSampleExact past that landing, which
+	// restarts from the first audio page because SeekToSample left the decoder out
+	// of sequence.
+	land := repage(t, seekFixture(t, 2, 20, 3*48000, 64000), &repageOpts{maxSegs: 3})
+	landedAndRead := func(target int64, exact bool) func(t *testing.T, d *Decoder) {
+		return func(t *testing.T, d *Decoder) {
+			t.Helper()
+			if _, err := d.Length(); err != nil {
+				t.Fatalf("Length: %v", err)
+			}
+			if _, have, err := d.chooseLanding(target - seekPreRoll); err != nil || !have {
+				t.Fatalf("a seek to %d has no landing page (have %v, err %v): the row would rewind instead of landing", target, have, err)
+			}
+			if _, err := d.SeekToSample(target); err != nil {
+				t.Fatalf("SeekToSample(%d): %v", target, err)
+			}
+			if exact {
+				if _, err := d.SeekToSampleExact(target + 20000); err != nil {
+					t.Fatalf("SeekToSampleExact(%d): %v", target+20000, err)
+				}
+			}
+			if _, err := io.ReadFull(d, make([]byte, 3000)); err != nil {
+				t.Fatalf("read after seek: %v", err)
+			}
+		}
+	}
 	rows := []struct {
 		name    string
 		a, b    []byte
@@ -41,6 +69,8 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 		{"family1 mapping 0,1->1,0", ms2(2, 0, 0, 1), ms2(2, 0, 1, 0), 5000, nil},
 		{"stereo->stereo after seek", stereo, stereo, 0, seekedAndRead},
 		{"family1->family1 after seek", family1Stream(t, 40), family1Stream(t, 30), 0, seekedAndRead},
+		{"stereo->stereo after landing seek", land, stereo, 0, landedAndRead(100000, false)},
+		{"stereo->stereo after exact seek", land, stereo, 0, landedAndRead(100000, true)},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

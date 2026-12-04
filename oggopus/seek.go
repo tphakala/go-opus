@@ -269,8 +269,10 @@ func (d *Decoder) Length() (int64, error) {
 // stationary content (steady tones, stereo especially) small differences can
 // persist for as long as the stream is read. Use SeekToSampleExact when the output
 // must match sequential decoding exactly. Streams written by this package use
-// large pages (up to about 255 packets), so a seek can decode and discard several
-// seconds.
+// large pages (up to about 255 packets), so a seek can decode and discard up to a
+// page of audio beyond the pre-roll, for example 5 s for a 64 kbps mono stream of
+// 20 ms frames and 30.6 s for a 16 kbps constant-bitrate mono stream of 120 ms
+// frames.
 //
 // It needs a seekable source as described for Length and returns the same errors
 // for the same reasons; a negative sampleIndex returns ErrInvalidSeek. Those
