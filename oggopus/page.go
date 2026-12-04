@@ -193,8 +193,8 @@ var errShortPage = errors.New("oggopus: buffer ends inside a page")
 // its total encoded length. A buffer that ends before the page does returns
 // errShortPage; a buffer that does not begin with a valid page returns another
 // error. It accepts exactly the pages readPage accepts. The returned page's
-// segTable and body alias b. The page is returned by value so that a scan that
-// parses a page at each candidate offset allocates nothing.
+// segTable and body alias b. The page is returned by value so that a parse that
+// finds a valid page allocates nothing.
 func parsePage(b []byte) (page, int, error) {
 	if len(b) < pageHeaderFixedLen {
 		return page{}, 0, errShortPage
