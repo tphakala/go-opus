@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"slices"
 )
 
@@ -73,7 +74,7 @@ type Decoder struct {
 	pcm         []byte        // view of pcmBuf awaiting delivery
 	br          *bufio.Reader // source read buffer, kept across Reset and re-pointed at each source
 	preSkipLeft int           // pre-skip samples per channel still to drop
-	delivered   int64         // samples per channel already produced
+	delivered   int64         // per-channel index of the next sample: the samples produced so far, counted from where a seek landed; saturates at the largest int64
 	limit       int64         // total output samples per channel, or -1 until known
 
 	// Seeking state. rs is nil unless the source is a working io.ReadSeeker. idx is
@@ -437,13 +438,18 @@ func (d *Decoder) fill() (done bool, err error) {
 	}
 	// End-trim so the total delivered equals finalGranule - preSkip. The floor is
 	// taken in int64 before converting: a limit learned only at the EOS page can sit
-	// further below delivered than a 32-bit int holds.
-	if d.limit >= 0 && d.delivered+int64(perChan) > d.limit {
+	// further below delivered than a 32-bit int holds. The test compares the room
+	// left under the limit, not delivered plus the packet: after a seek delivered
+	// starts at a position taken from a granule, which the stream chooses, so that
+	// sum can pass the largest int64.
+	if d.limit >= 0 && int64(perChan) > d.limit-d.delivered {
 		keep := int(max(d.limit-d.delivered, 0))
 		samples = samples[:keep*d.info.Channels]
 		perChan = keep
 	}
-	d.delivered += int64(perChan)
+	// Saturate for the same reason: a stream with no end-of-stream page is never
+	// trimmed, and a count that wrapped negative would sit below skipTo again.
+	d.delivered += min(int64(perChan), math.MaxInt64-d.delivered)
 
 	// Build the bytes from the start of pcmBuf, not of d.pcm: Read and WriteTo
 	// advance d.pcm, which would shrink its capacity to the undelivered tail and
