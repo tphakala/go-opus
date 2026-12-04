@@ -322,7 +322,7 @@ func EncodeInterleaved(w io.Writer, cfg Config, pcm []byte) error { //nolint:goc
 //
 // A bad Config, a pcm length that is not a whole number of samples, a nil w and a
 // nil ctx are reported before ctx is consulted.
-func EncodeInterleavedContext(ctx context.Context, w io.Writer, cfg Config, pcm []byte) error { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
+func EncodeInterleavedContext(ctx context.Context, w io.Writer, cfg Config, pcm []byte) error { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (as EncodeInterleaved)
 	if err := cfg.validate(); err != nil {
 		return err
 	}
