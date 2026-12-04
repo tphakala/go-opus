@@ -915,10 +915,11 @@ func TestSeekLandingMatchesLinearScan(t *testing.T) {
 
 // FuzzDecoderSeek feeds arbitrary bytes and a target through NewDecoder, Length,
 // SeekToSample, SeekToSampleExact (after a Reset) and a bounded drain. It must not
-// panic or hang, and when SeekToSample succeeds on a stream with an end-of-stream
-// page the drain must not exceed what Length says remains. Each input runs a second
-// time with its page checksums recomputed (resignPages), so a mutation inside a
-// page reaches the granule arithmetic instead of failing the page check.
+// panic or hang, and when SeekToSample succeeds on a stream whose last page has the
+// end-of-stream flag the drain must not exceed what Length says remains. Each input
+// runs a second time with its page checksums recomputed (resignPages), so a
+// mutation inside a page reaches the granule arithmetic instead of failing the
+// page check.
 func FuzzDecoderSeek(f *testing.F) {
 	var valid bytes.Buffer
 	cw, _ := newContainerWriter(&valid, 1, testHead(1, 312), opusTags{vendor: "v"})
