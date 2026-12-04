@@ -187,6 +187,26 @@ func TestParseOpusHeadFamily1(t *testing.T) {
 	}
 }
 
+// TestParseOpusHeadFamily1ChannelCounts checks every channel count from 1 to 255
+// on a family-1 head with a complete mapping table: parseOpusHead accepts exactly
+// 1 to 8 channels (RFC 7845 section 5.1.1.2) and rejects the rest with a plain
+// error.
+func TestParseOpusHeadFamily1ChannelCounts(t *testing.T) {
+	for n := 1; n <= 255; n++ {
+		b := opusHead{
+			version: opusHeadVersion, channels: byte(n), inputSampleRate: 48000,
+			mappingFamily: mappingFamily1, streamCount: 1, channelMapping: make([]byte, n),
+		}.marshal()
+		_, err := parseOpusHead(b)
+		if want := n <= 8; (err == nil) != want {
+			t.Fatalf("family 1 with %d channels: err = %v, want accepted = %v", n, err, want)
+		}
+		if errors.Is(err, opus.ErrUnsupported) || errors.Is(err, ErrNotOpus) {
+			t.Fatalf("family 1 with %d channels: err = %v, want a plain error", n, err)
+		}
+	}
+}
+
 // family2Channels is the list of channel counts RFC 8486 section 3.3 allows for
 // mapping family 2, copied from the RFC rather than computed, so the tests do not
 // share the parser's formula.
