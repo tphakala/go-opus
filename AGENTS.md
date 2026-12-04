@@ -9,7 +9,7 @@ Orientation for coding agents and automated reviewers working on this repository
 1. **Build anywhere Go builds.** No cgo in the published module. The runtime dependency is `github.com/tphakala/simd` (assembly plus pure-Go fallback, also cgo-free) with its indirect `golang.org/x/sys`. `go-ruleguard/dsl` is lint-only behind a build tag.
 2. **Be bit-exact with libopus.** Every ported layer, and the encoder's whole packets, are asserted byte-identical to the pinned C reference. The decoder passes all 12 RFC 6716 / RFC 8251 test vectors. Bit-exactness is the correctness contract of the internal codec packages.
 3. **Survive hostile input.** The packet parser, the Ogg readers and the decoder parse untrusted bytes. They must never panic, and allocations driven by a stream's own claims must stay bounded. Consumers are long-running services (BirdNET-Go is the main one).
-4. **Stay fast and allocation-light.** Steady-state encode and decode of the `opus` codec allocate nothing per frame (benchmarked in `opus/bench_test.go`, asserted by test for the multistream encoder, for CELT decoding through `opus` and `oggopus`, and for SILK, hybrid and mode-transition decoding (with loss, CNG and FEC) through `opus`). Encoders and decoders are poolable through `Reset`.
+4. **Stay fast and allocation-light.** Steady-state encode and decode of the `opus` codec allocate nothing per frame (benchmarked in `opus/bench_test.go`, asserted by test for the multistream encoder, for CELT decoding through `opus` and `oggopus`, for SILK, hybrid and mode-transition decoding (with loss, CNG and FEC) through `opus` and `opus.MultistreamDecoder`, for SILK and hybrid decoding through `oggopus`, and for `oggopus` seeks with and without a landing page). Encoders and decoders are poolable through `Reset`.
 
 Packages:
 
@@ -25,6 +25,7 @@ Packages:
 | `internal/packet` | TOC, frame codes 0-3, self-delimited framing, padding, repacketizer |
 | `internal/opuscompare` | Go port of `opus_compare.c`, the RFC conformance comparator |
 | `internal/reftest` | cgo differential harness against pinned libopus (build tag `refc`, test-only) |
+| `internal/opustest` | Synthetic SILK and hybrid packet generator for tests (the encoder is CELT-only); imported only by `_test.go` files |
 | `internal/wav` | Minimal 16-bit PCM WAV reader for the CLIs |
 | `cmd/goopusdec`, `cmd/wav2opus`, `cmd/gentables` | Decoder CLI, encoder CLI and benchmark side, table generator |
 | `rules`, `tools` | gocritic ruleguard matchers (build tag `ruleguard`, lint-only); pinned tool dependencies |

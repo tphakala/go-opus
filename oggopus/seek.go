@@ -116,7 +116,7 @@ func (s *pageScanner) pageAt(off int64) (ref pageRef, ok bool, err error) {
 	if perr != nil {
 		return pageRef{}, false, nil //nolint:nilerr // not a page at this offset is a result, not a failure
 	}
-	return refOf(pg, off, n), true, nil
+	return refOf(&pg, off, n), true, nil
 }
 
 var capture = []byte(capturePattern)
@@ -150,7 +150,7 @@ func (s *pageScanner) findForward(from, bound int64) (ref pageRef, ok bool, err 
 			}
 			pg, n, perr := parsePage(buf[c:])
 			if perr == nil {
-				return refOf(pg, pos+int64(c), n), true, nil
+				return refOf(&pg, pos+int64(c), n), true, nil
 			}
 			if errors.Is(perr, errShortPage) && c > 0 && len(buf)-c < maxPageLen && !s.eof {
 				// The page may fit once the window starts here.
@@ -198,7 +198,7 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 				break
 			}
 			if pg, pn, perr := parsePage(buf[c:]); perr == nil {
-				return refOf(pg, start+int64(c), pn), true, nil
+				return refOf(&pg, start+int64(c), pn), true, nil
 			}
 			i = c + len(capture) - 1
 		}

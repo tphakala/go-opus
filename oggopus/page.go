@@ -193,24 +193,25 @@ var errShortPage = errors.New("oggopus: buffer ends inside a page")
 // its total encoded length. A buffer that ends before the page does returns
 // errShortPage; a buffer that does not begin with a valid page returns another
 // error. It accepts exactly the pages readPage accepts. The returned page's
-// segTable and body alias b.
-func parsePage(b []byte) (*page, int, error) {
+// segTable and body alias b. The page is returned by value so that a scan that
+// parses a page at each candidate offset allocates nothing.
+func parsePage(b []byte) (page, int, error) {
 	if len(b) < pageHeaderFixedLen {
-		return nil, 0, errShortPage
+		return page{}, 0, errShortPage
 	}
 	if string(b[0:4]) != capturePattern {
-		return nil, 0, errBadCapture
+		return page{}, 0, errBadCapture
 	}
 	if b[4] != pageVersion {
-		return nil, 0, fmt.Errorf("oggopus: unsupported page version %d", b[4])
+		return page{}, 0, fmt.Errorf("oggopus: unsupported page version %d", b[4])
 	}
 	segCount := int(b[26])
 	if segCount == 0 {
-		return nil, 0, errors.New("oggopus: page has empty segment table")
+		return page{}, 0, errors.New("oggopus: page has empty segment table")
 	}
 	hdrLen := pageHeaderFixedLen + segCount
 	if len(b) < hdrLen {
-		return nil, 0, errShortPage
+		return page{}, 0, errShortPage
 	}
 	segTable := b[pageHeaderFixedLen:hdrLen]
 	bodyLen := 0
@@ -219,14 +220,14 @@ func parsePage(b []byte) (*page, int, error) {
 	}
 	total := hdrLen + bodyLen
 	if len(b) < total {
-		return nil, 0, errShortPage
+		return page{}, 0, errShortPage
 	}
 	body := b[hdrLen:total]
 	stored := binary.LittleEndian.Uint32(b[crcFieldOffset : crcFieldOffset+4])
 	if sum := pageCRC(b[:pageHeaderFixedLen], segTable, body); sum != stored {
-		return nil, 0, fmt.Errorf("oggopus: page CRC mismatch (stored %#08x, computed %#08x)", stored, sum)
+		return page{}, 0, fmt.Errorf("oggopus: page CRC mismatch (stored %#08x, computed %#08x)", stored, sum)
 	}
-	return &page{
+	return page{
 		flags:    headerType(b[5]),
 		granule:  int64(binary.LittleEndian.Uint64(b[6:14])),
 		serial:   binary.LittleEndian.Uint32(b[14:18]),

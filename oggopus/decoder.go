@@ -119,8 +119,11 @@ type Decoder struct {
 // packet allocates new ones until Reset, or a seek that starts reading at
 // another page, restores the initial ones. Once the first Read has decoded a
 // packet, Read and WriteTo calls that return no error allocate nothing for a
-// CELT stream, also after SeekToSample or SeekToSampleExact restart it at the
-// first audio page, except when a continued packet grows the buffers as above.
+// CELT, SILK or hybrid stream, also after SeekToSample or SeekToSampleExact
+// reposition it, except when a continued packet grows the buffers as above.
+// Those seeks allocate nothing either, whether or not they land on a page,
+// once Length or an earlier seek has allocated the window described below,
+// with the same exception.
 // OpusHead and OpusTags are cut as the package documentation describes, which
 // also covers the header packet size and the channel mapping families that make
 // NewDecoder fail.
