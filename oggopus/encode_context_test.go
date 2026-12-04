@@ -36,11 +36,29 @@ func TestEncodeInterleavedContextCancel(t *testing.T) {
 	cfg := Config{SampleRate: 48000, Channels: 2, FrameDurationMS: 20}
 	pcm := int16sToBytes(tone(3*960+100, 2, 440, 48000))
 
-	var full bytes.Buffer
-	if err := EncodeInterleaved(&full, cfg, pcm); err != nil {
+	// The reference is the streaming Encoder with one Write of the whole buffer, so
+	// the one-shot's frame-sized chunking and its sub-frame tail are compared with
+	// something other than themselves. Raw bytes differ by the random serial, so
+	// the comparison is on decoded PCM.
+	var ref bytes.Buffer
+	enc, err := NewEncoder(&ref, cfg)
+	if err != nil {
+		t.Fatalf("NewEncoder: %v", err)
+	}
+	if _, err := enc.Write(pcm); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	want := streamingDecode(t, ref.Bytes())
+	var oneShot bytes.Buffer
+	if err := EncodeInterleaved(&oneShot, cfg, pcm); err != nil {
 		t.Fatalf("EncodeInterleaved: %v", err)
 	}
-	want := streamingDecode(t, full.Bytes())
+	if got := streamingDecode(t, oneShot.Bytes()); !bytes.Equal(got, want) {
+		t.Fatal("EncodeInterleaved decodes differently from one streaming Write of the same PCM")
+	}
 
 	tests := []struct {
 		name  string
