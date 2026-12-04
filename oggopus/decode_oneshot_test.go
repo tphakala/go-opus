@@ -340,12 +340,37 @@ func TestDecoderPoolRetentionBound(t *testing.T) {
 	}
 }
 
+// pinDecoderPool makes a Put followed by a Get on this goroutine return the same
+// Decoder. sync.Pool keeps a private slot per P that other Ps cannot take, so the
+// test runs on one P, and it skips under -race, where Put drops one item in four
+// (GOROOT/src/sync/pool.go:104-108, go1.27.4). Without that, a test that reads a
+// Decoder back out of decoderPool could pass or fail by scheduling.
+func pinDecoderPool(t *testing.T) {
+	t.Helper()
+	if raceEnabled {
+		t.Skip("sync.Pool drops a quarter of Puts under -race, so a Decoder cannot be read back reliably")
+	}
+	prev := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(prev) })
+}
+
+// drainDecoderPool empties decoderPool: Get returns a new zero Decoder only when
+// nothing is left to take. A Decoder that has decoded anything holds a read buffer.
+func drainDecoderPool() {
+	for {
+		if d, _ := decoderPool.Get().(*Decoder); d.br == nil && d.cr == nil && d.dec == nil && d.pcmBuf == nil {
+			return
+		}
+	}
+}
+
 // TestDecodeInterleavedDropsUnpoolableDecoder pins that the exported one-shot
 // consults poolable before returning a Decoder to decoderPool. A 1-channel head
 // with 255 streams builds a codec of over 15 MB; after such a call, the next Get on
 // this goroutine must not hand that codec back. The check cannot fail on a correct
 // build: a Get that misses the pool just builds a new Decoder, which is poolable.
 func TestDecodeInterleavedDropsUnpoolableDecoder(t *testing.T) {
+	pinDecoderPool(t)
 	head := testStreamsHead(255, 312)
 	head.channels, head.channelMapping = 1, []byte{0}
 	stream := limitStream(t, head.marshal(), opusTags{vendor: "v"}.marshal(), nil, maxPageSegments, true)
@@ -354,6 +379,63 @@ func TestDecodeInterleavedDropsUnpoolableDecoder(t *testing.T) {
 	}
 	if d, _ := decoderPool.Get().(*Decoder); !d.poolable() {
 		t.Errorf("decoderPool returned a Decoder holding an unpoolable codec (%T)", d.dec)
+	}
+}
+
+// panicSource is an io.Reader whose Read panics with panicSourceValue.
+type panicSource struct{}
+
+const panicSourceValue = "oggopus test: source panic"
+
+func (panicSource) Read([]byte) (int, error) { panic(panicSourceValue) }
+
+// TestDecodeInterleavedPanicDropsDecoder pins that a panic inside the decode does
+// not send the Decoder back to decoderPool: Put is not deferred. The marker
+// Decoder is the only one in the pool, so the call takes it; the read that panics
+// comes after the call has bound a read buffer to it, which shows the call did.
+func TestDecodeInterleavedPanicDropsDecoder(t *testing.T) {
+	pinDecoderPool(t)
+	drainDecoderPool()
+	marker := &Decoder{pcmBuf: make([]byte, 0, 1)}
+	decoderPool.Put(marker)
+	func() {
+		defer func() {
+			if got := recover(); got != panicSourceValue {
+				t.Errorf("recovered %v, want the source's panic %q", got, panicSourceValue)
+			}
+		}()
+		_, _, _ = DecodeInterleaved(panicSource{})
+	}()
+	if marker.br == nil {
+		t.Fatal("the call did not take the marker Decoder from the pool, so the test checked nothing")
+	}
+	if d, _ := decoderPool.Get().(*Decoder); d == marker {
+		t.Error("a Decoder whose decode panicked went back to decoderPool")
+	}
+}
+
+// TestDecodeInterleavedAcrossLayouts runs one-shots over different layouts one
+// after another on one P, so the same pooled Decoder serves each of them, and
+// compares each result with the streaming decode.
+func TestDecodeInterleavedAcrossLayouts(t *testing.T) {
+	pinDecoderPool(t)
+	mono := seekFixture(t, 1, 20, 48000, 64000)
+	for i, stream := range [][]byte{mono, seekFixture(t, 2, 20, 48000, 64000), family1Stream(t, 40), mono} {
+		want := streamingDecode(t, stream)
+		before, _ := decoderPool.Get().(*Decoder)
+		decoderPool.Put(before)
+		got, _, err := DecodeInterleaved(bytes.NewReader(stream))
+		if err != nil {
+			t.Fatalf("stream %d: DecodeInterleaved: %v", i, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("stream %d: decoded %d bytes that differ from the streaming decode (%d bytes)", i, len(got), len(want))
+		}
+		if after, _ := decoderPool.Get().(*Decoder); after != before {
+			t.Errorf("stream %d: the call did not reuse the pooled Decoder", i)
+		} else {
+			decoderPool.Put(after)
+		}
 	}
 }
 
@@ -385,8 +467,10 @@ func TestDecodeInterleavedReusesPooledDecoder(t *testing.T) {
 }
 
 // TestDecodeInterleavedConcurrent runs the one-shots from several goroutines over
-// different layouts, so a Decoder crosses layouts through the pool, and compares
-// each result with the streaming decode. It must not call t.Parallel: other tests
+// different layouts and compares each result with the streaming decode. It checks
+// for shared state between concurrent calls under -race; which Decoder a call draws
+// is left to the pool, so TestDecodeInterleavedAcrossLayouts covers layout changes
+// on one Decoder. It must not call t.Parallel: other tests
 // in this package assign the package variable newFrameDecoder, which these calls
 // read, so running alongside them would be a data race.
 func TestDecodeInterleavedConcurrent(t *testing.T) {
