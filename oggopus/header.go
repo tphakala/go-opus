@@ -34,7 +34,8 @@ const (
 // opusHead is the parsed RFC 7845 identification header. go-opus emits channel
 // mapping family 0 only; the parser additionally accepts families 1, 2 and 255 so
 // it does not choke on third-party streams, retaining the mapping table for
-// callers that inspect it. It rejects family 3 and the reserved families.
+// callers that inspect it. It rejects family 3, the reserved families, and a
+// channel count the family does not allow.
 type opusHead struct {
 	version         byte
 	channels        byte
@@ -76,8 +77,9 @@ func (h opusHead) marshal() []byte {
 }
 
 // parseOpusHead decodes an OpusHead packet. It validates the magic, a supported
-// major version, and channel/mapping consistency, and never reads out of bounds
-// on a truncated or hostile packet. A packet that lacks the OpusHead magic
+// major version, the channel count families 0, 1 and 2 allow, and that the mapping
+// table fits the packet, and never reads out of bounds on a truncated or hostile
+// packet. A packet that lacks the OpusHead magic
 // (including one shorter than the magic) returns an error wrapping ErrNotOpus; an
 // unsupported channel mapping family (3, or reserved 4 to 254) returns one
 // wrapping opus.ErrUnsupported; every other failure is a plain error.
@@ -120,6 +122,15 @@ func parseOpusHead(b []byte) (opusHead, error) {
 		}
 		return h, nil
 	}
+	// RFC 7845 section 5.1.1.2 defines family 1 for 1 to 8 channels, and RFC 8486
+	// section 3.3 limits family 2 to the ambisonic channel counts. Family 255 has no
+	// count rule beyond the mapping table.
+	switch {
+	case h.mappingFamily == mappingFamily1 && h.channels > 8:
+		return opusHead{}, fmt.Errorf("oggopus: channel mapping family 1 allows at most 8 channels, got %d (RFC 7845)", h.channels)
+	case h.mappingFamily == mappingFamily2 && !ambisonicChannelCount(int(h.channels)):
+		return opusHead{}, fmt.Errorf("oggopus: mapping family 2 does not allow %d channels (RFC 8486)", h.channels)
+	}
 	// Families 1, 2 and 255 carry a mapping table: stream count, coupled count, and one
 	// mapping byte per channel.
 	if len(b) < opusHeadFamily0Len+2+int(h.channels) {
@@ -130,6 +141,20 @@ func parseOpusHead(b []byte) (opusHead, error) {
 	h.channelMapping = make([]byte, h.channels)
 	copy(h.channelMapping, b[21:21+int(h.channels)])
 	return h, nil
+}
+
+// ambisonicChannelCount reports whether n is a channel count mapping family 2
+// allows: (1+k)^2 ambisonic channels plus an optional non-diegetic stereo pair,
+// for k from 0 to 14 (RFC 8486 section 3.3), so 1, 3, 4, 6, 9, 11 and so on up to
+// 227. libopus v1.6.1 applies the same rule when it encodes ambisonics
+// (validate_ambisonics, src/opus_multistream_encoder.c:110).
+func ambisonicChannelCount(n int) bool {
+	for k := 0; k <= 14; k++ {
+		if acn := (1 + k) * (1 + k); n == acn || n == acn+2 {
+			return true
+		}
+	}
+	return false
 }
 
 // opusTags is the parsed RFC 7845 comment header: a vendor string and an ordered

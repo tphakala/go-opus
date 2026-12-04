@@ -3,6 +3,7 @@ package oggopus
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/tphakala/go-opus/opus"
@@ -117,6 +118,11 @@ func TestParseOpusHeadRejectsBad(t *testing.T) {
 		{"family 254 without table", withFamily(254, 2, 0), false, true},
 		// A corrupt head is corruption even when its family is unsupported.
 		{"family 3 with zero channels", withFamily(3, 0, 2), false, false},
+		// A channel count the family does not allow is a corrupt head, not an
+		// unsupported one. TestParseOpusHeadFamily2ChannelCounts covers every
+		// family-2 count.
+		{"family 1 with 9 channels", withFamily(1, 9, 2+9), false, false},
+		{"family 2 with 5 channels", withFamily(2, 5, 2+5), false, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -178,6 +184,33 @@ func TestParseOpusHeadFamily1(t *testing.T) {
 	}
 	if h.mappingFamily != 1 || h.streamCount != 1 || h.coupledCount != 1 || len(h.channelMapping) != 2 {
 		t.Fatalf("family 1 fields wrong: %+v", h)
+	}
+}
+
+// family2Channels is the list of channel counts RFC 8486 section 3.3 allows for
+// mapping family 2, copied from the RFC rather than computed, so the tests do not
+// share the parser's formula.
+var family2Channels = []int{
+	1, 3, 4, 6, 9, 11, 16, 18, 25, 27, 36, 38, 49, 51, 64, 66,
+	81, 83, 100, 102, 121, 123, 144, 146, 169, 171, 196, 198, 225, 227,
+}
+
+// TestParseOpusHeadFamily2ChannelCounts checks every channel count from 1 to 255
+// on a family-2 head with a complete mapping table: parseOpusHead accepts exactly
+// the RFC 8486 list and rejects the rest with a plain error.
+func TestParseOpusHeadFamily2ChannelCounts(t *testing.T) {
+	for n := 1; n <= 255; n++ {
+		b := opusHead{
+			version: opusHeadVersion, channels: byte(n), inputSampleRate: 48000,
+			mappingFamily: mappingFamily2, streamCount: 1, channelMapping: make([]byte, n),
+		}.marshal()
+		_, err := parseOpusHead(b)
+		if want := slices.Contains(family2Channels, n); (err == nil) != want {
+			t.Fatalf("family 2 with %d channels: err = %v, want accepted = %v", n, err, want)
+		}
+		if errors.Is(err, opus.ErrUnsupported) || errors.Is(err, ErrNotOpus) {
+			t.Fatalf("family 2 with %d channels: err = %v, want a plain error", n, err)
+		}
 	}
 }
 

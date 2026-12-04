@@ -24,9 +24,11 @@
 //
 // The decoder reads family 0 (mono and stereo), family 1 (surround, up to 8
 // channels), family 2 (ambisonics, whose channels are returned as stored, not
-// rendered to speakers; the channel count is not validated against the family)
-// and family 255 (unidentified channels, returned as stored). Family 3
-// (ambisonics with a demixing matrix, which needs a projection decoder) and the
-// reserved families 4 to 254 fail NewDecoder and Reset with an error wrapping
-// opus.ErrUnsupported. The encoder writes family 0 only.
+// rendered to speakers) and family 255 (unidentified channels, returned as
+// stored). A channel count the family does not allow (more than 8 for family 1,
+// a count outside the RFC 8486 list for family 2) fails NewDecoder and Reset with
+// a plain error. Family 3 (ambisonics with a demixing matrix, which needs a
+// projection decoder) and the reserved families 4 to 254 fail NewDecoder and
+// Reset with an error wrapping opus.ErrUnsupported. The encoder writes family 0
+// only.
 package oggopus

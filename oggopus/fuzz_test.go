@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -53,6 +54,11 @@ func FuzzParseOpusHead(f *testing.F) {
 	f.Add(oggFLACMappingHeader())
 	f.Add(opusHead{version: opusHeadVersion, channels: 4, inputSampleRate: 48000, mappingFamily: 3, streamCount: 1,
 		channelMapping: []byte{0, 1, 2, 3}}.marshal())
+	// Family 2 with an allowed (4) and a disallowed (5) channel count.
+	f.Add(opusHead{version: opusHeadVersion, channels: 4, inputSampleRate: 48000, mappingFamily: 2, streamCount: 4,
+		channelMapping: []byte{0, 1, 2, 3}}.marshal())
+	f.Add(opusHead{version: opusHeadVersion, channels: 5, inputSampleRate: 48000, mappingFamily: 2, streamCount: 5,
+		channelMapping: []byte{0, 1, 2, 3, 4}}.marshal())
 	f.Fuzz(func(t *testing.T, data []byte) {
 		h, err := parseOpusHead(data)
 		if err == nil {
@@ -60,6 +66,9 @@ func FuzzParseOpusHead(f *testing.F) {
 			case mappingFamily0, mappingFamily1, mappingFamily2, mappingFamily255:
 			default:
 				t.Fatalf("parseOpusHead accepted unsupported mapping family %d", h.mappingFamily)
+			}
+			if h.mappingFamily == mappingFamily2 && !slices.Contains(family2Channels, int(h.channels)) {
+				t.Fatalf("parseOpusHead accepted family 2 with %d channels, which RFC 8486 does not allow", h.channels)
 			}
 		}
 		hasMagic := len(data) >= len(opusHeadMagic) && string(data[:len(opusHeadMagic)]) == opusHeadMagic

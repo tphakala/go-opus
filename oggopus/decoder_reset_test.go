@@ -67,8 +67,9 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 }
 
 // TestResetDoesNotReuseCodecAcrossFamilyValidation pins that codec reuse never
-// accepts a header the constructor would reject: a family-255 9-channel codec must
-// not be reused for a family-1 9-channel header, which RFC 7845 caps at 8 channels.
+// accepts a header the constructor would reject: Reset from a family-255 9-channel
+// stream to a family-1 9-channel stream, which RFC 7845 caps at 8 channels, fails
+// even though the codec layout matches.
 func TestResetDoesNotReuseCodecAcrossFamilyValidation(t *testing.T) {
 	mapping := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8}
 	a := msStream(t, 255, 9, 9, 0, mapping, 10)

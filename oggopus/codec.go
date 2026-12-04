@@ -203,8 +203,7 @@ func (d *opusMSFrameDecoder) decodeFrame(packet []byte) ([]int16, error) {
 func (d *opusMSFrameDecoder) reset() { d.dec.Reset() }
 
 // fits reports whether head names the same family, channel count, stream layout and
-// mapping table d was built for. The family is compared too, because
-// newFrameDecoder validates families 1, 2 and 255 differently.
+// mapping table d was built for.
 func (d *opusMSFrameDecoder) fits(head opusHead) bool {
 	return head.mappingFamily == d.head.mappingFamily && head.channels == d.head.channels &&
 		head.streamCount == d.head.streamCount && head.coupledCount == d.head.coupledCount &&
@@ -216,7 +215,8 @@ func (d *opusMSFrameDecoder) close() {}
 
 // newFrameDecoder builds the per-stream decoder from the parsed OpusHead. Channel
 // mapping family 0 (mono/stereo) decodes through a single opus.Decoder; families
-// 1, 2 and 255 (parseOpusHead rejects the rest) decode through
+// 1, 2 and 255 (parseOpusHead rejects the rest, and the channel counts each family
+// forbids) decode through
 // opus.MultistreamDecoder, driven by the OpusHead stream count, coupled-stream
 // count and channel mapping the container parsed.
 //
@@ -239,13 +239,6 @@ var newFrameDecoder = func(head opusHead) (frameDecoder, error) {
 			channels: channels,
 			buf:      make([]int16, maxFrameSamples48k*channels),
 		}, nil
-	}
-	// RFC 7845 section 5.1.1 defines channel mapping family 1 for 1 to 8 channels; a
-	// family-1 header declaring more is malformed, so reject it rather than build a
-	// decoder for a layout the format does not permit. Families 2 and 255 are not bound
-	// by this limit.
-	if head.mappingFamily == mappingFamily1 && channels > 8 {
-		return nil, fmt.Errorf("oggopus: channel mapping family 1 allows at most 8 channels, got %d (RFC 7845)", channels)
 	}
 	// Families 1, 2 and 255 carry an OpusHead mapping table (stream count,
 	// coupled count, and one mapping byte per channel); route the N sub-streams
