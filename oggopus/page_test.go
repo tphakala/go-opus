@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 )
 
@@ -85,15 +86,19 @@ func TestReadPageRejectsCorruption(t *testing.T) {
 	t.Run("unsupported version", func(t *testing.T) {
 		b := bytes.Clone(good)
 		b[4] = 1
-		if err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page)); err == nil {
-			t.Fatalf("page version 1 accepted")
+		err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page))
+		if !errors.Is(err, errBadPageVersion) {
+			t.Fatalf("got %v, want errBadPageVersion", err)
+		}
+		if got, want := err.Error(), "oggopus: unsupported page version 1"; got != want {
+			t.Fatalf("message = %q, want %q", got, want)
 		}
 	})
 	t.Run("empty segment table", func(t *testing.T) {
 		b := bytes.Clone(good)
 		b[26] = 0
-		if err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page)); err == nil {
-			t.Fatalf("page with no segments accepted")
+		if err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page)); !errors.Is(err, errEmptySegTable) {
+			t.Fatalf("got %v, want errEmptySegTable", err)
 		}
 	})
 	t.Run("truncated header", func(t *testing.T) {
@@ -104,8 +109,13 @@ func TestReadPageRejectsCorruption(t *testing.T) {
 	t.Run("bad crc", func(t *testing.T) {
 		b := bytes.Clone(good)
 		b[crcFieldOffset] ^= 0xff
-		if err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page)); err == nil {
-			t.Fatalf("corrupt CRC accepted")
+		err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page))
+		if !errors.Is(err, errBadPageCRC) {
+			t.Fatalf("got %v, want errBadPageCRC", err)
+		}
+		// The message keeps both checksums, so a corrupt file can be diagnosed.
+		if !strings.Contains(err.Error(), "(stored 0x") || !strings.Contains(err.Error(), ", computed 0x") {
+			t.Fatalf("message %q lacks the stored and computed checksums", err)
 		}
 	})
 	t.Run("truncated body", func(t *testing.T) {
@@ -202,9 +212,9 @@ func TestParsePage(t *testing.T) {
 		{"short segment table", mutate(func(b []byte) { b[26] = 200 })[:40], errShortPage},
 		{"short body", good[:len(good)-1], errShortPage},
 		{"bad capture", mutate(func(b []byte) { b[0] = 'X' }), errBadCapture},
-		{"bad version", mutate(func(b []byte) { b[4] = 1 }), nil},
-		{"empty segment table", mutate(func(b []byte) { b[26] = 0 }), nil},
-		{"bad crc", mutate(func(b []byte) { b[crcFieldOffset] ^= 0xff }), nil},
+		{"bad version", mutate(func(b []byte) { b[4] = 1 }), errBadPageVersion},
+		{"empty segment table", mutate(func(b []byte) { b[26] = 0 }), errEmptySegTable},
+		{"bad crc", mutate(func(b []byte) { b[crcFieldOffset] ^= 0xff }), errBadPageCRC},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,6 +228,13 @@ func TestParsePage(t *testing.T) {
 				t.Fatalf("err = %v, want a hard error, not errShortPage", err)
 			}
 		})
+	}
+	// A seek scan calls parsePage at every OggS it meets, and packet data can
+	// contain one, so a rejection must not allocate either.
+	for _, tt := range tests {
+		if got := testing.AllocsPerRun(10, func() { _, _, _ = parsePage(tt.in) }); got != 0 {
+			t.Errorf("parsePage(%s) allocates %v times, want 0", tt.name, got)
+		}
 	}
 }
 

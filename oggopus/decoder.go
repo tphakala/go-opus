@@ -123,9 +123,7 @@ type Decoder struct {
 // reposition it, except when a continued packet grows the buffers as above.
 // Seeks that return no error allocate nothing either, whether or not they land
 // on a page, once Length or an earlier seek has built the stream's index (Reset
-// discards it). Besides a continued packet that grows the buffers as above, a
-// seek may allocate at each place it scans that starts with the page capture
-// pattern OggS but holds no valid page, which packet data can contain.
+// discards it), except when a continued packet grows the buffers as above.
 // OpusHead and OpusTags are cut as the package documentation describes, which
 // also covers the header packet size and the channel mapping families that make
 // NewDecoder fail.
