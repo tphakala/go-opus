@@ -286,9 +286,10 @@ input, prints both caveats, and skips any comparator that is not installed.
   [go-flac](https://github.com/tphakala/go-flac)'s,
   [go-aac](https://github.com/tphakala/go-aac)'s and
   [go-mp3](https://github.com/tphakala/go-mp3)'s `pcm` packages so a consumer
-  that wraps all four behind one codec interface swaps only the import path. Its
-  types are aliases of the `oggopus` types, so the two packages interoperate
-  without conversion.
+  can wrap all four behind one codec interface. What a `Config` accepts stays
+  specific to each codec (the sample rates differ, for one). Its types are
+  aliases of the `oggopus` types, so the two packages interoperate without
+  conversion.
 
 The public API follows the conventions of its sibling project
 [go-flac](https://github.com/tphakala/go-flac).

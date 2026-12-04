@@ -1,8 +1,9 @@
 // Package pcm is the uniform <module>/pcm PCM codec facade for go-opus, matching
 // github.com/tphakala/go-flac/pcm, github.com/tphakala/go-aac/pcm and
 // github.com/tphakala/go-mp3/pcm so the four codec libraries present the same
-// import path and the same API shape. A consumer that wraps all four behind one
-// interface swaps only the import path.
+// import path and the same API shape, and a consumer can wrap all four behind one
+// interface. What a Config accepts stays specific to each codec: the supported
+// sample rates differ, for one.
 //
 // It is a thin facade over the oggopus package: interleaved little-endian int16
 // PCM goes in, an RFC 7845 Ogg Opus stream comes out, and back. Every type here
