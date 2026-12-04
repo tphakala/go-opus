@@ -6,5 +6,5 @@
 // file is all that remains. See oracle_cgo.go for the encoder/decoder wrappers
 // and shim.h/shim.c for the C surface. Build and run the oracle with:
 //
-//	go test -tags refc ./internal/reftest/...
+//	go test -tags refc ./internal/reftest/... ./oggopus/
 package oracle

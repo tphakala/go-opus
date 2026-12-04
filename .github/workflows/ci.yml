@@ -234,10 +234,12 @@ jobs:
           key: opus-vectors-rfc8251-${{ hashFiles('testdata/vectors.sha256') }}
       - name: Fetch conformance vectors
         run: scripts/fetch-vectors.sh
+      # ./oggopus/ is listed because it holds a refc-tagged differential test
+      # (family1_refc_test.go); a refc test in a package not named here never runs.
       - name: Run differential harness
         env:
           CGO_ENABLED: '1'
-        run: go test -tags "refc poison" -timeout 15m ./internal/reftest/...
+        run: go test -tags "refc poison" -timeout 15m ./internal/reftest/... ./oggopus/
 
   gate-long:
     name: Phase 4 gate, tier B (full-length corpus)
@@ -375,8 +377,9 @@ jobs:
       # A short bounded run of each decode-path fuzz target on every build. The
       # packet and Ogg readers parse untrusted bytes, so this guards against
       # panics and unbounded allocation on malformed input; a crash a run finds
-      # is committed under testdata/fuzz as a regression seed. The last four targets
-      # fuzz a SIMD kernel against its scalar reference. Smoke runs, not a
+      # is committed under testdata/fuzz as a regression seed. The steps after the
+      # Ogg container reader fuzz a SIMD kernel against its scalar reference. Smoke
+      # runs, not a
       # substitute for a long local fuzz session. The libopus submodule is not
       # needed: these targets are pure Go, the C reference is build-tagged out.
       - name: Fuzz Opus packet parser
@@ -391,6 +394,10 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzParseOpusTags$' -fuzztime=15s ./oggopus
       - name: Fuzz Ogg container reader
         run: go test -run='^$' -fuzz='^FuzzContainerReader$' -fuzztime=15s ./oggopus
+      - name: Fuzz Ogg Opus decoder seek
+        run: go test -run='^$' -fuzz='^FuzzDecoderSeek$' -fuzztime=15s ./oggopus
+      - name: Fuzz multistream decode
+        run: go test -run='^$' -fuzz='^FuzzMultistreamDecode$' -fuzztime=15s ./opus
       - name: Fuzz xcorr SIMD differential
         run: go test -run='^$' -fuzz='^FuzzXcorrKernel$' -fuzztime=15s ./internal/celt
       - name: Fuzz comb filter SIMD differential
@@ -399,3 +406,11 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzHaar1$' -fuzztime=15s ./internal/celt
       - name: Fuzz band-gain SIMD differential
         run: go test -run='^$' -fuzz='^FuzzBandGainRequant$' -fuzztime=15s ./internal/celt
+      - name: Fuzz spreading histogram SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzSpreadingHist$' -fuzztime=15s ./internal/celt
+      - name: Fuzz inner product SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s ./internal/celt
+      - name: Fuzz max-abs 32-bit SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzCeltMaxabs32$' -fuzztime=15s ./internal/celt
+      - name: Fuzz max-abs 16-bit SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzCeltMaxabs16$' -fuzztime=15s ./internal/celt

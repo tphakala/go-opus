@@ -41,9 +41,9 @@ tasks:
       - go test -bench=. -benchmem -benchtime={{.BENCH_TIME}} ./...
 
   reftest:
-    desc: Run the libopus differential harness (build tag refc; requires the pinned libopus submodule and a C toolchain, skips if absent)
+    desc: Run the libopus differential harness, including the oggopus refc test (build tag refc; requires the pinned libopus submodule and a C toolchain, skips if absent)
     cmds:
-      - go test -tags refc ./internal/reftest/...
+      - go test -tags refc ./internal/reftest/... ./oggopus/
 
   vectors:
     desc: Fetch and verify the RFC 6716/8251 conformance vectors (not committed; sha256-checked)
