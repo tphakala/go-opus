@@ -80,14 +80,16 @@ func TestToneLpcGolden(t *testing.T) {
 
 // TestL1MetricMatchesScalar compares the branchless sum with the C expression. LM 0
 // makes the bias term zero. Full-range input tells an absolute value taken before the
-// shift, or narrowed to 16 bits, from the right one.
+// shift, or narrowed to 16 bits, from the right one. tfAnalysis passes a buffer that is
+// longer than most bands, so the window ends before the buffer does.
 func TestL1MetricMatchesScalar(t *testing.T) {
-	x := randI32(1, 176)
+	const n = 160
+	x := randI32(1, n+16)
 	var want int32
-	for _, v := range x {
+	for _, v := range x[:n] {
 		want += fixedmath.ABS32(fixedmath.SHR32(v, normShift-14))
 	}
-	if got := l1Metric(x, len(x), 0, 0); got != want {
+	if got := l1Metric(x, n, 0, 0); got != want {
 		t.Errorf("l1Metric = %d, want %d", got, want)
 	}
 }
