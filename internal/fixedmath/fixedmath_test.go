@@ -1,6 +1,10 @@
 package fixedmath
 
-import "testing"
+import (
+	"math"
+	"math/rand/v2"
+	"testing"
+)
 
 // These pure-Go sanity checks give `go test ./internal/fixedmath/...` (and
 // -race) real coverage without cgo. The authoritative bit-exactness proof is the
@@ -37,12 +41,42 @@ func TestMultBasics(t *testing.T) {
 	if got := MULT16_16_Q15(16384, 16384); got != 8192 { // 0.5*0.5 = 0.25 in Q15
 		t.Errorf("MULT16_16_Q15(16384,16384)=%d want 8192", got)
 	}
-	// MULT16_32_Q15 uses the int64 form: 16384 (0.5 Q15) * 2^30 >> 15 = 2^29.
+	// 16384 (0.5 in Q15) * 2^30 >> 15 = 2^29.
 	if got := MULT16_32_Q15(16384, 1<<30); got != 1<<29 {
 		t.Errorf("MULT16_32_Q15(16384,2^30)=%d want %d", got, 1<<29)
 	}
 	if got := MULT32_32_Q31(1<<30, 1<<30); got != 1<<29 {
 		t.Errorf("MULT32_32_Q31(2^30,2^30)=%d want %d", got, 1<<29)
+	}
+}
+
+// TestMult16x32MatchesInt64Form compares the 32-bit branch of MULT16_32_Q15 and
+// MULT16_32_Q16 with the int64 expression. The C oracle builds only on a 64-bit host, so
+// a GOARCH=386 or arm run of this test is the check on that branch.
+func TestMult16x32MatchesInt64Form(t *testing.T) {
+	if !is32Bit {
+		t.Skip("64-bit targets compile the int64 expression itself")
+	}
+	check := func(a int16, b int32) {
+		if got, want := MULT16_32_Q15(a, b), int32(int64(a)*int64(b)>>15); got != want {
+			t.Fatalf("MULT16_32_Q15(%d,%d)=%d want %d", a, b, got, want)
+		}
+		if got, want := MULT16_32_Q16(a, b), int32(int64(a)*int64(b)>>16); got != want {
+			t.Fatalf("MULT16_32_Q16(%d,%d)=%d want %d", a, b, got, want)
+		}
+	}
+	// Signs, the boundaries of the 16-bit halves of b, and the type limits.
+	for _, a := range []int16{0, 1, -1, 1 << 14, -1 << 14, math.MaxInt16, math.MinInt16, math.MinInt16 + 1} {
+		for _, b := range []int32{
+			0, 1, -1, math.MaxInt16, math.MinInt16, math.MaxUint16, 1 << 16, -1 << 16,
+			1 << 30, -1 << 30, math.MaxInt32, math.MinInt32, math.MinInt32 + 1,
+		} {
+			check(a, b)
+		}
+	}
+	r := rand.New(rand.NewPCG(0x32, 0x9e3779b97f4a7c15))
+	for range 500_000 {
+		check(int16(r.Uint32()), int32(r.Uint32()))
 	}
 }
 

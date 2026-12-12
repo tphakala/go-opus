@@ -17,8 +17,8 @@ package celt
 // the mode data; they are applied here exactly as in _kiss_fft_guts.h, driven by
 // the `downshift` budget threaded through opus_fft_impl (docs/hard-parts.md
 // section 8). Every _ovflw add/sub is Go's defined signed wrap, matching the C
-// uint32 round-trip; the S_MUL macros are the OPUS_FAST_INT64 int64 forms in
-// internal/fixedmath (docs/hard-parts.md section 4).
+// uint32 round-trip; the S_MUL macros give the OPUS_FAST_INT64 value
+// (internal/fixedmath; docs/hard-parts.md section 4).
 
 import (
 	"unsafe"
@@ -153,7 +153,7 @@ type kissFFTCpx struct {
 }
 
 // S_MUL(a,b) = MULT16_32_Q15(b, a): a is a 32-bit FFT value, b a 16-bit twiddle
-// (_kiss_fft_guts.h:61, non-QEXT). The int64 (OPUS_FAST_INT64) form is required.
+// (_kiss_fft_guts.h:61, non-QEXT).
 func sMul(a int32, b int16) int32 { return fixedmath.MULT16_32_Q15(b, a) }
 
 // S_MUL2(a,b) = MULT16_32_Q16(b, a) (_kiss_fft_guts.h:62). Used by the forward

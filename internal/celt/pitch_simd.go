@@ -1,8 +1,8 @@
 // The two hot pitch kernels (celt_inner_prod and xcorr_kernel) are backed by
 // github.com/tphakala/simd/i16 on every architecture: a single portable file
 // with no build tags. The library carries the per-arch assembly (SMLAL/SMLAL2
-// on arm64, PMADDWD/AVX2 on amd64) and a pure-Go fallback elsewhere, so there
-// is no in-tree assembly and no cgo.
+// on arm64, PMADDWD/AVX2 on amd64, SMLAD on linux/arm from GOARM=6) and a
+// pure-Go fallback elsewhere, so there is no in-tree assembly and no cgo.
 //
 // Both library functions accumulate each result in a *wrapping* int32, exactly
 // as MAC16_16 does, and document that property as a guarantee: wrapping addition
