@@ -310,7 +310,8 @@ func (e *Encoder) FinalRange() uint32 { return e.enc.FinalRange() }
 // OPUS_SET_COMPLEXITY. complexity is 1..10; any other value returns ErrBadArg and
 // changes nothing. That includes 0, which is the lowest complexity in libopus but
 // selects the default, 10, in EncoderConfig: a caller asking for the cheapest
-// setting must not get the most expensive one.
+// setting must not get the most expensive one. An Encoder that NewEncoder did not
+// create returns an error.
 //
 // The new complexity applies from the next Encode call and stays in effect across
 // Reset. No cross-frame state is cleared, so the stream continues without a break
@@ -318,11 +319,19 @@ func (e *Encoder) FinalRange() uint32 { return e.enc.FinalRange() }
 // audio and would rather lower the complexity than drop frames. Like every other
 // method, it must not run concurrently with Encode.
 func (e *Encoder) SetComplexity(complexity int) error {
+	if e.enc == nil {
+		return errUninitialized
+	}
 	if err := checkComplexity(complexity); err != nil {
 		return err
 	}
 	return e.enc.SetComplexity(complexity) // cannot fail: complexity is in range
 }
+
+// errUninitialized is what SetComplexity returns on an encoder its constructor did
+// not create. It is a misuse of the API and not a condition a caller branches on, so
+// it is not exported.
+var errUninitialized = errors.New("opus: encoder is not initialized")
 
 // checkComplexity returns ErrBadArg unless c is a complexity SetComplexity accepts.
 func checkComplexity(c int) error {

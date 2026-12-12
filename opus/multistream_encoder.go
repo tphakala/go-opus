@@ -247,8 +247,12 @@ func (e *MultistreamEncoder) FinalRange() uint32 { return e.enc.FinalRange() }
 
 // SetComplexity changes the complexity of every stream of a running encoder. It
 // behaves like Encoder.SetComplexity: complexity is 1..10, and any other value, 0
-// included, returns ErrBadArg and changes nothing.
+// included, returns ErrBadArg and changes nothing. A MultistreamEncoder that
+// NewMultistreamEncoder did not create returns an error.
 func (e *MultistreamEncoder) SetComplexity(complexity int) error {
+	if e.enc == nil {
+		return errUninitialized
+	}
 	if err := checkComplexity(complexity); err != nil {
 		return err
 	}
