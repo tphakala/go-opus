@@ -343,9 +343,10 @@ func checkComplexity(c int) error {
 
 // Reset clears cross-frame encoder state (the delay-compensation ring, the
 // DC-blocking filter memory, the CELT overlap-add, energy prediction, prefilter
-// and VBR reservoir) while keeping the configured sample rate, channel count and
-// tuning, mirroring opus_encoder_ctl(OPUS_RESET_STATE). Feeding the same PCM to a
-// freshly reset Encoder reproduces the same packets byte for byte.
+// and VBR reservoir), mirroring opus_encoder_ctl(OPUS_RESET_STATE). It keeps the
+// sample rate, the channel count and the current tuning, including a complexity set
+// with SetComplexity. Feeding the same PCM to a freshly reset Encoder gives the same
+// packets, byte for byte, as feeding it to a new Encoder with that tuning.
 func (e *Encoder) Reset() {
 	e.enc.Reset()
 }

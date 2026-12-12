@@ -259,6 +259,7 @@ func (e *MultistreamEncoder) SetComplexity(complexity int) error {
 	return e.enc.SetComplexity(complexity) // cannot fail: complexity is in range
 }
 
-// Reset clears cross-frame state in every sub-encoder while keeping the configured
-// layout and tuning, mirroring opus_multistream_encoder_ctl(OPUS_RESET_STATE).
+// Reset clears cross-frame state in every sub-encoder, mirroring
+// opus_multistream_encoder_ctl(OPUS_RESET_STATE). It keeps the layout and the current
+// tuning, including a complexity set with SetComplexity.
 func (e *MultistreamEncoder) Reset() { e.enc.ResetState() }
