@@ -176,7 +176,9 @@ func TestPitchDispatchObserved(t *testing.T) {
 }
 
 // TestPvqArgmaxDispatchObserved has something to check on 32-bit ARM only, and there both
-// with and without SIMD_DISABLE=all. Elsewhere the kernel does not exist.
+// with and without SIMD_DISABLE=all. Elsewhere the kernel does not exist. The expected
+// count comes from simd's CPU flag; TestSIMDFallbackForced checks that SIMD_DISABLE=all
+// clears that flag.
 func TestPvqArgmaxDispatchObserved(t *testing.T) {
 	const N, K = 16, 4 // K <= N/2: no pre-search, so the greedy loop places all K pulses
 	want := uint64(0)

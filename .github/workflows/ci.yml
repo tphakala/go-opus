@@ -216,11 +216,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # The second run checks that SIMD_DISABLE turns the PVQ kernel off.
+      # The second run checks that SIMD_DISABLE turns the PVQ kernel off. The dispatch
+      # test expects what simd's CPU flag says, so TestSIMDFallbackForced has to check
+      # that the flag is clear.
       - name: Verify the PVQ dispatch on an emulated ARM1176
         run: |
           go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/
-          SIMD_DISABLE=all go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/
+          SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced' -exec 'qemu-arm -cpu arm1176' ./internal/celt/
 
   # Differential round-trip against the pinned libopus oracle (FIXED_POINT +
   # DISABLE_FLOAT_API). The cgo harness compiles the vendored libopus sources

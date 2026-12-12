@@ -36,7 +36,7 @@ import (
 // runs on developer machines and the main CI matrix.
 func TestSIMDFallbackForced(t *testing.T) {
 	if os.Getenv("GOOPUS_ASSERT_SIMD_DISABLED") == "" {
-		t.Skip("only asserted in the forced-Go-fallback CI leg (SIMD_DISABLE=all)")
+		t.Skip("only asserted in the CI runs that force the Go fallback (SIMD_DISABLE=all)")
 	}
 	var zero cpu.Features
 	for arch, features := range map[string]cpu.Features{
