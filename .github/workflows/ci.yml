@@ -190,6 +190,7 @@ jobs:
   # the core of the Raspberry Pi 1 and Zero, and it faults on newer instructions.
   # TestARMv6KernelsSelected fails the leg if the assembly is not what runs. oggopus is
   # left out: it has no kernels, is slow under emulation, and runs in the 386 leg.
+  # go build covers cmd, which go vet only type-checks.
   test-armv6:
     name: Test (ARMv6, qemu ARM1176)
     runs-on: ubuntu-latest
@@ -208,6 +209,8 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
+      - name: Build
+        run: go build ./...
       - name: Install qemu-user
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Run tests on an emulated ARM1176
