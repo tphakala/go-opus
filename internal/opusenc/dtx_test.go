@@ -33,7 +33,8 @@ func TestCeltMaxabs16GuardPanics(t *testing.T) {
 		x    []int16
 		n    int
 	}{
-		{"n exceeds len", []int16{1, 2}, 3},
+		// Without spare capacity the reslice would panic even with the guard gone.
+		{"n exceeds len", make([]int16, 2, 4), 3},
 		{"negative n", []int16{1, 2}, -1},
 	}
 	for _, tc := range tests {
@@ -97,6 +98,7 @@ func TestComputeFrameEnergyGuardPanics(t *testing.T) {
 			t.Error("computeFrameEnergy with length exceeding len(pcm) did not panic")
 		}
 	}()
-	// frameSize*channels = 240*2 = 480 > len(pcm) = 100.
-	computeFrameEnergy(make([]int16, 100), 240, 2)
+	// frameSize*channels = 240*2 = 480 > len(pcm) = 100. The capacity covers the
+	// frame, so only the guard can panic.
+	computeFrameEnergy(make([]int16, 100, 480), 240, 2)
 }
