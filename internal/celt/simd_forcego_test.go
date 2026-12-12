@@ -48,3 +48,15 @@ func TestSIMDFallbackForced(t *testing.T) {
 		}
 	}
 }
+
+// TestARMv6KernelsSelected is the opposite guard, for the `test-armv6` CI leg. The
+// pure-Go fallback gives the same results, so the leg would also pass on it, for
+// example with GOARM=5 or without GOARCH=arm.
+func TestARMv6KernelsSelected(t *testing.T) {
+	if os.Getenv("GOOPUS_ASSERT_ARMV6") == "" {
+		t.Skip("only asserted in the ARMv6 CI leg (linux/arm, GOARM=6)")
+	}
+	if !cpu.ARM.ARMv6 {
+		t.Fatalf("simd's ARMv6 kernels are not selected (cpu.Info() = %q)", cpu.Info())
+	}
+}
