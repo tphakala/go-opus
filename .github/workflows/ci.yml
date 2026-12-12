@@ -38,8 +38,9 @@ jobs:
           # amd64 codegen and the SSE2/AVX2 SIMD kernels (now in the tphakala/simd
           # library, plus the SIMD-vs-scalar tests) without the race detector's 2-10x
           # overhead on the slower runner.
-          # Coverage rides on the amd64 leg only (no -race there, so -covermode=count
-          # is enough) and uploads to codecov; the arm leg leaves `cover` empty. This
+          # Coverage rides on the amd64 leg (no -race there, so -covermode=count is
+          # enough) and uploads to codecov; the arm leg leaves `cover` empty, and the
+          # test-386 job adds the code compiled only for a 32-bit int. This
           # keeps the coverage upload on the fast runner instead of a separate slow
           # job, while the reftest job stays the real CI long pole either way.
           - os: ubuntu-24.04-arm
@@ -104,8 +105,8 @@ jobs:
       - name: Verify the SIMD dispatchers reach their vector kernels
         run: go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/
       # Coverage is informational (codecov, fail_ci_if_error: false), never a gate.
-      # Only the amd64 leg sets `cover`, so it is the only leg with a coverage.out to
-      # upload; the arm leg skips this step.
+      # Only the amd64 leg sets `cover`, so it is the only leg of this job with a
+      # coverage.out to upload; the arm leg skips this step.
       - name: Upload coverage
         if: matrix.os == 'ubuntu-latest'
         uses: codecov/codecov-action@v7
@@ -158,7 +159,8 @@ jobs:
   # arm. It is also the only leg that runs the code compiled for a 32-bit int: the
   # multiply branch in internal/fixedmath and simd's 32-bit pure-Go loops. The amd64
   # runner executes 386 binaries natively. -short skips only the exhaustive SIMD
-  # sweep; the lengths it keeps cover every tail remainder of those loops.
+  # sweep; the lengths it keeps cover every tail remainder of those loops. Its
+  # coverage goes to codecov with the amd64 leg's, or the 32-bit code counts as untested.
   test-386:
     name: Test (386)
     runs-on: ubuntu-latest
@@ -175,7 +177,12 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           check-latest: true
       - name: Run tests as 386
-        run: go test -short -timeout 20m ./...
+        run: go test -short -coverpkg=./... -covermode=count -coverprofile=coverage.out -timeout 20m ./...
+      - name: Upload coverage
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage.out
+          fail_ci_if_error: false
 
   # Differential round-trip against the pinned libopus oracle (FIXED_POINT +
   # DISABLE_FLOAT_API). The cgo harness compiles the vendored libopus sources
