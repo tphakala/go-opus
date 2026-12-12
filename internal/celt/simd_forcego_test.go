@@ -50,9 +50,8 @@ func TestSIMDFallbackForced(t *testing.T) {
 }
 
 // TestARMv6KernelsSelected is the opposite guard, for the `test-armv6` CI leg. The
-// differential suites compare a kernel with a scalar reference that gives the same
-// result, so without this check the leg would also pass on simd's pure-Go fallback:
-// with GOARM=5, with SIMD_DISABLE set, or if GOARCH were dropped from the job.
+// pure-Go fallback gives the same results, so the leg would also pass on it, for
+// example with GOARM=5 or without GOARCH=arm.
 func TestARMv6KernelsSelected(t *testing.T) {
 	if os.Getenv("GOOPUS_ASSERT_ARMV6") == "" {
 		t.Skip("only asserted in the ARMv6 CI leg (linux/arm, GOARM=6)")

@@ -189,8 +189,7 @@ jobs:
   # no 32-bit ARM runner, and 386 takes simd's pure-Go loops. qemu's ARM1176 model is
   # the core of the Raspberry Pi 1 and Zero, and it faults on newer instructions.
   # TestARMv6KernelsSelected fails the leg if the assembly is not what runs. oggopus is
-  # left out: its tests take over a minute under emulation, the code has no kernels of
-  # its own, and the 386 leg already runs it with a 32-bit int.
+  # left out: it has no kernels, is slow under emulation, and runs in the 386 leg.
   test-armv6:
     name: Test (ARMv6, qemu ARM1176)
     runs-on: ubuntu-latest
