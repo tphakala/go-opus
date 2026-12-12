@@ -6,21 +6,12 @@ import (
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
-// minHaar1ButterflyStride is the comb width at and above which haar1's add/sub
-// butterfly routes through i32.Butterfly (via haar1WideButterfly); narrower
-// combs keep the inlined scalar loop. The crossover is set from a clean pinned
-// benchstat on both arches, not from the library's own SIMD-activation length:
-// i32.Butterfly first beats the inlined scalar butterfly here only once a comb
-// spans two or more vector blocks. At stride 16 (two AVX2 int32 blocks on amd64,
-// four NEON blocks on arm64) it wins clearly, roughly -17% on amd64 and -19% on
-// arm64. At stride 8 (one AVX2 block) the per-comb call plus a single block is
-// break-even to slightly negative on amd64 (about +3%) and only a marginal win
-// on arm64 (about -2%), so 8 does not carry its weight as a single
-// arch-independent gate and stays scalar. Production reaches strides 16, 32 and
-// beyond through the time-resolution recombine loops (haar1(X, N_B, B) with B
-// doubling, and haar1(X, N0>>k, 1<<k)), so the wide-stride path serves real
-// calls. Strides below the gate run byte-identical scalar code; any movement on
-// them in a microbenchmark is pure code-alignment noise, not a real change.
+// minHaar1ButterflyStride is the comb width from which haar1's add/sub butterfly
+// runs through i32.Butterfly (via haar1WideButterfly). The library call beats a
+// scalar loop only once a comb spans two or more vector blocks: at stride 16 it is
+// about 17% faster on amd64 and 19% on arm64, at stride 8 it breaks even. Production
+// never gets this far. It uses strides 1, 2, 4 and 8: tf_analysis and the recombine
+// loops pass 1<<k with k <= 3, and the time-division loops pass at most 8 blocks.
 const minHaar1ButterflyStride = 16
 
 // haar1 is the CELT Hadamard/Haar step (bands.c:623), the SIMD-backed form of
@@ -29,7 +20,8 @@ const minHaar1ButterflyStride = 16
 // comb loop into a single vectorized i32.ScaleQ31 pass over the whole touched
 // region. The wrapping add/sub butterfly then runs per comb through i32.Butterfly
 // when the comb is wide enough to reach the vector kernel
-// (stride >= minHaar1ButterflyStride) and stays a scalar inlined loop below that.
+// (stride >= minHaar1ButterflyStride) and stays scalar below that, with an unrolled
+// loop for each of the strides 1, 2 and 4.
 //
 // Bit-exactness. i32.ScaleQ31 computes int32(int64(a[i]) * int64(k) >> 31), the
 // integer MULT32_32_Q31: a truncating (arithmetic, no rounding) Q31 multiply
@@ -43,8 +35,8 @@ const minHaar1ButterflyStride = 16
 // two's-complement wrapping int32 adds and subtracts, exactly ADD32/SUB32 per
 // lane with no saturation, reading both lanes before writing either; evens and
 // odds are the disjoint halves [0,stride) and [stride,2*stride) of one comb, so
-// they satisfy i32.Butterfly's no-overlap contract and the stride gate selects
-// between two implementations of the same arithmetic (a codegen choice, never a
+// they satisfy i32.Butterfly's no-overlap contract and the stride only selects
+// between implementations of the same arithmetic (a codegen choice, never a
 // value change). The differential proof over the (N0, stride) matrix, the int32
 // wrapping edges, and fuzz is TestHaar1SIMDMatchesScalar / TestHaar1SIMDExtremes
 // / FuzzHaar1 in haar1_simd_test.go.
@@ -62,17 +54,21 @@ func haar1(X []int32, N0, stride int) {
 	// buffer and reaching the vector kernel once.
 	i32.ScaleQ31(rest, rest, sqrt2Inv31)
 	if stride >= minHaar1ButterflyStride {
-		// Wide combs go through a separate helper so this hot dispatcher stays
-		// small: inlining the vector loop here bloats haar1 and shifts the
-		// narrow-stride loop below to a worse code alignment, measurably
-		// perturbing the common strides (1, 2, 4, 8) that dominate production.
 		haar1WideButterfly(rest, stride)
 		return
 	}
-	// Narrow combs (production strides 1, 2, 4, 8): the per-comb i32.Butterfly
-	// path does not beat this inlined loop until stride 16 (see
-	// minHaar1ButterflyStride), so everything below the gate stays scalar. The
-	// scale is the ALU-bound cost; the add/sub is L1-bound and best left inline.
+	switch stride {
+	case 1:
+		haar1Stride1(rest)
+		return
+	case 2:
+		haar1Stride2(rest)
+		return
+	case 4:
+		haar1Stride4(rest)
+		return
+	}
+	// Stride 8, and the strides that only tests use.
 	for len(rest) >= 2*stride {
 		evens := rest[:stride]
 		odds := rest[stride:][:stride]
@@ -88,8 +84,7 @@ func haar1(X []int32, N0, stride int) {
 
 // haar1WideButterfly runs the add/sub butterfly through i32.Butterfly once per
 // comb over the already-scaled region rest, for strides at or above
-// minHaar1ButterflyStride. It is kept out of haar1's body (and out of line) so
-// haar1's narrow-stride path keeps its original small-function code layout; the
+// minHaar1ButterflyStride. It is kept out of line so that haar1 stays small; the
 // per-comb halves rest[:stride] and rest[stride:][:stride] are the disjoint
 // [0,stride) and [stride,2*stride) windows Butterfly requires, and its wrapping
 // (lo+hi, lo-hi) is exactly the scalar ADD32/SUB32 lane for lane.
@@ -100,5 +95,37 @@ func haar1WideButterfly(rest []int32, stride int) {
 	for len(rest) >= 2*stride {
 		i32.Butterfly(rest[:stride], rest[stride:][:stride])
 		rest = rest[2*stride:]
+	}
+}
+
+// haar1Stride1, haar1Stride2 and haar1Stride4 are the scalar loop of haar1 unrolled
+// for one comb width, so a comb costs one length check instead of two slices and an
+// inner loop. Stride 1 indexes x because advancing the slice for every pair is slower.
+func haar1Stride1(x []int32) {
+	for i := 1; i < len(x); i += 2 {
+		a, b := x[i-1], x[i]
+		x[i-1], x[i] = a+b, a-b
+	}
+}
+
+func haar1Stride2(x []int32) {
+	for len(x) >= 4 {
+		a, b, c, d := x[0], x[1], x[2], x[3]
+		x[0], x[1], x[2], x[3] = a+c, b+d, a-c, b-d
+		x = x[4:]
+	}
+}
+
+func haar1Stride4(x []int32) {
+	for len(x) >= 8 {
+		a, b := x[0], x[4]
+		x[0], x[4] = a+b, a-b
+		a, b = x[1], x[5]
+		x[1], x[5] = a+b, a-b
+		a, b = x[2], x[6]
+		x[2], x[6] = a+b, a-b
+		a, b = x[3], x[7]
+		x[3], x[7] = a+b, a-b
+		x = x[8:]
 	}
 }

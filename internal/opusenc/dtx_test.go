@@ -13,6 +13,7 @@ func TestCeltMaxabs16(t *testing.T) {
 		{"all positive", []int16{1, 2, 3}, 3, 3},
 		{"all negative", []int16{-10, -2}, 2, 10},
 		{"positive and negative equal", []int16{4, -4}, 2, 4},
+		{"-32768 needs 17 bits", []int16{-32768, 5}, 2, 32768},
 		{"n shorter than slice ignores tail", []int16{1, 2, 99}, 2, 2},
 		{"n zero is empty window", []int16{7, 8, 9}, 0, 0},
 		{"empty slice", []int16{}, 0, 0},

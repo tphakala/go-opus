@@ -30,18 +30,22 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   MulByScalar), the haar1 transform through the i32 kernels (i32.ScaleQ31 for the
   in-place Q31 scale, i32.Butterfly for the wide-stride butterfly), the
   band-gain requant on both paths (normaliseBands / denormaliseBands) through
-  i32.GainQ31, and the post-filter comb (combFilterConst) through
-  i32.FIRSymValidQ15, mirroring the go-flac scalar-reference-plus-SIMD structure. The
-  library is pure Go plus its own per-arch assembly (SMLAL/SMLAL2 on arm64,
-  PMADDWD/AVX2 on amd64, SMLAD on 32-bit ARM Linux from ARMv6) and has no cgo; it
-  pulls golang.org/x/sys (indirect, also cgo-free) for CPU-feature detection. Each
+  i32.GainQ31, the post-filter comb (combFilterConst) through
+  i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
+  i16.MaxAbs and i32.MaxAbs, mirroring the go-flac scalar-reference-plus-SIMD
+  structure. The library is pure Go plus its own per-arch assembly
+  (SMLAL/SMLAL2 on arm64, PMADDWD/AVX2 on amd64, SMLAD on 32-bit ARM Linux from
+  ARMv6) and has no cgo; it pulls golang.org/x/sys (indirect, also cgo-free) for
+  CPU-feature detection. Each
   kernel keeps a scalar reference (internal/celt/pitch_ref.go for pitch,
   internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32 kernels,
-  internal/celt/comb_ref.go for the comb filter, the frozen *Scalar butterflies for
-  the FFT) that the library results are asserted bit-exact against
+  internal/celt/comb_ref.go for the comb filter, internal/celt/maxabs_ref.go for
+  the peak scans, the frozen *Scalar butterflies for the FFT) that the library
+  results are asserted bit-exact against
   (internal/celt/pitch_simd_test.go, internal/celt/haar1_simd_test.go,
   internal/celt/bandgain_simd_test.go,
-  internal/celt/comb_simd_test.go, internal/celt/fft_cint_oracle_test.go).
+  internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go,
+  internal/celt/fft_cint_oracle_test.go).
 
 ## Test corpus and conformance vectors
 

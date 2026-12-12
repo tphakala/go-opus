@@ -86,7 +86,8 @@ func FuzzHaar1(f *testing.F) {
 
 func BenchmarkHaar1(b *testing.B) {
 	// Representative (N0, stride) pairs from quant_all_bands haar1(X, N>>k, 1<<k)
-	// and the TF analysis: stride grows and comb count shrinks as k rises.
+	// and the TF analysis: stride grows and comb count shrinks as k rises. Strides 16
+	// and 32 do not occur there; they time the i32.Butterfly path.
 	cases := []struct{ N0, stride int }{
 		{960, 1}, {480, 2}, {240, 4}, {120, 8}, {64, 16}, {32, 32},
 		{176, 1}, {176, 2}, {88, 4},

@@ -145,11 +145,30 @@ func celtFir5(x []int16, num []int16, N int) {
 	}
 }
 
+// decimate2 is the first loop of pitch_downsample at factor 2. dst starts at x_lp[1]
+// and src at x[0][1]: dst[i] = src[2*i]/4 + src[2*i+1]/2 + src[2*i+2]/4, each term
+// shifted on its own as in the C. The last sample of one output is the first of the
+// next, so its shifted value is kept.
+func decimate2(dst []int16, src []int32, shift int) {
+	// The shifts are at most 23; the masks let the compiler see that.
+	s1, s2 := (shift+1)&31, (shift+2)&31
+	src = src[:2*len(dst)+1]
+	prev := src[0] >> s2
+	// j < len(dst) always holds; it spares the bounds check on dst[j].
+	j := 0
+	for i := 2; i < len(src) && j < len(dst); i += 2 {
+		mid, next := src[i-1], src[i]>>s2
+		dst[j] = int16(prev + next + mid>>s1)
+		prev = next
+		j++
+	}
+}
+
 // pitchDownsample is pitch_downsample (pitch.c:140) for FIXED_POINT: downmix the
 // C channels of x (48 kHz celt_sig) into the half-rate int16 x_lp with a [.25 .5
 // .25] kernel, then whiten with an order-4 LPC (lag-windowed autocorrelation ->
 // _celt_lpc -> celt_fir5). x[c] are the per-channel signal buffers; len_ is the
-// output length; factor is the decimation factor (2 for the PLC).
+// output length; factor is the decimation factor (2 for the PLC and the encoder).
 func pitchDownsample(x [][]int32, xLp []int16, len_, C, factor int, sc *scratch) {
 	var ac [5]int32
 	tmp := int16(q15one)
@@ -173,10 +192,16 @@ func pitchDownsample(x [][]int32, xLp []int16, len_, C, factor int, sc *scratch)
 	if C == 2 {
 		shift++
 	}
-	for i := 1; i < len_; i++ {
-		xLp[i] = fixedmath.EXTRACT16(fixedmath.SHR32(x[0][factor*i-offset], shift+2) +
-			fixedmath.SHR32(x[0][factor*i+offset], shift+2) +
-			fixedmath.SHR32(x[0][factor*i], shift+1))
+	if factor == 2 {
+		// The capacity limit makes a short xLp panic; xLp[1:len_] alone goes up to cap.
+		decimate2(xLp[1:len_:len(xLp)], x[0][1:2*len_], shift)
+	} else {
+		// Every caller passes 2; only the test of decimate2 gets here.
+		for i := 1; i < len_; i++ {
+			xLp[i] = fixedmath.EXTRACT16(fixedmath.SHR32(x[0][factor*i-offset], shift+2) +
+				fixedmath.SHR32(x[0][factor*i+offset], shift+2) +
+				fixedmath.SHR32(x[0][factor*i], shift+1))
+		}
 	}
 	xLp[0] = fixedmath.EXTRACT16(fixedmath.SHR32(x[0][offset], shift+2) + fixedmath.SHR32(x[0][0], shift+1))
 	if C == 2 {

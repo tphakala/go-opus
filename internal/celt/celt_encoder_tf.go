@@ -18,8 +18,8 @@ import (
 // Type note: C's ABS16 (arch.h:227) and EXTEND32 (arch.h:310) are type-agnostic
 // macros, and here they are applied to SHR32(tmp[i], NORM_SHIFT-14), which is an
 // opus_val32 because tmp is celt_norm (int32 in v1.6). So NO 16-bit narrowing
-// happens on that path and the Go port must use ABS32, not ABS16, whose Go
-// signature takes an int16 and would silently truncate the value.
+// happens on that path and the Go port must take the absolute value in 32 bits:
+// fixedmath.ABS16 takes an int16 and would silently truncate the value.
 //
 // MAC16_32_Q15 (fixed_generic.h:183) has no OPUS_FAST_INT64 variant: it is
 // always the two-part MULT16_16 decomposition, whose (opus_val16) casts are what
@@ -27,9 +27,13 @@ import (
 func l1Metric(tmp []int32, N, LM int, bias int16) int32 {
 	var L1 int32
 	L1 = 0
-	for i := 0; i < N; i++ {
-		// EXTEND32 is the identity on an operand that is already opus_val32.
-		L1 += fixedmath.ABS32(fixedmath.SHR32(tmp[i], normShift-14))
+	// The capacity limit makes N > len(tmp) panic; tmp[:N] alone goes up to cap.
+	for _, v := range tmp[:N:len(tmp)] {
+		// ABS32 written without a branch. Go compiles ABS32 to one on 32-bit ARM, and
+		// the signs of the coefficients are hard to predict.
+		v = fixedmath.SHR32(v, normShift-14)
+		sign := v >> 31
+		L1 += (v ^ sign) - sign
 	}
 	// When in doubt, prefer good freq resolution.
 	L1 = fixedmath.MAC16_32_Q15(L1, int16(int32(LM)*int32(bias)), L1)

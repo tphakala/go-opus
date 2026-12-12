@@ -1,6 +1,10 @@
 package opusenc
 
-import "github.com/tphakala/go-opus/internal/fixedmath"
+import (
+	"github.com/tphakala/simd/i16"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
+)
 
 // This file ports the three generalized-DTX helpers from opus_encoder.c that the
 // frozen forced-CELT-only + DISABLE_FLOAT_API configuration needs:
@@ -40,33 +44,18 @@ const (
 )
 
 // celtMaxabs16 is celt_maxabs16 (celt/mathops.h:86): max |x[i]| as opus_val32
-// over x[:n]. celt's own copy is unexported and lives in a different package;
-// this is a local reimplementation so DTX does not force CELT internals into the
-// exported surface. opus_res is opus_int16 in the frozen config (no ENABLE_RES24)
-// and celt_maxabs_res is a #define for celt_maxabs16, so this is exactly the
-// function opus_encode_native calls at :1246 and :1315.
+// over x[:n]. opus_res is opus_int16 in the frozen config (no ENABLE_RES24) and
+// celt_maxabs_res is a #define for celt_maxabs16, so this is exactly the function
+// opus_encode_native calls at :1246 and :1315. The tests of celt's
+// unexported celtMaxabs16 compare i16.MaxAbs with the scalar reference in
+// internal/celt/maxabs_ref.go.
 func celtMaxabs16(x []int16, n int) int32 {
-	var maxval, minval int16
-	// Bound the window against len(x), the same bound the original per-sample x[i]
-	// enforced, then range over it so the reduction is check-free. The guard keeps
-	// a mis-sized caller panicking deterministically rather than letting the
-	// two-index reslice widen silently into spare capacity (x[:n] bounds against
-	// cap, not len). One check per call replaces one per element; the arithmetic is
-	// untouched, so the result stays bit-identical. Mirrors the celt-package scalar
-	// reference (internal/celt/maxabs_ref.go, celtMaxabs16Generic) so the two stay
-	// identical.
+	// x[:n] is bounded by cap(x), so without this check a mis-sized caller would
+	// scan stale samples instead of panicking.
 	if n < 0 || n > len(x) {
 		panic("opusenc: celtMaxabs16: n out of range")
 	}
-	for _, v := range x[:n] {
-		if v > maxval {
-			maxval = v
-		}
-		if v < minval {
-			minval = v
-		}
-	}
-	return fixedmath.MAX32(fixedmath.EXTEND32(maxval), -fixedmath.EXTEND32(minval))
+	return int32(i16.MaxAbs(x[:n]))
 }
 
 // isDigitalSilence is is_digital_silence (opus_encoder.c:1060) for FIXED_POINT:

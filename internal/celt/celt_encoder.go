@@ -706,12 +706,11 @@ func acosApprox(x int32) int {
 func toneLpc(x []int16, length, delay int, lpc []int32) int {
 	var r00, r01, r11, r02, r12, r22 int32
 	var edges int32
-	// Correlations as if using the forward prediction covariance method.
-	for i := 0; i < length-2*delay; i++ {
-		r00 += fixedmath.MULT16_16(x[i], x[i])
-		r01 += fixedmath.MULT16_16(x[i], x[i+delay])
-		r02 += fixedmath.MULT16_16(x[i], x[i+2*delay])
-	}
+	// Correlations as if using the forward prediction covariance method. The C sums
+	// all three in one loop; int32 sums wrap, so their order does not matter.
+	r00 = celtInnerProd(x, 0, x, 0, length-2*delay)
+	r01 = celtInnerProd(x, 0, x, delay, length-2*delay)
+	r02 = celtInnerProd(x, 0, x, 2*delay, length-2*delay)
 	edges = 0
 	for i := 0; i < delay; i++ {
 		edges += fixedmath.MULT16_16(x[length+i-2*delay], x[length+i-2*delay]) - fixedmath.MULT16_16(x[i], x[i])
