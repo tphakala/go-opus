@@ -28,7 +28,8 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: '1.27'
+          check-latest: true
       # scripts/verify-version.sh owns the GOOPUS_RELEASE_TAG wiring, the PASS-line
       # check (a SKIP or a renamed test must not pass), and the tee log location
       # ($RUNNER_TEMP, outside the workspace). scripts/release.sh calls the same

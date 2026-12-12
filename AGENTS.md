@@ -86,7 +86,7 @@ testdata/        README.md, vectors.sha256 (payloads are fetched, not committed)
 
 ## Commands
 
-Go version is read from `go.mod` (currently 1.27). The golangci-lint version is pinned in `.github/workflows/ci.yml` (`GOLANGCI_LINT_VERSION`) and must match the local toolchain.
+The Go minor version (currently 1.27) is set in `go.mod` and in the workflows, which install its latest patch release (`check-latest`); never pin a patch version. The golangci-lint version is pinned in `.github/workflows/ci.yml` (`GOLANGCI_LINT_VERSION`) and must match the local toolchain.
 
 ```
 task build         # go build ./...

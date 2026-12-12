@@ -13,6 +13,8 @@ on:
   workflow_dispatch:
 
 env:
+  # Minor version only. With check-latest on every setup-go step it resolves to the
+  # newest patch release instead of the one the runner image has cached.
   GO_VERSION: '1.27'
   # Pinned to match the local toolchain so git hooks, `task lint`, and CI all
   # run the identical linter version.
@@ -70,6 +72,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       # The RFC 6716 / RFC 8251 conformance vectors are ~75 MB and are never
       # committed (.gitignore), so without this step opus/conformance_test.go SKIPS
       # (and so does the SILK and hybrid seek test in oggopus/seek_silk_test.go)
@@ -139,6 +142,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - name: Download dependencies
         run: go mod download
       # Full sweep (no -short): the exhaustive length 0..600 differential walk is
@@ -168,6 +172,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - name: Run tests as 386
         run: go test -short -timeout 20m ./...
 
@@ -195,6 +200,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       # Persist the cgo-compiled libopus objects across runs. setup-go's built-in
       # cache keys on go.sum, which is identical for every job, so the first job to
       # finish claims that key and the reftest leg's refc cgo objects (built only
@@ -265,6 +271,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - name: Cache conformance vectors
         uses: actions/cache@v6
         with:
@@ -296,6 +303,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       # skip-cache because the action's shared analysis cache poisons this job. On
       # 2026-09-02 every run, on main and on every PR branch, began failing with
       # four SA5011 "possible nil pointer dereference" reports in test files whose
@@ -332,6 +340,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - name: Run go vet
         env:
           GOARCH: ${{ matrix.goarch }}
@@ -357,6 +366,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}
@@ -375,6 +385,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       # A short bounded run of each decode-path fuzz target on every build. The
       # packet and Ogg readers parse untrusted bytes, so this guards against
       # panics and unbounded allocation on malformed input; a crash a run finds
