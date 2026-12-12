@@ -1,6 +1,11 @@
 package celt
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
+)
 
 // TestResamplingFactor pins resampling_factor (celt/celt.c:62). The value is the
 // encoder's st->upsample and the decoder's st->downsample, i.e. the integer ratio
@@ -55,5 +60,55 @@ func TestNewEncoderRateDomain(t *testing.T) {
 		if st := NewEncoder(48000, ch); st != nil {
 			t.Errorf("NewEncoder(48000, %d) = %p, want nil", ch, st)
 		}
+	}
+}
+
+// TestToneLpcGolden pins the window and the lags of the three correlations in toneLpc.
+// The wanted coefficients are those of the C loop. The refc test
+// TestCeltencToneDetectMatchesC needs libopus, so it does not run on 386 or 32-bit ARM.
+func TestToneLpcGolden(t *testing.T) {
+	x := make([]int16, 243)
+	for i, v := range randI32(1, len(x)) {
+		x[i] = int16(v >> 22)
+	}
+	var lpc [2]int32
+	fail := toneLpc(x, len(x), 4, lpc[:])
+	if want := [2]int32{-35200167, -21518558}; fail != 0 || lpc != want {
+		t.Errorf("toneLpc = %d, lpc %v, want 0, lpc %v", fail, lpc, want)
+	}
+}
+
+// TestL1MetricMatchesScalar compares the branchless sum with the C expression. LM 0
+// makes the bias term zero. Full-range input tells an absolute value taken before the
+// shift, or narrowed to 16 bits, from the right one. tfAnalysis passes a buffer that is
+// longer than most bands, so the window ends before the buffer does.
+func TestL1MetricMatchesScalar(t *testing.T) {
+	const n = 160
+	x := randI32(1, n+16)
+	var want int32
+	for _, v := range x[:n] {
+		want += fixedmath.ABS32(fixedmath.SHR32(v, normShift-14))
+	}
+	if got := l1Metric(x, n, 0, 0); got != want {
+		t.Errorf("l1Metric = %d, want %d", got, want)
+	}
+}
+
+// TestPitchDecimate2MatchesGeneralLoop compares the factor 2 path of pitchDownsample
+// with the C loop that any other factor takes: factor 4 reads the same samples from an
+// input with a zero inserted after each one.
+func TestPitchDecimate2MatchesGeneralLoop(t *testing.T) {
+	const n = 64
+	x2 := [][]int32{randI32(1, 2*n), randI32(2, 2*n)}
+	x4 := [][]int32{make([]int32, 4*n), make([]int32, 4*n)}
+	for c := range x2 {
+		for i, v := range x2[c] {
+			x4[c][2*i] = v
+		}
+	}
+	got := PitchDownsample(x2, n, 2, 2)
+	want := PitchDownsample(x4, n, 2, 4)
+	if !slices.Equal(got, want) {
+		t.Errorf("factor 2:\n got %v\nwant %v", got, want)
 	}
 }
