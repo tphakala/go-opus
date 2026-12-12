@@ -114,6 +114,22 @@ var pvqArgmaxPatterns = []struct {
 	}},
 }
 
+// TestPvqArgmaxGoRejectsBadLengths pins that pvqArgmaxGo panics on a y shorter than X, even
+// with the capacity to widen it, and on an empty X.
+func TestPvqArgmaxGoRejectsBadLengths(t *testing.T) {
+	X, y := make([]int32, 4), make([]int32, 4)
+	for _, l := range []struct{ X, y int }{{4, 3}, {1, 0}, {0, 0}, {0, 4}} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("len(X)=%d len(y)=%d: no panic", l.X, l.y)
+				}
+			}()
+			pvqArgmaxGo(X[:l.X], y[:l.y], 0, 1, 1)
+		}()
+	}
+}
+
 // FuzzPvqArgmax compares the searches over the operand ranges pvqArgmaxGo documents.
 // Outside them the int32 form and the C expression differ, so raw int32 operands would
 // report false failures.
