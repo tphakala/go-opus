@@ -101,7 +101,8 @@ jobs:
       # vector kernel from one that never ran (issue #72). The dispatchcount build
       # arms a per-kernel counter at the exact library call site; the Dispatch tests
       # then assert each dispatcher reaches its vector kernel (and, where an in-tree
-      # fallback exists, that the fallback shape does not). Runs on both arches.
+      # fallback exists, that the fallback shape does not). Runs on both arches;
+      # test-armv6 runs it for the 32-bit ARM kernel.
       - name: Verify the SIMD dispatchers reach their vector kernels
         run: go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/
       # Coverage is informational (codecov, fail_ci_if_error: false), never a gate.
@@ -185,12 +186,12 @@ jobs:
           fail_ci_if_error: false
 
   # 32-bit ARM. A linux/arm build with GOARM=6 or 7 runs simd's ARMv6 assembly for
-  # most of the kernels behind internal/celt, and no other leg executes it: there is
-  # no 32-bit ARM runner, and 386 takes simd's pure-Go loops. qemu's ARM1176 model is
-  # the core of the Raspberry Pi 1 and Zero, and it faults on newer instructions.
-  # TestARMv6KernelsSelected fails the leg if the assembly is not what runs. oggopus is
-  # left out: it has no kernels, is slow under emulation, and runs in the 386 leg.
-  # go build covers cmd, which go vet only type-checks.
+  # most of the kernels behind internal/celt, and the PVQ kernel in that package. No
+  # other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
+  # loops. qemu's ARM1176 model is the core of the Raspberry Pi 1 and Zero, and it
+  # faults on newer instructions. TestARMv6KernelsSelected fails the leg if the assembly
+  # is not what runs. oggopus is left out: it has no kernels, is slow under emulation,
+  # and runs in the 386 leg. go build covers cmd, which go vet only type-checks.
   test-armv6:
     name: Test (ARMv6, qemu ARM1176)
     runs-on: ubuntu-latest
@@ -215,6 +216,11 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
+      # The second run checks that SIMD_DISABLE turns the PVQ kernel off.
+      - name: Verify the PVQ dispatch on an emulated ARM1176
+        run: |
+          go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/
+          SIMD_DISABLE=all go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/
 
   # Differential round-trip against the pinned libopus oracle (FIXED_POINT +
   # DISABLE_FLOAT_API). The cgo harness compiles the vendored libopus sources
@@ -430,7 +436,7 @@ jobs:
       # packet and Ogg readers parse untrusted bytes, so this guards against
       # panics and unbounded allocation on malformed input; a crash a run finds
       # is committed under testdata/fuzz as a regression seed. The steps after the
-      # multistream decode one fuzz a SIMD kernel against its scalar reference.
+      # multistream decode one fuzz a fast kernel against its scalar reference.
       # Smoke runs, not a substitute for a long local fuzz session. The libopus
       # submodule is not needed: these targets are pure Go, the C reference is
       # build-tagged out.
@@ -466,3 +472,5 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzCeltMaxabs32$' -fuzztime=15s ./internal/celt
       - name: Fuzz max-abs 16-bit SIMD differential
         run: go test -run='^$' -fuzz='^FuzzCeltMaxabs16$' -fuzztime=15s ./internal/celt
+      - name: Fuzz PVQ position search differential
+        run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s ./internal/celt
