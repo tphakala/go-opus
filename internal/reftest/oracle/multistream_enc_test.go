@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/tphakala/go-opus/internal/opusenc"
@@ -288,27 +289,49 @@ func TestMSEncoderMatchesC(t *testing.T) {
 // transient history and the spreading decision all carry over from a frame coded at
 // another complexity. The switches cross each threshold the encoder tests
 // (1 to 5 and 8) in both directions.
+//
+// It takes two signals to see all of that. The steady one is coded as transient only
+// on its first frame, which leaves the transient history and the second MDCT
+// (complexity 8 and up) idle after it. The clicked one keeps a run of transient
+// frames going across the switches, except at complexity 0, where no frame is coded as
+// transient; but a transient frame overwrites the spreading decision without reading
+// it.
 func TestMSEncoderComplexitySwitchMatchesC(t *testing.T) {
 	const frameSize, framesPerStep = 960, 5
 	steps := []int{10, 4, 1, 10, 0, 5, 2, 8, 3, 9, 1, 7}
-	setStep := func(f int, goEnc *opusenc.OpusMSEncoder, cEnc *CPlainMSEncoder) {
-		if f%framesPerStep != 0 {
-			return
-		}
-		c := steps[f/framesPerStep]
-		if err := goEnc.SetComplexity(c); err != nil {
-			t.Fatalf("SetComplexity(%d): %v", c, err)
-		}
-		cEnc.SetComplexity(c)
-	}
+	nFrames := len(steps) * framesPerStep
 	for _, L := range []msLayoutCase{{1, 1, 0}, {2, 1, 1}, {3, 2, 1}} {
-		pcm := genMSPCM(len(steps)*framesPerStep, frameSize, L.channels)
-		for _, bitrate := range []int32{24000, 64000, 128000} {
-			t.Run(fmt.Sprintf("ch%d_s%d_c%d/%d", L.channels, L.streams, L.coupled, bitrate), func(t *testing.T) {
-				cfg := msEncCfg{name: "switch", bitrate: bitrate, vbr: 1, complexity: steps[0]}
-				runMSEncDiffPCM(t, 48000, L.channels, L.streams, L.coupled, msIdentityMapping(L.channels), cfg,
-					frameSize, pcm, setStep)
-			})
+		steady := genMSPCM(nFrames, frameSize, L.channels)
+		clicked := slices.Clone(steady)
+		for f := range nFrames {
+			// The last two frames of each step and the first of the next.
+			if k := f % framesPerStep; k == 0 || k >= framesPerStep-2 {
+				click := clicked[(f*frameSize+600)*L.channels:]
+				for i := range 16 * L.channels {
+					click[i] = int16(20000 - 40000*(i/L.channels%2))
+				}
+			}
+		}
+		for _, signal := range []struct {
+			name string
+			pcm  []int16
+		}{{"steady", steady}, {"clicked", clicked}} {
+			for _, bitrate := range []int32{24000, 64000, 128000} {
+				t.Run(fmt.Sprintf("ch%d_s%d_c%d/%s/%d", L.channels, L.streams, L.coupled, signal.name, bitrate), func(t *testing.T) {
+					cfg := msEncCfg{name: "switch", bitrate: bitrate, vbr: 1, complexity: steps[0]}
+					runMSEncDiffPCM(t, 48000, L.channels, L.streams, L.coupled, msIdentityMapping(L.channels), cfg,
+						frameSize, signal.pcm, func(f int, goEnc *opusenc.OpusMSEncoder, cEnc *CPlainMSEncoder) {
+							if f%framesPerStep != 0 {
+								return
+							}
+							c := steps[f/framesPerStep]
+							if err := goEnc.SetComplexity(c); err != nil {
+								t.Fatalf("SetComplexity(%d): %v", c, err)
+							}
+							cEnc.SetComplexity(c)
+						})
+				})
+			}
 		}
 	}
 }
