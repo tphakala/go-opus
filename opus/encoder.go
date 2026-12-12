@@ -117,8 +117,8 @@ type Encoder struct {
 // The encoder is created with OPUS_APPLICATION_AUDIO and
 // OPUS_SET_FORCE_MODE(MODE_CELT_ONLY), which is the only encoder mode go-opus
 // currently supports and is not configurable. Every other ctl is left at its
-// opus_encoder_init default except the four cfg sets: bitrate, complexity, VBR
-// and the VBR constraint.
+// opus_encoder_init default except the five cfg sets: bitrate, complexity, VBR, the
+// VBR constraint and DTX.
 func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 	switch cfg.SampleRate {
 	case 8000, 12000, 16000, 24000, 48000:
@@ -306,11 +306,47 @@ func (e *Encoder) PreSkip() int { return e.Lookahead() * 48000 / e.sampleRate }
 // differential gate compares it against libopus for every frame it encodes.
 func (e *Encoder) FinalRange() uint32 { return e.enc.FinalRange() }
 
+// SetComplexity changes the complexity of a running encoder, mirroring
+// OPUS_SET_COMPLEXITY. complexity is 1..10; any other value returns ErrBadArg and
+// changes nothing. That includes 0, which is the lowest complexity in libopus but
+// selects the default, 10, in EncoderConfig: a caller asking for the cheapest
+// setting must not get the most expensive one. An Encoder that NewEncoder did not
+// create returns an error.
+//
+// The new complexity applies from the next Encode call and stays in effect across
+// Reset. No cross-frame state is cleared, so the stream continues without a break
+// and the decoder needs no notice. It suits a caller that has to keep up with live
+// audio and would rather lower the complexity than drop frames. Like every other
+// method, it must not run concurrently with Encode.
+func (e *Encoder) SetComplexity(complexity int) error {
+	if e.enc == nil {
+		return errUninitialized
+	}
+	if err := checkComplexity(complexity); err != nil {
+		return err
+	}
+	return e.enc.SetComplexity(complexity) // cannot fail: complexity is in range
+}
+
+// errUninitialized is what SetComplexity returns on an encoder its constructor did
+// not create. It is a misuse of the API and not a condition a caller branches on, so
+// it is not exported.
+var errUninitialized = errors.New("opus: encoder is not initialized")
+
+// checkComplexity returns ErrBadArg unless c is a complexity SetComplexity accepts.
+func checkComplexity(c int) error {
+	if c < 1 || c > maxComplexity {
+		return fmt.Errorf("%w: complexity %d (want 1..%d)", ErrBadArg, c, maxComplexity)
+	}
+	return nil
+}
+
 // Reset clears cross-frame encoder state (the delay-compensation ring, the
 // DC-blocking filter memory, the CELT overlap-add, energy prediction, prefilter
-// and VBR reservoir) while keeping the configured sample rate, channel count and
-// tuning, mirroring opus_encoder_ctl(OPUS_RESET_STATE). Feeding the same PCM to a
-// freshly reset Encoder reproduces the same packets byte for byte.
+// and VBR reservoir), mirroring opus_encoder_ctl(OPUS_RESET_STATE). It keeps the
+// sample rate, the channel count and the current tuning, including a complexity set
+// with SetComplexity. Feeding the same PCM to a freshly reset Encoder gives the same
+// packets, byte for byte, as feeding it to a new Encoder with that tuning.
 func (e *Encoder) Reset() {
 	e.enc.Reset()
 }

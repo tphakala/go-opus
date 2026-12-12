@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/tphakala/go-opus/internal/opusenc"
@@ -180,8 +181,11 @@ func applyCCfg(e *CPlainMSEncoder, c msEncCfg) {
 // and equal final range on every frame. Byte-identical is strictly stronger than the
 // decoder gate's PCM check: it pins the demux (including a non-identity or muted
 // mapping), rate allocation, curr_max budget, CBR last-stream override and
-// self-delimited framing simultaneously.
-func runMSEncDiffPCM(t *testing.T, Fs, channels, streams, coupled int, mapping []byte, c msEncCfg, frameSize int, pcm []int16) {
+// self-delimited framing simultaneously. beforeFrame, when not nil, runs before each
+// frame and can change the configuration of both encoders.
+func runMSEncDiffPCM(t *testing.T, Fs, channels, streams, coupled int, mapping []byte, c msEncCfg, frameSize int, pcm []int16,
+	beforeFrame func(f int, goEnc *opusenc.OpusMSEncoder, cEnc *CPlainMSEncoder),
+) {
 	t.Helper()
 	nFrames := len(pcm) / (frameSize * channels)
 	// Room for the worst case: each stream can return six 20 ms sub-frames.
@@ -202,6 +206,9 @@ func runMSEncDiffPCM(t *testing.T, Fs, channels, streams, coupled int, mapping [
 
 	goBuf := make([]byte, maxBytes)
 	for f := 0; f < nFrames; f++ {
+		if beforeFrame != nil {
+			beforeFrame(f, goEnc, cEnc)
+		}
 		frame := pcm[f*frameSize*channels : (f+1)*frameSize*channels]
 		gn, gerr := goEnc.Encode(frame, frameSize, goBuf, maxBytes)
 		if gerr != nil {
@@ -226,7 +233,7 @@ func runMSEncDiffPCM(t *testing.T, Fs, channels, streams, coupled int, mapping [
 func runMSEncDiff(t *testing.T, Fs int, L msLayoutCase, c msEncCfg, frameSize, nFrames int) {
 	t.Helper()
 	runMSEncDiffPCM(t, Fs, L.channels, L.streams, L.coupled, msIdentityMapping(L.channels), c,
-		frameSize, genMSPCM(nFrames, frameSize, L.channels))
+		frameSize, genMSPCM(nFrames, frameSize, L.channels), nil)
 }
 
 // TestMSEncoderMatchesC pins the pure-Go multistream encoder byte-for-byte against
@@ -276,6 +283,59 @@ func TestMSEncoderMatchesC(t *testing.T) {
 	}
 }
 
+// TestMSEncoderComplexitySwitchMatchesC changes the complexity of a running stream
+// and asserts byte-identical packets against C across every change. The fixed
+// complexity sweeps cannot see a switch going wrong: the prefilter memory, the
+// transient history and the spreading decision all carry over from a frame coded at
+// another complexity. The switches cross each threshold the encoder tests
+// (1 to 5 and 8) in both directions.
+//
+// It takes two signals to see all of that. The steady one is coded as transient only
+// on its first frame, which leaves the transient history and the second MDCT
+// (complexity 8 and up) idle after it. The clicked one keeps a run of transient
+// frames going across the switches, except at complexity 0, where no frame is coded as
+// transient; but a transient frame overwrites the spreading decision without reading
+// it.
+func TestMSEncoderComplexitySwitchMatchesC(t *testing.T) {
+	const frameSize, framesPerStep = 960, 5
+	steps := []int{10, 4, 1, 10, 0, 5, 2, 8, 3, 9, 1, 7}
+	nFrames := len(steps) * framesPerStep
+	for _, L := range []msLayoutCase{{1, 1, 0}, {2, 1, 1}, {3, 2, 1}} {
+		steady := genMSPCM(nFrames, frameSize, L.channels)
+		clicked := slices.Clone(steady)
+		for f := range nFrames {
+			// The last two frames of each step and the first of the next.
+			if k := f % framesPerStep; k == 0 || k >= framesPerStep-2 {
+				click := clicked[(f*frameSize+600)*L.channels:]
+				for i := range 16 * L.channels {
+					click[i] = int16(20000 - 40000*(i/L.channels%2))
+				}
+			}
+		}
+		for _, signal := range []struct {
+			name string
+			pcm  []int16
+		}{{"steady", steady}, {"clicked", clicked}} {
+			for _, bitrate := range []int32{24000, 64000, 128000} {
+				t.Run(fmt.Sprintf("ch%d_s%d_c%d/%s/%d", L.channels, L.streams, L.coupled, signal.name, bitrate), func(t *testing.T) {
+					cfg := msEncCfg{name: "switch", bitrate: bitrate, vbr: 1, complexity: steps[0]}
+					runMSEncDiffPCM(t, 48000, L.channels, L.streams, L.coupled, msIdentityMapping(L.channels), cfg,
+						frameSize, signal.pcm, func(f int, goEnc *opusenc.OpusMSEncoder, cEnc *CPlainMSEncoder) {
+							if f%framesPerStep != 0 {
+								return
+							}
+							c := steps[f/framesPerStep]
+							if err := goEnc.SetComplexity(c); err != nil {
+								t.Fatalf("SetComplexity(%d): %v", c, err)
+							}
+							cEnc.SetComplexity(c)
+						})
+				})
+			}
+		}
+	}
+}
+
 // TestMSEncoderNonIdentityMapping pins the channel demux for mappings that are NOT
 // the identity: a permuted mapping exercises the non-linear get_{left,right,mono}
 // _channel search (which the identity sweep never does, since identity finds every
@@ -303,7 +363,7 @@ func TestMSEncoderNonIdentityMapping(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			pcm := genMSPCM(nFrames, frameSize, tc.channels)
-			runMSEncDiffPCM(t, Fs, tc.channels, tc.streams, tc.coupled, tc.mapping, cfg, frameSize, pcm)
+			runMSEncDiffPCM(t, Fs, tc.channels, tc.streams, tc.coupled, tc.mapping, cfg, frameSize, pcm, nil)
 		})
 	}
 }
@@ -327,7 +387,7 @@ func TestMSEncoderDTX(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("ch%d_s%d_c%d", tc.channels, tc.streams, tc.coupled), func(t *testing.T) {
 			silence := make([]int16, nFrames*frameSize*tc.channels) // exact digital silence
-			runMSEncDiffPCM(t, Fs, tc.channels, tc.streams, tc.coupled, msIdentityMapping(tc.channels), cfg, frameSize, silence)
+			runMSEncDiffPCM(t, Fs, tc.channels, tc.streams, tc.coupled, msIdentityMapping(tc.channels), cfg, frameSize, silence, nil)
 		})
 	}
 }

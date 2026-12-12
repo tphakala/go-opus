@@ -19,8 +19,8 @@ const Version = "1.4.0"
 // -> ErrBadArg, OPUS_BUFFER_TOO_SMALL -> ErrBufferTooSmall, OPUS_INVALID_PACKET
 // -> ErrInvalidPacket, OPUS_INTERNAL_ERROR/OPUS_ALLOC_FAIL -> ErrInternal.
 var (
-	// ErrBadArg reports an invalid argument (bad sample rate, channel count, or
-	// decode parameter).
+	// ErrBadArg reports an invalid argument (for example a bad sample rate, channel
+	// count, complexity, or decode parameter).
 	ErrBadArg = errors.New("opus: bad argument")
 	// ErrBufferTooSmall reports that a caller-provided buffer cannot hold the
 	// result.

@@ -170,6 +170,72 @@ func TestMultistreamEncoderReset(t *testing.T) {
 	}
 }
 
+// TestMultistreamEncoderSetComplexity checks that SetComplexity reaches every stream
+// and that a value outside 1..10 is rejected without changing anything. Only the
+// stream under test carries signal, so its complexity alone decides whether the
+// packets change: a stream the setter skipped would leave them as they were.
+func TestMultistreamEncoderSetComplexity(t *testing.T) {
+	const (
+		frameSize = 960
+		nFrames   = 6
+		channels  = 3
+	)
+	newEnc := func(t *testing.T, complexity int) *MultistreamEncoder {
+		t.Helper()
+		enc, err := NewMultistreamEncoder(MultistreamEncoderConfig{
+			SampleRate: 48000, Channels: channels, Streams: 2, CoupledStreams: 1,
+			Mapping: []byte{0, 1, 2}, Bitrate: 96000, Complexity: complexity,
+		})
+		if err != nil {
+			t.Fatalf("NewMultistreamEncoder: %v", err)
+		}
+		return enc
+	}
+	for _, stream := range []struct {
+		name     string
+		from, to int // the input channels the stream codes
+	}{{"coupled", 0, 2}, {"mono", 2, 3}} {
+		t.Run(stream.name, func(t *testing.T) {
+			pcm := genMSPCM(nFrames, frameSize, channels)
+			for i := range pcm {
+				if c := i % channels; c < stream.from || c >= stream.to {
+					pcm[i] = 0
+				}
+			}
+			encode := func(enc *MultistreamEncoder) [][]byte {
+				t.Helper()
+				buf := make([]byte, 8000)
+				pkts := make([][]byte, nFrames)
+				for i := range nFrames {
+					n, err := enc.Encode(pcm[i*frameSize*channels:(i+1)*frameSize*channels], buf)
+					if err != nil {
+						t.Fatalf("frame %d: %v", i, err)
+					}
+					pkts[i] = bytes.Clone(buf[:n])
+				}
+				return pkts
+			}
+
+			enc := newEnc(t, 10)
+			if err := enc.SetComplexity(1); err != nil {
+				t.Fatalf("SetComplexity(1): %v", err)
+			}
+			for _, c := range []int{-1, 0, 11} {
+				if err := enc.SetComplexity(c); !errors.Is(err, ErrBadArg) {
+					t.Errorf("SetComplexity(%d): error %v, want ErrBadArg", c, err)
+				}
+			}
+			got := encode(enc)
+			if equalPackets(got, encode(newEnc(t, 10))) {
+				t.Error("SetComplexity(1) did not change the packets: it did not reach this stream")
+			}
+			if !equalPackets(got, encode(newEnc(t, 1))) {
+				t.Error("SetComplexity(1) packets differ from MultistreamEncoderConfig.Complexity 1")
+			}
+		})
+	}
+}
+
 // TestMultistreamEncoderZeroAlloc locks the documented 0-allocations-per-frame
 // steady state: after a warmup Encode grows the demux scratch, subsequent Encode
 // calls must allocate nothing. It guards against a future edit reintroducing a
