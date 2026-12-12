@@ -17,7 +17,7 @@ package celt
 //   - xy+X[j] adds up X over P pulses, the new one included, and P < 2^rshift. So
 //     (xy+X[j])>>rshift is in [0, 23170] too, and its square fits an int32.
 //   - yy+y[j] is the sum of squares of those P pulses. P is at most 128, the largest K,
-//     so it is in [1, 16384].
+//     so it is in [1, 16384], and rshift is 1 to 8.
 //
 // It stays out of line on purpose. On its own, the compiler turns the update of the
 // best element into conditional moves on amd64 and arm64; inside opPvqSearch it leaves

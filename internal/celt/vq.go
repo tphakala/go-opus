@@ -303,14 +303,19 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 // maximise the projection onto X, returning the coded pulse vector in iy and yy =
 // the (int16-truncated) running sum of squares that normalise_residual consumes.
 //
-// Rounding-brittle Layer-C code, transliterated verbatim. The load-bearing detail
-// is that yy is an opus_val16 (int16) accumulator: every MAC16_16/ADD16 result is
-// truncated back to int16 on assignment, and MULT16_16 truncates its celt_norm
-// (int32) operands to int16 first. The leading norm_scaledown keeps X small enough
-// that these int16 lanes do not overflow. EXTEND32 of a celt_norm is a plain
-// widening (no int16 truncation), so those sites use the int32 value directly.
+// Rounding-brittle Layer-C code, transliterated verbatim except for the position search
+// described below. The load-bearing detail is that yy is an opus_val16 (int16)
+// accumulator: every MAC16_16/ADD16 result is truncated back to int16 on assignment, and
+// MULT16_16 truncates its celt_norm (int32) operands to int16 first. The leading
+// norm_scaledown keeps X small enough that these int16 lanes do not overflow. EXTEND32 of
+// a celt_norm is a plain widening (no int16 truncation), so those sites use the int32
+// value directly.
+//
 // The search for the best position of each pulse (vq.c:316-351) is in its own function,
-// pvqArgmaxGo or the ARMv6 pvqArgmaxAsm; pvqArgmaxRef keeps the C expression.
+// pvqArgmaxGo or the ARMv6 pvqArgmaxAsm; pvqArgmaxRef keeps the C expression. Both forms
+// give its result for a band norm up to 2.8 (1.0 is 2^normShift); the encoder stays below
+// 1.49.
+//
 // The ENABLE_QEXT op_pvq_search_N2 / _extra refine variants are excluded.
 func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 	// X and iy are caller-owned windows (algQuant passes its own X parameter and
