@@ -79,7 +79,7 @@ testdata/        README.md, vectors.sha256 (payloads are fetched, not committed)
 - **Regression tests.** New behaviour gets a test; a bug fix gets a regression test that fails before the fix. A test must be able to fail: break the line it pins and confirm.
 - **Conformance.** `opus/conformance_test.go` decodes the RFC 6716 / RFC 8251 vectors and skips without them. `task vectors` (`scripts/fetch-vectors.sh`) fetches them and verifies sha256 against `testdata/vectors.sha256`; the payloads are never committed.
 - **Differential gate.** `task reftest` (`go test -tags refc ./internal/reftest/... ./oggopus/`, the second package holds the only `refc` test outside `internal/reftest`) builds the pinned libopus oracle (needs the submodule and a C compiler) and asserts bit-exactness layer by layer and for whole encoder packets. CI runs it on amd64 and arm64, plus a nightly full-length tier (`gate-long`).
-- **SIMD parity.** `*_simd_test.go` compare each dispatcher with its scalar reference over exhaustive lengths and adversarial patterns. The `forcego` CI job sets `SIMD_DISABLE=all` to exercise the pure-Go fallback; the `dispatchcount` tag proves the dispatchers actually reach the vector kernels (a green parity suite alone cannot tell).
+- **SIMD parity.** `*_simd_test.go` compare each dispatcher with its scalar reference over exhaustive lengths and adversarial patterns. The `forcego` CI job sets `SIMD_DISABLE=all` to exercise the pure-Go fallback; `test-armv6` runs the suite on an emulated ARM1176, the only CI job that executes simd's 32-bit ARM assembly; the `dispatchcount` tag proves the dispatchers actually reach the vector kernels (a green parity suite alone cannot tell).
 - **Poison harness.** `task test:poison` (`-tags poison`) stamps reused scratch memory to catch a read-before-write.
 - **Fuzzing.** CI smoke-runs `FuzzParsePacket` (`internal/packet`), `FuzzDecode` and `FuzzMultistreamDecode` (`opus`), `FuzzReadPage`, `FuzzParseOpusHead`, `FuzzParseOpusTags`, `FuzzContainerReader` and `FuzzDecoderSeek` (`oggopus`) and the celt SIMD differentials `FuzzXcorrKernel`, `FuzzCombFilterConst`, `FuzzHaar1`, `FuzzBandGainRequant`, `FuzzSpreadingHist`, `FuzzCeltInnerProd`, `FuzzCeltMaxabs32`, `FuzzCeltMaxabs16`. A `-fuzz` pattern that matches nothing passes without running, so run a new target in the package that defines it. Crashers are committed under `testdata/fuzz` as regression seeds.
 - **Benchmarks.** `task bench`; allocation counts matter on the hot paths. The Go-versus-C comparison lives in `internal/reftest/oracle` (`-tags refc`).
@@ -97,14 +97,14 @@ task test:poison   # codec tests with the scratch poison harness
 task bench         # all benchmarks with allocation counts
 task reftest       # libopus differential harness (tag refc; needs submodule and C toolchain)
 task vectors       # fetch and verify the RFC conformance vectors
-task vet           # go vet for amd64, arm64 and 386
+task vet           # go vet for amd64, arm64, 386 and arm
 task lint          # golangci-lint run ./...
 task tidy          # go mod tidy and verify
 task check         # build, vet, lint, race tests
 task release VERSION=x.y.z   # bump opus.Version, verify, commit and tag (pushes nothing)
 ```
 
-Run `task check` before pushing, and `task reftest` and `task test:poison` for anything under `internal/`. CI additionally runs the cross-build matrix (linux, darwin, windows on amd64 and arm64), the forced-Go-fallback job, a 386 test job (the only leg with a 32-bit int, so the only one that runs the 32-bit branch of the `internal/fixedmath` multiplies), a dispatch-count step in the test job, the fuzz smoke job, govulncheck and OpenSSF Scorecard.
+Run `task check` before pushing, and `task reftest` and `task test:poison` for anything under `internal/`. CI additionally runs the cross-build matrix (linux, darwin, windows on amd64 and arm64), the forced-Go-fallback job, a 386 test job and an emulated ARMv6 one (the only legs with a 32-bit int, so the only ones that run the 32-bit branch of the `internal/fixedmath` multiplies), a dispatch-count step in the test job, the fuzz smoke job, govulncheck and OpenSSF Scorecard.
 
 ## Conventions
 
