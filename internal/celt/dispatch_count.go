@@ -23,6 +23,7 @@ var (
 	xcorrDispatches     atomic.Uint64
 	maxabs32Dispatches  atomic.Uint64
 	maxabs16Dispatches  atomic.Uint64
+	pvqArgmaxDispatches atomic.Uint64
 )
 
 func observeCombDispatch()      { combDispatches.Add(1) }
@@ -32,3 +33,4 @@ func observeInnerProdDispatch() { innerProdDispatches.Add(1) }
 func observeXcorrDispatch()     { xcorrDispatches.Add(1) }
 func observeMaxabs32Dispatch()  { maxabs32Dispatches.Add(1) }
 func observeMaxabs16Dispatch()  { maxabs16Dispatches.Add(1) }
+func observePvqArgmaxDispatch() { pvqArgmaxDispatches.Add(1) }

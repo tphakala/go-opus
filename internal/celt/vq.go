@@ -309,6 +309,8 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 // (int32) operands to int16 first. The leading norm_scaledown keeps X small enough
 // that these int16 lanes do not overflow. EXTEND32 of a celt_norm is a plain
 // widening (no int16 truncation), so those sites use the int32 value directly.
+// The search for the best position of each pulse (vq.c:316-351) is in its own function,
+// pvqArgmaxGo or the ARMv6 pvqArgmaxAsm; pvqArgmaxRef keeps the C expression.
 // The ENABLE_QEXT op_pvq_search_N2 / _extra refine variants are excluded.
 func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 	// X and iy are caller-owned windows (algQuant passes its own X parameter and
@@ -393,31 +395,18 @@ func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 	}
 
 	for i = 0; i < pulsesLeft; i++ {
-		var Rxy, Ryy, bestDen int16
-		var bestNum int32
 		var bestID int
 		rshift := 1 + fixedmath.Celt_ilog2(int32(K-pulsesLeft+i+1))
-		bestID = 0
 		// The squared magnitude term gets added anyway, so add it out of the loop.
 		yy = fixedmath.ADD16(yy, 1)
 
-		// Calculations for position 0 are out of the loop. We're multiplying y[j]
-		// by two (done above) so we don't have to do it here.
-		Rxy = fixedmath.EXTRACT16(fixedmath.SHR32(fixedmath.ADD32(xy, X[0]), rshift))
-		Ryy = fixedmath.ADD16(yy, fixedmath.EXTRACT16(y[0]))
-		Rxy = fixedmath.EXTRACT16(fixedmath.MULT16_16_Q15(Rxy, Rxy))
-		bestDen = Ryy
-		bestNum = int32(Rxy)
-		for j = 1; j < N; j++ {
-			Rxy = fixedmath.EXTRACT16(fixedmath.SHR32(fixedmath.ADD32(xy, X[j]), rshift))
-			Ryy = fixedmath.ADD16(yy, fixedmath.EXTRACT16(y[j]))
-			Rxy = fixedmath.EXTRACT16(fixedmath.MULT16_16_Q15(Rxy, Rxy))
-			// Check num/den >= best_num/best_den without any division.
-			if fixedmath.MULT16_16(bestDen, Rxy) > fixedmath.MULT16_16(Ryy, fixedmath.EXTRACT16(bestNum)) {
-				bestDen = Ryy
-				bestNum = int32(Rxy)
-				bestID = j
-			}
+		// The choice is made here because a dispatcher would be over the inlining budget,
+		// and a second call per pulse is measurable on an ARM1176.
+		if hasPvqArgmaxAsm {
+			observePvqArgmaxDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
+			bestID = pvqArgmaxAsm(X, y, xy, yy, rshift)
+		} else {
+			bestID = pvqArgmaxGo(X, y, xy, yy, rshift)
 		}
 
 		// Updating the sums of the new pulse(s).

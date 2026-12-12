@@ -5,6 +5,8 @@ package celt
 import (
 	"math"
 	"testing"
+
+	"github.com/tphakala/simd/cpu"
 )
 
 // These tests run only under -tags dispatchcount (a dedicated CI step). They exist
@@ -24,6 +26,9 @@ import (
 //     both a shape above the branch (counter MUST move) and one below it (counter
 //     must NOT move), so the counter is proven to track the branch, not merely the
 //     call. This is the case issue #72 was filed for and it is fully closed here.
+//     The PVQ position search branches on the CPU instead of on a shape: its counter
+//     must move once per pulse when simd reports the ARMv6 kernels, and never on any
+//     other CPU or with SIMD_DISABLE=all.
 //
 //   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
 //     fallback: they delegate to the library unconditionally (past an empty-input
@@ -167,5 +172,22 @@ func TestPitchDispatchObserved(t *testing.T) {
 	xcorrKernel(x, y, &sum, 0)
 	if xcorrDispatches.Load() != midX {
 		t.Fatal("xcorrKernel len_=0 incremented past the empty-input guard")
+	}
+}
+
+// TestPvqArgmaxDispatchObserved needs both CI runs of the ARMv6 job, with and without
+// SIMD_DISABLE=all: elsewhere the kernel does not exist and the count is 0 anyway.
+func TestPvqArgmaxDispatchObserved(t *testing.T) {
+	const N, K = 16, 4 // K <= N/2: no pre-search, so the greedy loop places all K pulses
+	want := uint64(0)
+	if cpu.ARM.ARMv6 {
+		want = K
+	}
+	before := pvqArgmaxDispatches.Load()
+	X := make([]int32, N)
+	X[3] = 1 << normShift
+	opPvqSearch(X, make([]int32, N), K, N, &scratch{})
+	if got := pvqArgmaxDispatches.Load() - before; got != want {
+		t.Fatalf("pvqArgmaxAsm ran for %d of %d pulses, want %d (cpu.Info() = %q)", got, K, want, cpu.Info())
 	}
 }
