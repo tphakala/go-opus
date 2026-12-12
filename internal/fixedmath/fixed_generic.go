@@ -7,8 +7,15 @@
 // the _ovflw variants are plain operators and PSHR/SHL keep the exact C forms
 // (uint cast for SHL, int32 rounding addend for PSHR). See docs/hard-parts.md
 // section 4 for the normative Go expressions and the overflow/rounding traps.
+//
+// Where a macro has an is32Bit branch, the int64 expression after it is the definition,
+// and the branch must return the same value for every input.
 
 package fixedmath
+
+// is32Bit reports whether int is 32 bits wide (arm, 386). It is a constant, so each
+// target compiles only its own branch of the macros that test it.
+const is32Bit = ^uint(0)>>32 == 0
 
 // EXTEND32 changes a 16-bit value into a 32-bit value. (fixed_generic.h:111)
 func EXTEND32(x int16) int32 { return int32(x) }
@@ -234,6 +241,9 @@ func MULT16_16_P15(a, b int16) int32 { return SHR32(ADD32(16384, MULT16_16(a, b)
 // MULT16_32_Q16 is a 16x32 multiply followed by a 16-bit shift right, using the
 // OPUS_FAST_INT64 form. (fixed_generic.h:41)
 func MULT16_32_Q16(a int16, b int32) int32 {
+	if is32Bit { // fixed_generic.h:43, see MULT16_32_Q15
+		return int32(a)*(b>>16) + (int32(a)*int32(uint16(b)))>>16
+	}
 	return int32(SHR64(int64(a)*int64(b), 16))
 }
 
@@ -244,15 +254,27 @@ func MULT16_32_P16(a int16, b int32) int32 {
 	return int32((int64(a)*int64(b) + ((int64(1) << 16) >> 1)) >> 16)
 }
 
-// MULT16_32_Q15 is a 16x32 multiply followed by a 15-bit shift right. REQUIRES
-// the OPUS_FAST_INT64 int64 form (the two-part decomposition is not bit-identical
-// in overflow corners). (fixed_generic.h:55)
+// MULT16_32_Q15 is a 16x32 multiply followed by a 15-bit shift right, using the
+// OPUS_FAST_INT64 form. (fixed_generic.h:55)
+//
+// On 32-bit targets the compiler builds the 64-bit product from three multiplies, so
+// they take the form libopus uses without OPUS_FAST_INT64 (fixed_generic.h:57), which
+// needs two. It is exact: with b = h<<16 + l and l unsigned, only a*l loses bits to the
+// shift, and |a*l| < 2^31. The ones in MAC16_32_Q15 and arm/fixed_armv5e.h:53 are not.
+// int32(uint16(b)) is one instruction on ARMv6, where b&0xffff costs a load of the mask.
 func MULT16_32_Q15(a int16, b int32) int32 {
+	if is32Bit {
+		return (int32(a)*(b>>16))<<1 + (int32(a)*int32(uint16(b)))>>15
+	}
 	return int32(SHR64(int64(a)*int64(b), 15))
 }
 
 // MULT32_32_Q31 is a 32x32 multiply followed by a 31-bit shift right
 // (OPUS_FAST_INT64 form). (fixed_generic.h:69)
+//
+// 32-bit targets keep the int64 form here: the one libopus uses without OPUS_FAST_INT64
+// (fixed_generic.h:71) drops the product of the two low halves, so 65535*65535 gives 0
+// instead of 1.
 func MULT32_32_Q31(a, b int32) int32 {
 	return int32(SHR64(int64(a)*int64(b), 31))
 }

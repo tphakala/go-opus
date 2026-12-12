@@ -41,7 +41,7 @@ The module is past v1. The exported API of `opus`, `oggopus` and `pcm` is the co
 A change that violates one of these is wrong even if tests pass.
 
 1. **No cgo in the module, ever.** `CGO_ENABLED=0` must build everything outside `internal/reftest`. cgo lives only in `internal/reftest/oracle` behind the `refc` tag and is never imported by library code. Do not add a runtime dependency.
-2. **Fixed-point only, bit-exact with libopus v1.6.1.** The frozen config is `FIXED_POINT + DISABLE_FLOAT_API`, so `opus_res` is `int16` throughout. Do not introduce floating point into the codec path, and do not "simplify" a macro helper in `fixedmath` or `silkmath`: the exact integer expression is the contract (wrapping, truncation and shift order included).
+2. **Fixed-point only, bit-exact with libopus v1.6.1.** The frozen config is `FIXED_POINT + DISABLE_FLOAT_API`, so `opus_res` is `int16` throughout. Do not introduce floating point into the codec path, and do not "simplify" a macro helper in `fixedmath` or `silkmath`: the exact integer expression is the contract (wrapping, truncation and shift order included). On 32-bit targets `MULT16_32_Q15` and `MULT16_32_Q16` take the form libopus uses without `OPUS_FAST_INT64`, which is exact; the int64 expression stays in each macro as the definition, and `TestMult16x32MatchesInt64Form` compares the two.
 3. **Keep the mapping back to the C.** The transliteration packages keep C names, control flow and per-file provenance comments (e.g. `// celt/rate.c:249`). A refactor that makes them idiomatic at the cost of diffability against libopus is unwanted. Public packages are idiomatic Go.
 4. **The libopus pin is deliberate.** v1.6.1 is a submodule at `internal/reftest/libopus`. Re-pinning is a per-release act (regenerate the oracle wrappers, rerun on amd64 and arm64), never a drive-by.
 5. **SIMD is an optimisation, never a behaviour.** Each `tphakala/simd`-backed kernel (pitch, haar1, band-gain, comb filter, maxabs) keeps an in-tree scalar reference (`*_ref.go`); the FFT butterflies keep scalar variants in `kiss_fft.go` and a frozen reference in `fft_cint_oracle_test.go`. The SIMD result is asserted bit-exact against each, and output must not depend on the CPU. A new or changed kernel needs a differential test and, where the input space is large, a fuzz target.
@@ -104,7 +104,7 @@ task check         # build, vet, lint, race tests
 task release VERSION=x.y.z   # bump opus.Version, verify, commit and tag (pushes nothing)
 ```
 
-Run `task check` before pushing, and `task reftest` and `task test:poison` for anything under `internal/`. CI additionally runs the cross-build matrix (linux, darwin, windows on amd64 and arm64), the forced-Go-fallback job, a 386 test job (the only leg with a 32-bit int), a dispatch-count step in the test job, the fuzz smoke job, govulncheck and OpenSSF Scorecard.
+Run `task check` before pushing, and `task reftest` and `task test:poison` for anything under `internal/`. CI additionally runs the cross-build matrix (linux, darwin, windows on amd64 and arm64), the forced-Go-fallback job, a 386 test job (the only leg with a 32-bit int, so the only one that runs the 32-bit branch of the `internal/fixedmath` multiplies), a dispatch-count step in the test job, the fuzz smoke job, govulncheck and OpenSSF Scorecard.
 
 ## Conventions
 
