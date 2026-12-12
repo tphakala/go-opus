@@ -175,8 +175,8 @@ func TestPitchDispatchObserved(t *testing.T) {
 	}
 }
 
-// TestPvqArgmaxDispatchObserved needs both CI runs of the ARMv6 job, with and without
-// SIMD_DISABLE=all: elsewhere the kernel does not exist and the count is 0 anyway.
+// TestPvqArgmaxDispatchObserved has something to check on 32-bit ARM only, and there both
+// with and without SIMD_DISABLE=all. Elsewhere the kernel does not exist.
 func TestPvqArgmaxDispatchObserved(t *testing.T) {
 	const N, K = 16, 4 // K <= N/2: no pre-search, so the greedy loop places all K pulses
 	want := uint64(0)

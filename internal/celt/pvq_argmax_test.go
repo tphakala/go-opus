@@ -5,9 +5,13 @@ import (
 	"testing"
 )
 
-// pvqXMax is the largest X[j] opPvqSearch can hand the argmax: its own scaling
-// leaves every element at or below 23170 (see pvqArgmaxGo).
-const pvqXMax = 23170
+// The largest operands opPvqSearch can hand the argmax (see pvqArgmaxGo). yy+y[j] is
+// at most 128^2, and y[j] is twice the number of pulses already at j.
+const (
+	pvqXMax  = 23170
+	pvqYMax  = 2 * 127
+	pvqYYMax = 128*128 - pvqYMax
+)
 
 // pvqArgmaxCase is one set of operands inside the domain pvqArgmaxGo documents.
 type pvqArgmaxCase struct {
@@ -17,24 +21,15 @@ type pvqArgmaxCase struct {
 	rshift int
 }
 
-// pvqSlack is the number of elements past the end of the operands that
-// checkPvqArgmax fills with a winner, so that a kernel reading too far returns an
-// index past the end.
-const pvqSlack = 4
-
 func newPvqArgmaxCase(n, rshift int) *pvqArgmaxCase {
-	return &pvqArgmaxCase{
-		X: make([]int32, n, n+pvqSlack), y: make([]int32, n, n+pvqSlack), yy: 1, rshift: rshift,
-	}
+	return &pvqArgmaxCase{X: make([]int32, n), y: make([]int32, n), yy: 1, rshift: rshift}
 }
+
+// xyMax is the largest xy at the case's shift: X summed over the pulses placed so far.
+func (c *pvqArgmaxCase) xyMax() int32 { return pvqXMax<<c.rshift - pvqXMax }
 
 func checkPvqArgmax(t *testing.T, name string, c *pvqArgmaxCase) int {
 	t.Helper()
-	n := len(c.X)
-	for j := n; j < n+pvqSlack; j++ {
-		// 30000^2>>15 over 1, above the largest ratio an operand can reach.
-		c.X[:j+1][j], c.y[:j+1][j] = 30000<<c.rshift-c.xy, 1-int32(c.yy)
-	}
 	want := pvqArgmaxRef(c.X, c.y, c.xy, c.yy, c.rshift)
 	if got := pvqArgmaxGo(c.X, c.y, c.xy, c.yy, c.rshift); got != want {
 		t.Fatalf("%s: n=%d rshift=%d: pvqArgmaxGo = %d, want %d\n%+v", name, len(c.X), c.rshift, got, want, *c)
@@ -83,35 +78,31 @@ var pvqArgmaxPatterns = []struct {
 	fill func(r *rand.Rand, c *pvqArgmaxCase)
 }{
 	{"all zero", func(_ *rand.Rand, c *pvqArgmaxCase) {}},
-	{"rising", func(_ *rand.Rand, c *pvqArgmaxCase) { // every element updates
+	{"rising", func(_ *rand.Rand, c *pvqArgmaxCase) { // an update at every element
 		for j := range c.X {
-			c.X[j] = int32(j+1) * 1024
-			if c.X[j] > pvqXMax {
-				c.X[j] = pvqXMax
-			}
+			c.X[j] = min(int32(j+1)*1024, pvqXMax)
 		}
 	}},
 	{"upper end", func(r *rand.Rand, c *pvqArgmaxCase) {
-		c.xy, c.yy = pvqXMax<<c.rshift-pvqXMax, 16384-254
+		c.xy, c.yy = c.xyMax(), pvqYYMax
 		for j := range c.X {
-			c.X[j], c.y[j] = pvqXMax-int32(r.Intn(2)), 254-2*int32(r.Intn(2))
+			c.X[j], c.y[j] = pvqXMax-int32(r.Intn(2)), pvqYMax-2*int32(r.Intn(2))
 		}
 	}},
 	{"equal ratios", func(r *rand.Rand, c *pvqArgmaxCase) {
-		// (4096^2>>15)/4 == (8192^2>>15)/16 == (16384^2>>15)/64
+		// (4096^2>>15)/4 == (8192^2>>15)/16 == (16384^2>>15)/64, with xy at 0 so that
+		// they stay equal after the shift
 		c.yy = 4
 		for j := range c.X {
 			k := r.Intn(3)
 			c.X[j], c.y[j] = int32(4096<<k), []int32{0, 12, 60}[k]
 		}
-		// X only, so that the ratios stay equal after the shift
-		c.xy = 0
 	}},
 	{"random", func(r *rand.Rand, c *pvqArgmaxCase) {
-		c.xy = r.Int31n(pvqXMax<<c.rshift - pvqXMax + 1)
-		c.yy = int16(1 + r.Intn(16384-254))
+		c.xy = r.Int31n(c.xyMax() + 1)
+		c.yy = int16(1 + r.Intn(pvqYYMax))
 		for j := range c.X {
-			c.X[j], c.y[j] = r.Int31n(pvqXMax+1), 2*r.Int31n(128)
+			c.X[j], c.y[j] = r.Int31n(pvqXMax+1), 2*r.Int31n(pvqYMax/2+1)
 		}
 	}},
 	{"random, few values", func(r *rand.Rand, c *pvqArgmaxCase) { // many ties
@@ -135,11 +126,11 @@ func FuzzPvqArgmax(f *testing.F) {
 			return
 		}
 		c := newPvqArgmaxCase(n, 1+int(rs%8))
-		c.xy = int32(xy % uint32(pvqXMax<<c.rshift-pvqXMax+1))
-		c.yy = int16(1 + yy%(16384-254))
+		c.xy = int32(xy % uint32(c.xyMax()+1))
+		c.yy = int16(1 + yy%pvqYYMax)
 		for j := range c.X {
 			c.X[j] = int32(uint16(b[3*j])|uint16(b[3*j+1])<<8) % (pvqXMax + 1)
-			c.y[j] = 2 * int32(b[3*j+2]&127)
+			c.y[j] = 2 * int32(b[3*j+2]%(pvqYMax/2+1))
 		}
 		checkPvqArgmax(t, "fuzz", c)
 	})

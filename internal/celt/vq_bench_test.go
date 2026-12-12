@@ -8,7 +8,8 @@ import (
 )
 
 // vqBenchLCG fills dst with deterministic pseudo-random norm-domain samples. The
-// values only need to exercise the rotation arithmetic, not be meaningful audio; the same seed feeds both sides of any A/B comparison.
+// values only need to exercise the rotation arithmetic, not be meaningful audio; the
+// same seed feeds both sides of any A/B comparison.
 func vqBenchLCG(dst []int32, seed uint32) {
 	s := seed
 	for i := range dst {
@@ -33,7 +34,11 @@ func BenchmarkOpPvqSearch(b *testing.B) {
 		{6, 20}, {8, 12}, {9, 10}, {11, 14}, {16, 6}, {32, 7}, {176, 4},
 	}
 	for _, sh := range shapes {
-		src := pvqBenchInput(sh.N)
+		r := rand.New(rand.NewSource(1))
+		src := make([]int32, pvqBenchBands*sh.N)
+		for i := range pvqBenchBands {
+			fillPvqBand(r, src[i*sh.N:][:sh.N], 1)
+		}
 		X := make([]int32, sh.N)
 		iy := make([]int32, sh.N)
 		sc := &scratch{}
@@ -57,24 +62,19 @@ func BenchmarkOpPvqSearch(b *testing.B) {
 
 const pvqBenchBands = 1024
 
-// pvqBenchInput returns pvqBenchBands pseudo-random bands of n samples, each scaled to
-// unit norm (2^normShift), back to back.
-func pvqBenchInput(n int) []int32 {
-	r := rand.New(rand.NewSource(1))
-	src := make([]int32, pvqBenchBands*n)
-	band := make([]float64, n)
-	for i := range pvqBenchBands {
-		var energy float64
-		for j := range band {
-			band[j] = r.NormFloat64()
-			energy += band[j] * band[j]
-		}
-		scale := float64(int(1)<<normShift) / math.Sqrt(energy)
-		for j, v := range band {
-			src[i*n+j] = int32(v * scale)
-		}
+// fillPvqBand fills band with Gaussian samples scaled to the given norm, where 1.0 is
+// unit norm (2^normShift).
+func fillPvqBand(r *rand.Rand, band []int32, norm float64) {
+	v := make([]float64, len(band))
+	var energy float64
+	for j := range v {
+		v[j] = r.NormFloat64()
+		energy += v[j] * v[j]
 	}
-	return src
+	scale := math.Ldexp(norm, normShift) / math.Sqrt(energy)
+	for j := range v {
+		band[j] = int32(v[j] * scale)
+	}
 }
 
 // BenchmarkExpRotation pins the spread rotation (expRotation, whose expRotation1

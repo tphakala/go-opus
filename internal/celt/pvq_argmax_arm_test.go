@@ -30,25 +30,17 @@ func TestPvqArgmaxAsmBounds(t *testing.T) {
 
 // TestOpPvqSearchAsmMatchesGo runs the whole search with the kernel on and off. The
 // comparison with libopus does not run on 32-bit ARM, so this is what pins the kernel's
-// call site.
+// call site. It changes hasPvqArgmaxAsm, so it must not run in parallel with other tests.
 func TestOpPvqSearchAsmMatchesGo(t *testing.T) {
 	defer func(v bool) { hasPvqArgmaxAsm = v }(hasPvqArgmaxAsm)
 	r := rand.New(rand.NewSource(0x30))
 	sc := &scratch{}
 	for _, sh := range []struct{ N, K int }{{2, 128}, {3, 128}, {4, 128}, {6, 88}, {8, 36}, {9, 26}, {11, 18}, {12, 16}, {16, 12}, {24, 9}, {32, 7}, {48, 6}, {96, 5}, {176, 4}} {
 		for rep := range 200 {
-			// Band norms from 1.4 times unit, about the encoder's largest, down to 2^-15.
-			band := make([]float64, sh.N)
-			var energy float64
-			for j := range band {
-				band[j] = r.NormFloat64()
-				energy += band[j] * band[j]
-			}
-			scale := 1.4 * float64(int(1)<<normShift) / math.Sqrt(energy) / float64(int(1)<<(rep%16))
+			// Band norms from 1.4 times unit, about the encoder's largest, down to 2^-15
+			// of that.
 			src := make([]int32, sh.N)
-			for j, v := range band {
-				src[j] = int32(v * scale)
-			}
+			fillPvqBand(r, src, math.Ldexp(1.4, -(rep%16)))
 			k := 1 + r.Intn(sh.K)
 			var iy [2][]int32
 			var yy [2]int16

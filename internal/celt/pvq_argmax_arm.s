@@ -34,7 +34,7 @@ TEXT ·pvqArgmaxAsm(SB), NOSPLIT, $0-40
 	MOVW    R2<<R5, R2           // xy << s
 	ORR     R3<<16, R5, R3       // yy in the high half, s in the low byte
 	MOVW    $0x80010000, R6      // best: num = -32767 (high), den = 0 (low)
-	ADD     $4, R0, R7           // index 0 if nothing wins
+	MOVW    R0, R7               // address of the winner; X[0] if nothing wins
 	SUB.S   $2, R12
 	BLT     one
 
@@ -52,11 +52,11 @@ pair:
 	WORD      $0xE704F658        // SMUSD R4, R8, R6
 	CMP       $0, R4
 	MOVW.GT   R8@>16, R6
-	SUB.GT    $4, R0, R7
+	SUB.GT    $8, R0, R7
 	WORD      $0xE705F659        // SMUSD R5, R9, R6
 	CMP       $0, R5
 	MOVW.GT   R9@>16, R6
-	MOVW.GT   R0, R7
+	SUB.GT    $4, R0, R7
 	SUB.S     $2, R12
 	BGE       pair
 
@@ -71,12 +71,11 @@ one:
 	WORD    $0xE68887D4          // PKHTB R8, R8, R4, ASR #15
 	WORD    $0xE704F658          // SMUSD R4, R8, R6
 	CMP     $0, R4
-	MOVW.GT R0, R7
+	SUB.GT  $4, R0, R7
 
 done:
-	MOVW X_base+0(FP), R0        // R7 is just past the winner
+	MOVW X_base+0(FP), R0
 	SUB  R0, R7
 	MOVW R7>>2, R7
-	SUB  $1, R7
 	MOVW R7, ret+36(FP)
 	RET

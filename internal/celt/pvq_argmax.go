@@ -12,8 +12,8 @@ package celt
 //     fit celtInnerProdNormShift's int32, which holds up to a band norm of 2.8 (1.0 is
 //     2^normShift). normaliseBands keeps a channel at or below 1.05, and the mid/side
 //     and intensity rotations add at most a factor of sqrt(2), so the search never
-//     sees more than 1.49. LFE mode lets bands 2 and up grow past that, but codes no
-//     pulses in them. A band below unit norm is not scaled up, so it has no limit.
+//     sees more than 1.49. (LFE mode lets bands 2 and up exceed that, but they get no
+//     pulses.)
 //   - xy+X[j] adds up X over P pulses, the new one included, and P < 2^rshift. So
 //     (xy+X[j])>>rshift is in [0, 23170] too, and its square fits an int32.
 //   - yy+y[j] is the sum of squares of those P pulses. P is at most 128, the largest K,
