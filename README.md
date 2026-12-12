@@ -213,8 +213,10 @@ scale plus a wide-stride butterfly); the band-gain requant on both paths
 kernel; and the post-filter comb (`combFilterConst`) runs through the `i32`
 `FIRSymValidQ15` kernel above a tuned block-size threshold, with the scalar
 reference below it, folding each mirror tap pair before its single truncation
-exactly as the C does. So the ones still on the list are the PVQ search and
-`exp_rotation`.
+exactly as the C does. The position loop of the PVQ search is a function of its
+own, which lets the compiler use conditional moves on amd64 and arm64, and has an
+ARMv6 kernel for 32-bit ARM Linux (`GOARM=6` and up). So the ones still on the
+list are a kernel for that loop on 64-bit CPUs and `exp_rotation`.
 
 Reproduce with:
 

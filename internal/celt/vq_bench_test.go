@@ -2,12 +2,14 @@ package celt
 
 import (
 	"fmt"
+	"math"
+	"math/rand"
 	"testing"
 )
 
 // vqBenchLCG fills dst with deterministic pseudo-random norm-domain samples. The
-// values only need to exercise the pulse search and rotation arithmetic, not be
-// meaningful audio; the same seed feeds both sides of any A/B comparison.
+// values only need to exercise the rotation arithmetic, not be meaningful audio; the
+// same seed feeds both sides of any A/B comparison.
 func vqBenchLCG(dst []int32, seed uint32) {
 	s := seed
 	for i := range dst {
@@ -18,36 +20,60 @@ func vqBenchLCG(dst []int32, seed uint32) {
 }
 
 // BenchmarkOpPvqSearch pins the greedy PVQ pulse search (opPvqSearch, the top
-// scalar flat consumer of the encode path) over the (N,K) shapes the 48 kHz
-// encoder drives it at. Most shapes have K <= N>>1 and exercise the greedy loop;
-// the final N16/K12 shape has K > N>>1 and additionally exercises the pre-search
-// projection branch. opPvqSearch mutates X in place, so a fresh copy of the
-// seeded source is made inside the loop; that copy is identical on both sides of
-// an A/B run.
+// scalar consumer of the encode path) over (N,K) shapes the 48 kHz encoder uses: N 6
+// to 11 carry most of a mono encode, 16 and 32 a stereo one, and 176 is the widest
+// band. Shapes with K > N>>1 also run the pre-search projection.
+//
+// Each shape cycles through pvqBenchBands different unit-norm bands. With one repeated
+// band the branch predictor learns which elements update the running best, and a loop
+// that branches on it then looks faster than one that does not, the opposite of what a
+// real encode shows. An i7-1260P still learns 64 bands, and 256 in part. opPvqSearch
+// changes X in place, so each call gets a fresh copy.
 func BenchmarkOpPvqSearch(b *testing.B) {
 	shapes := []struct{ N, K int }{
-		{8, 4}, {16, 4}, {24, 8}, {32, 10}, {88, 4}, {176, 8},
-		{16, 12}, // K > N>>1: exercises the pre-search projection branch
+		{6, 20}, {8, 12}, {9, 10}, {11, 14}, {16, 6}, {32, 7}, {176, 4},
 	}
 	for _, sh := range shapes {
-		src := make([]int32, sh.N)
-		vqBenchLCG(src, 0x9E3779B9^uint32(sh.N<<8|sh.K))
+		r := rand.New(rand.NewSource(1))
+		src := make([]int32, pvqBenchBands*sh.N)
+		for i := range pvqBenchBands {
+			fillPvqBand(r, src[i*sh.N:][:sh.N], 1)
+		}
 		X := make([]int32, sh.N)
 		iy := make([]int32, sh.N)
 		sc := &scratch{}
 		b.Run(fmt.Sprintf("N%d/K%d", sh.N, sh.K), func(b *testing.B) {
-			// Pre-grow the pooled scratch (pvqY/pvqSignx/pvqIy) outside the timed
-			// loop so its one-time first-call allocation does not show up in B/op.
+			// Grow the pooled scratch outside the timed loop, so that its one-time
+			// allocation does not show up in B/op.
 			copy(X, src)
 			opPvqSearch(X, iy, sh.K, sh.N, sc)
 			b.ReportAllocs()
-			var sink int16
+			band := 0
 			for b.Loop() {
-				copy(X, src)
-				sink = opPvqSearch(X, iy, sh.K, sh.N, sc)
+				copy(X, src[band*sh.N:][:sh.N])
+				opPvqSearch(X, iy, sh.K, sh.N, sc)
+				if band++; band == pvqBenchBands {
+					band = 0
+				}
 			}
-			_ = sink
 		})
+	}
+}
+
+const pvqBenchBands = 1024
+
+// fillPvqBand fills band with Gaussian samples scaled to the given norm, where 1.0 is
+// unit norm (2^normShift).
+func fillPvqBand(r *rand.Rand, band []int32, norm float64) {
+	v := make([]float64, len(band))
+	var energy float64
+	for j := range v {
+		v[j] = r.NormFloat64()
+		energy += v[j] * v[j]
+	}
+	scale := math.Ldexp(norm, normShift) / math.Sqrt(energy)
+	for j := range v {
+		band[j] = int32(v[j] * scale)
 	}
 }
 
