@@ -1,8 +1,9 @@
 // The three CELT max-abs reductions (celt_maxabs16, celt_maxabs_res and
 // celt_maxabs32) are backed by github.com/tphakala/simd on every architecture:
 // i16.MaxAbs for the two int16 forms and i32.MaxAbs for the int32 form. The
-// library carries the per-arch assembly (NEON on arm64, SSE2/AVX2 on amd64) and a
-// pure-Go fallback elsewhere, so there is no in-tree assembly and no cgo.
+// library carries the per-arch assembly (NEON on arm64, AVX2 on amd64, ARMv6 on
+// linux/arm from GOARM=6) and a pure-Go fallback elsewhere, so there is no in-tree
+// assembly and no cgo.
 //
 // Both library functions are a single signed min/max scan folded as
 // max(maxVal, -minVal); signed min/max has no accumulation order, so the library's

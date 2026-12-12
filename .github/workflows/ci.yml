@@ -116,8 +116,8 @@ jobs:
   # Forced pure-Go SIMD fallback (#38). The pitch (i16), haar1/band-gain/comb
   # (i32), and FFT butterfly (cint) kernels are backed by tphakala/simd, which runs
   # hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts and a pure-Go
-  # fallback on every other GOARCH (riscv64, ppc64le, s390x, loong64, wasm). The
-  # `test` job therefore only ever exercises the assembly; the Go fallback's
+  # fallback on the other 64-bit architectures (riscv64, ppc64le, s390x, loong64,
+  # wasm). The `test` job therefore only ever exercises the assembly; the Go fallback's
   # bit-exactness on those arches would otherwise rest solely on the simd
   # library's own suite, not go-opus's differential gate. SIMD_DISABLE=all makes
   # the simd cpu package clear every detected feature at init, so every dispatch
@@ -155,9 +155,10 @@ jobs:
   # 32-bit int. Every other test leg runs with a 64-bit int, so a length or sample
   # count that overflows int32 (a stream-supplied length added to an offset, an
   # int64 gap converted before it is clamped) passes there and panics on 386 or
-  # arm. The amd64 runner executes 386 binaries natively. -short skips only the
-  # exhaustive SIMD sweep, which the forcego leg already runs over the same pure-Go
-  # fallback that 386 dispatches to.
+  # arm. It is also the only leg that runs the code compiled for a 32-bit int: the
+  # multiply branch in internal/fixedmath and simd's 32-bit pure-Go loops. The amd64
+  # runner executes 386 binaries natively. -short skips only the exhaustive SIMD
+  # sweep; the lengths it keeps cover every tail remainder of those loops.
   test-386:
     name: Test (386)
     runs-on: ubuntu-latest

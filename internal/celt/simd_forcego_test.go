@@ -12,7 +12,7 @@ import (
 // The pitch (i16), haar1/band-gain/comb (i32), and FFT butterfly (cint) kernels
 // are backed by github.com/tphakala/simd, which selects NEON/SSE2/AVX2 assembly at
 // compile time on arm64/amd64 and a pure-Go fallback (dotGo/xcorrGo, scaleQ31Go,
-// mulGo, ...) on every other GOARCH. go-opus's own differential suites
+// mulGo, ...) on the other 64-bit architectures. go-opus's own differential suites
 // (pitch_simd_test.go, haar1_simd_test.go, bandgain_simd_test.go,
 // comb_simd_test.go, fft_cint_oracle_test.go) run on the amd64/arm64 CI hosts, so
 // they normally exercise the assembly, never that Go fallback. On riscv64/ppc64le/s390x/
@@ -39,12 +39,12 @@ func TestSIMDFallbackForced(t *testing.T) {
 		t.Skip("only asserted in the forced-Go-fallback CI leg (SIMD_DISABLE=all)")
 	}
 	var zero cpu.Features
-	if cpu.X86 != zero {
-		t.Fatalf("SIMD_DISABLE=all did not clear x86 CPU features (%+v); the "+
-			"forced-Go-fallback leg is exercising SIMD, not the pure-Go path", cpu.X86)
-	}
-	if cpu.ARM64 != zero {
-		t.Fatalf("SIMD_DISABLE=all did not clear arm64 CPU features (%+v); the "+
-			"forced-Go-fallback leg is exercising SIMD, not the pure-Go path", cpu.ARM64)
+	for arch, features := range map[string]cpu.Features{
+		"x86": cpu.X86, "arm64": cpu.ARM64, "32-bit ARM": cpu.ARM,
+	} {
+		if features != zero {
+			t.Fatalf("SIMD_DISABLE=all did not clear %s CPU features (%+v); the "+
+				"forced-Go-fallback leg is exercising SIMD, not the pure-Go path", arch, features)
+		}
 	}
 }
