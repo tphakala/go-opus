@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -189,6 +190,106 @@ func TestEncoderComplexityZeroValueIsTen(t *testing.T) {
 			t.Fatalf("non-vacuity: Complexity %d produced the same packets as Complexity 0 over "+
 				"%d frames, so this test cannot tell 0 from 10", c, nFrames)
 		}
+	}
+}
+
+// setComplexityCfg is the configuration the SetComplexity tests encode with. Its low
+// bitrate makes the complexities they compare give different packets.
+var setComplexityCfg = EncoderConfig{SampleRate: 48000, Channels: 2, Bitrate: 24000}
+
+// encodeFrames encodes frames [from, to) of the encTestPCM signal on e.
+func encodeFrames(t *testing.T, e *Encoder, frameSize, from, to int) [][]byte {
+	t.Helper()
+	buf := make([]byte, 1500)
+	pkts := make([][]byte, 0, to-from)
+	for i := from; i < to; i++ {
+		n, err := e.Encode(encTestPCM(frameSize, e.channels, e.sampleRate, i), buf)
+		if err != nil {
+			t.Fatalf("Encode frame %d: %v", i, err)
+		}
+		pkts = append(pkts, bytes.Clone(buf[:n]))
+	}
+	return pkts
+}
+
+// equalPackets reports whether two packet sequences are byte-identical.
+func equalPackets(a, b [][]byte) bool {
+	return slices.EqualFunc(a, b, bytes.Equal)
+}
+
+// newComplexityEncoder returns an encoder for setComplexityCfg at complexity c.
+func newComplexityEncoder(t *testing.T, c int) *Encoder {
+	t.Helper()
+	cfg := setComplexityCfg
+	cfg.Complexity = c
+	e, err := NewEncoder(cfg)
+	if err != nil {
+		t.Fatalf("NewEncoder(complexity=%d): %v", c, err)
+	}
+	return e
+}
+
+// TestEncoderSetComplexityMatchesConfig pins the setter to the config field: set
+// before the first frame, it must give exactly the packets of an encoder created
+// with that complexity.
+func TestEncoderSetComplexityMatchesConfig(t *testing.T) {
+	const frameSize, nFrames, start = 960, 8, 2
+	before := encodeFrames(t, newComplexityEncoder(t, start), frameSize, 0, nFrames)
+	for _, c := range []int{1, 4, 10} {
+		want := encodeFrames(t, newComplexityEncoder(t, c), frameSize, 0, nFrames)
+		if equalPackets(want, before) {
+			t.Fatalf("non-vacuity: complexity %d and %d must give different packets here", c, start)
+		}
+		e := newComplexityEncoder(t, start)
+		if err := e.SetComplexity(c); err != nil {
+			t.Fatalf("SetComplexity(%d): %v", c, err)
+		}
+		if got := encodeFrames(t, e, frameSize, 0, nFrames); !equalPackets(got, want) {
+			t.Errorf("SetComplexity(%d) packets differ from EncoderConfig.Complexity %d", c, c)
+		}
+	}
+}
+
+// TestEncoderSetComplexityMidStream pins what a caller lowering the complexity of a
+// running stream relies on: the change takes effect on the next frame, it does not
+// reset the stream, and Reset keeps it.
+func TestEncoderSetComplexityMidStream(t *testing.T) {
+	const frameSize, at, low = 960, 5, 1
+	e := newComplexityEncoder(t, 10)
+	encodeFrames(t, e, frameSize, 0, at)
+	if err := e.SetComplexity(low); err != nil {
+		t.Fatalf("SetComplexity(%d): %v", low, err)
+	}
+	got := encodeFrames(t, e, frameSize, at, at+1)
+
+	if unchanged := encodeFrames(t, newComplexityEncoder(t, 10), frameSize, 0, at+1); equalPackets(got, unchanged[at:]) {
+		t.Error("the frame after SetComplexity is unchanged: the new complexity did not take effect")
+	}
+	if fresh := encodeFrames(t, newComplexityEncoder(t, low), frameSize, at, at+1); equalPackets(got, fresh) {
+		t.Error("the frame after SetComplexity equals a fresh encoder's first frame: the stream state was reset")
+	}
+
+	e.Reset()
+	want := encodeFrames(t, newComplexityEncoder(t, low), frameSize, 0, at)
+	if after := encodeFrames(t, e, frameSize, 0, at); !equalPackets(after, want) {
+		t.Error("Reset did not keep the complexity set by SetComplexity")
+	}
+}
+
+// TestEncoderSetComplexityDomain checks that a value outside 1..10 returns ErrBadArg
+// and leaves the complexity in effect as it was. 0 is rejected although
+// EncoderConfig accepts it, see SetComplexity.
+func TestEncoderSetComplexityDomain(t *testing.T) {
+	const frameSize, nFrames = 960, 4
+	e := newComplexityEncoder(t, 1)
+	for _, c := range []int{-1, 0, 11, 100} {
+		if err := e.SetComplexity(c); !errors.Is(err, ErrBadArg) {
+			t.Errorf("SetComplexity(%d): error %v, want ErrBadArg", c, err)
+		}
+	}
+	want := encodeFrames(t, newComplexityEncoder(t, 1), frameSize, 0, nFrames)
+	if got := encodeFrames(t, e, frameSize, 0, nFrames); !equalPackets(got, want) {
+		t.Error("a rejected SetComplexity changed the packets")
 	}
 }
 

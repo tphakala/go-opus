@@ -245,6 +245,16 @@ func (e *MultistreamEncoder) Mapping() []byte { return e.enc.Mapping() }
 // packet (OPUS_GET_FINAL_RANGE), the strong per-packet bit-exactness check.
 func (e *MultistreamEncoder) FinalRange() uint32 { return e.enc.FinalRange() }
 
+// SetComplexity changes the complexity of every stream of a running encoder. It
+// behaves like Encoder.SetComplexity: complexity is 1..10, and any other value, 0
+// included, returns ErrBadArg and changes nothing.
+func (e *MultistreamEncoder) SetComplexity(complexity int) error {
+	if err := checkComplexity(complexity); err != nil {
+		return err
+	}
+	return e.enc.SetComplexity(complexity) // cannot fail: complexity is in range
+}
+
 // Reset clears cross-frame state in every sub-encoder while keeping the configured
 // layout and tuning, mirroring opus_multistream_encoder_ctl(OPUS_RESET_STATE).
 func (e *MultistreamEncoder) Reset() { e.enc.ResetState() }

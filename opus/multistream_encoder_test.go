@@ -170,6 +170,60 @@ func TestMultistreamEncoderReset(t *testing.T) {
 	}
 }
 
+// TestMultistreamEncoderSetComplexity checks that SetComplexity reaches every
+// sub-encoder (the packets equal those of an encoder created with that complexity)
+// and that a value outside 1..10 is rejected without changing anything.
+func TestMultistreamEncoderSetComplexity(t *testing.T) {
+	const (
+		frameSize = 960
+		nFrames   = 6
+		channels  = 3
+	)
+	pcm := genMSPCM(nFrames, frameSize, channels)
+	newEnc := func(complexity int) *MultistreamEncoder {
+		t.Helper()
+		enc, err := NewMultistreamEncoder(MultistreamEncoderConfig{
+			SampleRate: 48000, Channels: channels, Streams: 2, CoupledStreams: 1,
+			Mapping: []byte{0, 1, 2}, Bitrate: 96000, Complexity: complexity,
+		})
+		if err != nil {
+			t.Fatalf("NewMultistreamEncoder: %v", err)
+		}
+		return enc
+	}
+	encode := func(enc *MultistreamEncoder) [][]byte {
+		t.Helper()
+		buf := make([]byte, 8000)
+		pkts := make([][]byte, nFrames)
+		for i := range nFrames {
+			n, err := enc.Encode(pcm[i*frameSize*channels:(i+1)*frameSize*channels], buf)
+			if err != nil {
+				t.Fatalf("frame %d: %v", i, err)
+			}
+			pkts[i] = bytes.Clone(buf[:n])
+		}
+		return pkts
+	}
+
+	low := encode(newEnc(1))
+	if equalPackets(low, encode(newEnc(10))) {
+		t.Fatal("non-vacuity: complexity 1 and 10 must give different packets here")
+	}
+
+	enc := newEnc(10)
+	if err := enc.SetComplexity(1); err != nil {
+		t.Fatalf("SetComplexity(1): %v", err)
+	}
+	for _, c := range []int{-1, 0, 11} {
+		if err := enc.SetComplexity(c); !errors.Is(err, ErrBadArg) {
+			t.Errorf("SetComplexity(%d): error %v, want ErrBadArg", c, err)
+		}
+	}
+	if got := encode(enc); !equalPackets(got, low) {
+		t.Error("SetComplexity(1) packets differ from MultistreamEncoderConfig.Complexity 1")
+	}
+}
+
 // TestMultistreamEncoderZeroAlloc locks the documented 0-allocations-per-frame
 // steady state: after a warmup Encode grows the demux scratch, subsequent Encode
 // calls must allocate nothing. It guards against a future edit reintroducing a
