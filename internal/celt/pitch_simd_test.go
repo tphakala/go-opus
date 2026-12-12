@@ -240,6 +240,56 @@ func TestCeltInnerProdSIMDOffsets(t *testing.T) {
 	}
 }
 
+// TestDualInnerProdMatchesScalar checks which lag each dualInnerProd result belongs
+// to and which window it covers, at the lengths remove_doubling uses (half of a 2.5,
+// 5, 10 or 20 ms frame) and its buffer layout: the signal starts at 512 and ends with
+// the buffer. Offset 512 is lag 0, and offsets 1 and 0 are the longest lags it reaches.
+func TestDualInnerProdMatchesScalar(t *testing.T) {
+	const xb = 512 // maxperiod/2 in removeDoubling
+	for _, p := range simdPatterns {
+		t.Run(p.name, func(t *testing.T) {
+			t.Parallel()
+			for _, n := range []int{60, 120, 240, 480} {
+				x, _ := makeVecs(p, xb+n, 0)
+				for _, off := range [][2]int{{xb, 101}, {411, 303}, {1, 0}} {
+					got1, got2 := dualInnerProd(x, xb, off[0], off[1], n)
+					want1 := celtInnerProdGeneric(x, xb, x, off[0], n)
+					want2 := celtInnerProdGeneric(x, xb, x, off[1], n)
+					if got1 != want1 || got2 != want2 {
+						t.Fatalf("n=%d offsets=%v: dualInnerProd = %d, %d, scalar reference = %d, %d",
+							n, off, got1, got2, want1, want2)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestDualInnerProdWindowGuard pins the panic on a window that runs past len(x). cap
+// is larger than len on purpose: slicing is bounded by cap, so without celtInnerProd's
+// index checks each of these windows would sum stale samples from the spare capacity.
+func TestDualInnerProdWindowGuard(t *testing.T) {
+	x := make([]int16, 10, 20)
+	const n = 6
+	for _, c := range []struct {
+		name         string
+		xb, y01, y02 int
+	}{
+		{"xb", 5, 0, 0},
+		{"y01b", 0, 5, 0},
+		{"y02b", 0, 0, 5},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("window [5:11] of a slice with len 10 did not panic")
+				}
+			}()
+			dualInnerProd(x, c.xb, c.y01, c.y02, n)
+		})
+	}
+}
+
 func TestXcorrKernelSIMDMatchesScalar(t *testing.T) {
 	// Non-zero seeds prove the kernel *accumulates* into sum rather than
 	// overwriting it, and that the seed is carried through the wrap correctly.

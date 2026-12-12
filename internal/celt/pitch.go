@@ -292,16 +292,11 @@ func pitchSearch(xLp []int16, y []int16, len_, maxPitch int, pitch *int, sc *scr
 }
 
 // dualInnerProd is dual_inner_prod_c (pitch.h:137): computes both
-// sum_i x[xb+i]*y01[y01b+i] and sum_i x[xb+i]*y02[y02b+i] over the shared int16
-// buffer in a single pass. run_prefilter's remove_doubling correlates a signal
-// against two lags at once, so this halves the multiplies.
+// sum_i x[xb+i]*x[y01b+i] and sum_i x[xb+i]*x[y02b+i] over the shared int16 buffer.
+// The C does it in one scalar pass; two SIMD-backed celtInnerProd calls give the same
+// wrapping int32 sums in less time.
 func dualInnerProd(x []int16, xb, y01b, y02b, N int) (xy1, xy2 int32) {
-	var xy01, xy02 int32
-	for i := 0; i < N; i++ {
-		xy01 = fixedmath.MAC16_16(xy01, x[xb+i], x[y01b+i])
-		xy02 = fixedmath.MAC16_16(xy02, x[xb+i], x[y02b+i])
-	}
-	return xy01, xy02
+	return celtInnerProd(x, xb, x, y01b, N), celtInnerProd(x, xb, x, y02b, N)
 }
 
 // computePitchGain is compute_pitch_gain (pitch.c:419) for FIXED_POINT: the
