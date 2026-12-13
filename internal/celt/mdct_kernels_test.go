@@ -161,7 +161,7 @@ func TestHoldsStrided(t *testing.T) {
 		want      bool
 	}{
 		{"exact span", 4, 3, true},
-		{"one short", 4, 4, false},
+		{"one short", 11, 1, false}, // needs 11 elements
 		{"n 0 stride 0", 0, 0, false},
 		{"n 1 stride -1", 1, -1, false},
 		{"n 0 stride 1", 0, 1, false},
