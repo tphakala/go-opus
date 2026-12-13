@@ -84,7 +84,10 @@ func TestAsmWordEncodings(t *testing.T) {
 // TestAmd64KernelISALevel rejects an AVX2 or AVX-512 instruction in an amd64
 // kernel not named for it, and a V-prefixed instruction or YMM/ZMM operand in one
 // whose name does not contain AVX (an ...SSE2 kernel, say). asmcheck has no class
-// for SSE3 to SSE4.2, BMI or POPCNT, so those pass in an ...SSE2 kernel.
+// for SSE3 to SSE4.2, BMI or POPCNT, so those pass in an ...SSE2 kernel. The test
+// checks only these instruction classes, so no other extension (LZCNT, AES-NI,
+// PCLMULQDQ and the rest) is caught either; asmcheck counts a hand-encoded BYTE,
+// WORD, LONG or QUAD directive as AVX2.
 // asmcheck does not expand macros, so a kernel's ISA-defining instructions must
 // stay outside them.
 func TestAmd64KernelISALevel(t *testing.T) {
