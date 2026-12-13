@@ -50,6 +50,12 @@ func hostileChain(tb testing.TB, pkts [][]byte, pages []hostilePage, preSkip uin
 	return buf.Bytes()
 }
 
+// earlyEndChain is a same-serial chain of 960-sample packets with a pre-skip of
+// 312, to be written with the end-of-stream flag on pages 0 and 2: sequential
+// decoding stops at the first page's end trim, 2816-312 = 2504 samples, while the
+// later pages claim granule positions near the largest int64.
+var earlyEndChain = []hostilePage{{3, 2816}, {3, math.MaxInt64 - 100000}, {115, math.MaxInt64}}
+
 // nearLimitLanding is the granule position of the page a seek lands on in every
 // nearLimitLayouts row.
 const nearLimitLanding = math.MaxInt64 - 100000
@@ -125,8 +131,9 @@ func TestSeekNearGranuleLimitDoesNotOverflow(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read after the seek: %v", err)
 			}
-			// The first sample after the landing page has index nearLimitLanding-preSkip, so
-			// the seek discards the samples from there up to the target.
+			// The first sample after the landing page has index
+			// nearLimitLanding-preSkip, so the seek discards the samples from there up
+			// to the target.
 			want := int64(row.after*pkt) - (target - (nearLimitLanding - preSkip))
 			if row.trimmed {
 				want = length - target

@@ -316,7 +316,7 @@ func TestSeekToSampleExactStopsAtEarlierEndOfStream(t *testing.T) {
 	for i := range pkts {
 		pkts[i] = base[i%len(base)]
 	}
-	stream := hostileChain(t, pkts, []hostilePage{{3, 2816}, {3, math.MaxInt64 - 100000}, {115, math.MaxInt64}}, 312, 0, 2)
+	stream := hostileChain(t, pkts, earlyEndChain, 312, 0, 2)
 	if got := len(streamingDecode(t, stream)) / 2; got != end {
 		t.Fatalf("sequential decoding yields %d samples, want %d", got, end)
 	}
