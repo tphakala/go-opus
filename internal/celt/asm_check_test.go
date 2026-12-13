@@ -1,0 +1,107 @@
+package celt
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tphakala/simd/asmcheck"
+)
+
+// asmSuffixes are the only names an assembly file in this package may carry. Each
+// check below selects its files by suffix, so a file named otherwise (say
+// fft_avx2.s behind a build tag) would escape all of them.
+var asmSuffixes = []string{"_amd64.s", "_arm64.s", "_arm.s"}
+
+// asmSources returns the contents of this package's assembly files, keyed by
+// suffix and then by file name. Only this directory is read: the module also
+// holds libopus's GNU-syntax ARM sources under internal/reftest.
+func asmSources(t *testing.T) map[string]map[string]string {
+	t.Helper()
+	files, err := filepath.Glob("*.s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make(map[string]map[string]string, len(asmSuffixes))
+	for _, f := range files {
+		suffix := ""
+		for _, s := range asmSuffixes {
+			if strings.HasSuffix(f, s) {
+				suffix = s
+				break
+			}
+		}
+		if suffix == "" {
+			t.Errorf("%s: assembly file name must end in one of %v", f, asmSuffixes)
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out[suffix] == nil {
+			out[suffix] = make(map[string]string)
+		}
+		out[suffix][f] = string(src)
+	}
+	for _, s := range asmSuffixes {
+		if len(out[s]) == 0 {
+			t.Errorf("no *%s file found in the package", s)
+		}
+	}
+	return out
+}
+
+// TestAsmWordEncodings decodes every hand-encoded WORD directive in the ARM64 and
+// 32-bit ARM assembly and checks it against the instruction its comment names. A
+// WORD without a comment, or one the disassembler cannot decode, fails. Not
+// parallel: asmcheck's decoders write package state without synchronization.
+func TestAsmWordEncodings(t *testing.T) {
+	srcs := asmSources(t)
+	check := func(file string, d asmcheck.Directive, decoded string, err error) {
+		t.Helper()
+		switch {
+		case d.Source == asmcheck.NoComment:
+			t.Errorf("%s:%d  0x%08X  has no comment naming its instruction", file, d.Line, d.Hex)
+		case err != nil:
+			t.Errorf("%s:%d  0x%08X  claims=%q  undecodable: %v", file, d.Line, d.Hex, d.Comment, err)
+		default:
+			if res := asmcheck.VerifyDecoded(decoded, d.Comment); res.Status != asmcheck.Match {
+				t.Errorf("%s:%d  0x%08X  claims=%q  decodes=%q", file, d.Line, d.Hex, res.Claimed, res.Decoded)
+			}
+		}
+	}
+	for suffix, decode := range map[string]func(uint32) (string, error){
+		"_arm64.s": asmcheck.Decode,
+		"_arm.s":   asmcheck.DecodeARM,
+	} {
+		for file, src := range srcs[suffix] {
+			for _, d := range asmcheck.ScanSource(src) {
+				decoded, err := decode(d.Hex)
+				check(file, d, decoded, err)
+			}
+		}
+	}
+}
+
+// TestAmd64KernelISALevel holds each amd64 kernel to the feature level its name
+// claims: no AVX2 or AVX-512 instruction in a kernel not named for it, and no VEX
+// or EVEX encoding at all in one named ...SSE2. asmcheck does not expand macros,
+// so a kernel's ISA-defining instructions must stay outside them.
+func TestAmd64KernelISALevel(t *testing.T) {
+	for file, src := range asmSources(t)["_amd64.s"] {
+		kernels := asmcheck.ScanX86Source(src)
+		if len(kernels) == 0 {
+			t.Errorf("%s: no TEXT symbol found", file)
+		}
+		for _, k := range kernels {
+			if want := asmcheck.DeclaredX86Level(k.Name); k.Level > want {
+				t.Errorf("%s:%d  %s needs %v, its name declares %v: %v", file, k.Line, k.Name, k.Level, want, k.Uses)
+			}
+			if strings.HasSuffix(k.Name, "SSE2") && k.NeedsAVX() {
+				t.Errorf("%s:%d  %s is named SSE2 but line %d needs AVX: %s", file, k.Line, k.Name, k.AVX.Line, k.AVX.Text)
+			}
+		}
+	}
+}

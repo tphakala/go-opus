@@ -10,4 +10,7 @@ require (
 	github.com/tphakala/simd v1.18.0
 )
 
-require golang.org/x/sys v0.51.0 // indirect
+require (
+	golang.org/x/arch v0.34.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+)
