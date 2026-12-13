@@ -43,7 +43,8 @@ type kissFFTState struct {
 	// stageTw holds, per stage, the twiddle table of the FFT stage kernels: the
 	// radix-1 contiguous runs of the strided gathers, laid end to end. It is written
 	// only during init and read-only thereafter, so concurrent FFT calls index it
-	// without synchronization. The rows of the radix-2 and m == 1 stages stay nil.
+	// without synchronization. The rows of the stages without a table (fftTakesTable:
+	// radix 2, and radix 4 with m == 1) stay nil.
 	// See buildStageTwiddles in kiss_fft.go.
 	stageTw [maxFactors][]int16
 }

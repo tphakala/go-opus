@@ -524,6 +524,8 @@ func TestFFTStageShortSlicePanics(t *testing.T) {
 		{"4x1 partial block", 4, 1, x[:7], nil},
 		{"2x4 partial block", 2, 4, x[:15], nil},
 		{"m zero", 3, 0, x[:2*3*4], nil},
+		{"radix 3 m one, no table", 3, 1, x[:6], nil},
+		{"radix 5 m one, no table", 5, 1, x[:10], nil},
 	}
 	for _, c := range cases {
 		func() {

@@ -3,15 +3,16 @@ package celt
 import "testing"
 
 // TestStageTwiddlesPrecomputed independently re-walks the opusFFTImpl fstride/m
-// factorization and, for every twiddled stage (m > 1, radix 3, 4 or 5), asserts that
-// st.stageTw[stage] is the radix-1 strided twiddle gathers r*j*fstride (r = 1 to
-// radix-1) laid end to end, computed inline here from the factor table, so an r/i
-// swap, a wrong stride or a stage index off by one in buildStageTwiddles fails. Radix-2
-// stages and the m == 1 stage take no table and must stay nil. No value may be -32768:
-// the NEON kernels multiply with SQDMULH, which saturates where S_MUL wraps for that
-// twiddle, and nothing scans for it at run time. The kernels and kfBfly3/4/5 read
-// different tables (stageTw and st.twiddles), so this test is what keeps them in step;
-// TestFFTMatchesFrozenRef pins the end-to-end result.
+// factorization and, for every stage that takes a table (radix 3 or 5, or radix 4 with
+// m > 1), asserts that st.stageTw[stage] is the radix-1 strided twiddle gathers
+// r*j*fstride (r = 1 to radix-1) laid end to end, computed inline here from the factor
+// table, so an r/i swap, a wrong stride or a stage index off by one in
+// buildStageTwiddles fails. Radix-2 stages and the radix-4 stage with m == 1 take no
+// table and must stay nil. No value may be -32768: the NEON kernels multiply with
+// SQDMULH, which saturates where S_MUL wraps for that twiddle, and nothing scans for it
+// at run time. The kernels and kfBfly3/4/5 read different tables (stageTw and
+// st.twiddles), so this test is what keeps them in step; TestFFTMatchesFrozenRef pins
+// the end-to-end result.
 func TestStageTwiddlesPrecomputed(t *testing.T) {
 	for idx := 0; idx < 4; idx++ {
 		st := mode48000_960.mdct.kfft[idx]
@@ -42,7 +43,7 @@ func TestStageTwiddlesPrecomputed(t *testing.T) {
 			}
 			radix := int(st.factors[2*i])
 			got := st.stageTw[i]
-			if radix == 2 || m == 1 {
+			if radix == 2 || (radix == 4 && m == 1) {
 				if got != nil {
 					t.Fatalf("idx %d stage %d (radix %d, m %d): want nil, got len %d", idx, i, radix, m, len(got))
 				}

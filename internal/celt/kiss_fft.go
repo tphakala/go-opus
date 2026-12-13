@@ -63,11 +63,11 @@ func init() {
 }
 
 // buildStageTwiddles fills st.stageTw[stage] with the table the stage kernel at that
-// stage takes: for a radix-p stage with run length m > 1 (p = 3, 4 or 5), the p-1 runs
+// stage takes: for a radix-p stage with run length m (p = 3, 4 or 5), the p-1 runs
 // twiddles[j*r*fstride], j = 0..m-1, for r = 1..p-1, laid end to end. It mirrors the
 // fstride/m walk in opusFFTImpl exactly, so the stage index it fills is the one the
-// driver reads. The radix-2 stage and the m == 1 stage have fixed twiddles and leave
-// their rows nil.
+// driver reads. The radix-2 stage and the radix-4 stage with m == 1 have fixed
+// twiddles and leave their rows nil; the rule is fftTakesTable's.
 func (st *kissFFTState) buildStageTwiddles() {
 	var fstride [maxFactors]int
 	shift := 0
@@ -94,7 +94,7 @@ func (st *kissFFTState) buildStageTwiddles() {
 			m2 = 1
 		}
 		p := int(st.factors[2*i])
-		if p != 2 && m > 1 {
+		if fftTakesTable(p, m) {
 			bf := fstride[i] << shift
 			tw := make([]int16, 0, 2*(p-1)*m)
 			for r := 1; r < p; r++ {
@@ -377,8 +377,9 @@ func kfBfly5(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
 // C-shaped kfBfly2..5, which give the same result. A stage of radix p and run length m
 // works in place on x, the interleaved [r,i,...] view of the whole FFT buffer, as
 // len(x)/(2*p*m) blocks of p consecutive runs of m complex values; column k, the k-th
-// value of each run, goes through one p-point butterfly. For m > 1 and p != 2, tw is
-// st.stageTw[stage]: p-1 runs of m Q15 twiddles, run r holding W^(r*k) for k = 0..m-1.
+// value of each run, goes through one p-point butterfly. For every stage but radix 2
+// and radix 4 with m = 1 (fftTakesTable), tw is st.stageTw[stage]: p-1 runs of m Q15
+// twiddles, run r holding W^(r*k) for k = 0..m-1.
 // S_MUL(x, c) is int32(int64(x)*int64(c) >> 15), truncated, and every add and subtract
 // wraps in int32. Per column, with a from run 0 and s1..s(p-1) from runs 1..p-1 after
 // the C_MUL by their twiddles:
@@ -418,11 +419,18 @@ func fftStage(radix, m int, x []int32, tw []int16) bool {
 	if m < 1 || len(x) == 0 || len(x)%block != 0 {
 		panic("celt: FFT stage data is not a whole number of blocks")
 	}
-	twiddled := radix != 2 && m > 1
-	if twiddled && len(tw) != 2*(radix-1)*m {
+	if fftTakesTable(radix, m) && len(tw) != 2*(radix-1)*m {
 		panic("celt: FFT stage twiddle table does not match the stage")
 	}
 	return fftStageKernel(radix, m, x, tw)
+}
+
+// fftTakesTable reports whether a stage's kernel reads a twiddle table: every stage but
+// radix 2 (whose kernel exists for m = 4 and has the eighth roots built in) and radix 4
+// with m = 1 (all twiddles 1). The ARMv6 kernels take any m, so a radix-3 or radix-5
+// stage with m = 1 reads its table like any other.
+func fftTakesTable(radix, m int) bool {
+	return radix != 2 && !(radix == 4 && m == 1)
 }
 
 // opus_fft_impl is the shared in-place FFT engine used by both the forward and
