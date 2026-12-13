@@ -213,6 +213,7 @@ var (
 	_ *oggopus.Decoder = (*pcm.Decoder)(nil)
 	_ oggopus.Config   = pcm.Config{}
 	_ oggopus.Info     = pcm.Info{}
+	_ oggopus.Tag      = pcm.Tag{}
 )
 
 // TestParityWithOggopus proves the facade neither reshapes the API nor transforms

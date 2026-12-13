@@ -207,9 +207,9 @@ func TestReaderDropsPacketsAcrossMissingPage(t *testing.T) {
 // after a sequence gap or a continued flag with nothing pending do not apply to
 // header pages: a header packet is joined across a missing page, and the bytes of
 // a header page with a stray continued flag are kept. The joined OpusTags is then
-// parsed as usual, so its length decides the outcome: one shorter than 61,440
-// bytes fails on its comment lengths, a longer one is cut and passes on its magic
-// (RFC 7845 section 5.2). refPackets must agree with the reader on each.
+// parsed as usual, so its length decides the outcome: one that lost no bytes fails
+// on its comment lengths; a longer one is cut, needs only its magic and keeps the
+// comments that fit (RFC 7845 section 5.2). refPackets must agree with the reader on each.
 func TestReaderHeaderPagesExemptFromGapRules(t *testing.T) {
 	stream := func(tags []byte, contTags bool) []byte {
 		p := &pager{t: t, serial: 0x1234, max: maxPageSegments}
@@ -243,7 +243,7 @@ func TestReaderHeaderPagesExemptFromGapRules(t *testing.T) {
 	rows := []struct {
 		name    string
 		comment int  // length of the one comment
-		cut     bool // the joined OpusTags reaches 61,440 bytes, so NewDecoder checks only its magic
+		cut     bool // the joined OpusTags is longer than 61,440 bytes, so NewDecoder parses it as cut
 	}{
 		{"joined OpusTags fails its parse", 60000, false},
 		{"joined OpusTags is cut", 100000, true},

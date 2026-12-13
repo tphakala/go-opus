@@ -2,6 +2,7 @@ package oggopus
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"slices"
 	"testing"
@@ -160,6 +161,59 @@ func TestParseOpusTagsRejectsBad(t *testing.T) {
 				t.Fatalf("parseOpusTags(%s) = nil error, want error", tc.name)
 			}
 		})
+	}
+}
+
+// TestParseCutOpusTags pins the parse of an OpusTags cut at maxHeaderPacketLen:
+// at every cut point it keeps the vendor once it is whole and exactly the comments
+// whose length and bytes lie inside the kept bytes, fails only on an incomplete
+// magic, and reads the comment count unsigned on every platform.
+func TestParseCutOpusTags(t *testing.T) {
+	tags := opusTags{vendor: "vend", comments: []string{"title=Day", "", "artist=Night"}}
+	b := tags.marshal()
+	vendorEnd := len(opusTagsMagic) + 4 + len(tags.vendor)
+	ends := make([]int, 0, len(tags.comments)) // end offset of each comment
+	pos := vendorEnd + 4
+	for _, c := range tags.comments {
+		pos += 4 + len(c)
+		ends = append(ends, pos)
+	}
+	for n := range len(b) + 1 {
+		got, err := parseCutOpusTags(b[:n])
+		if n < len(opusTagsMagic) {
+			if err == nil {
+				t.Fatalf("n=%d: nil error for an incomplete magic", n)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("n=%d: %v", n, err)
+		}
+		wantVendor := ""
+		if n >= vendorEnd {
+			wantVendor = tags.vendor
+		}
+		var wantComments []string
+		for i, e := range ends {
+			if e <= n {
+				wantComments = append(wantComments, tags.comments[i])
+			}
+		}
+		if got.vendor != wantVendor || !slices.Equal(got.comments, wantComments) {
+			t.Fatalf("n=%d: got vendor %q comments %q, want %q %q", n, got.vendor, got.comments, wantVendor, wantComments)
+		}
+	}
+	// A count of 2^31 or more must not turn negative where int is 32 bits.
+	for _, count := range []uint32{0x80000000, 0xFFFFFFFF} {
+		p := slices.Clone(b)
+		binary.LittleEndian.PutUint32(p[vendorEnd:], count)
+		got, err := parseCutOpusTags(p)
+		if err != nil || !slices.Equal(got.comments, tags.comments) {
+			t.Fatalf("count %#x: parseCutOpusTags = %q, %v, want all %d comments", count, got.comments, err, len(tags.comments))
+		}
+		if _, err := parseOpusTags(p); err == nil {
+			t.Fatalf("count %#x: parseOpusTags = nil error, want error", count)
+		}
 	}
 }
 

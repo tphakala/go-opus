@@ -68,6 +68,14 @@ type containerReader struct {
 	// does not continue the packet drops a dangling fragment: resetting there would
 	// let pages that each drop the last restart the count forever.
 	headerSpan int
+	// partialCut records that the header packet in partial lost bytes to the
+	// maxHeaderPacketLen cut. resetPartial clears it with partial, so neither an
+	// earlier header packet nor a dropped fragment passes it on.
+	partialCut bool
+	// tagsCut records that OpusTags lost bytes to the cut, so newContainerReader
+	// parses it with parseCutOpusTags. processPage latches it from partialCut
+	// where the second header packet completes.
+	tagsCut bool
 
 	// consumed counts the bytes of every page read so far (header, segment table
 	// and body). After newContainerReader it is the length of the header pages, so
@@ -149,7 +157,8 @@ const minPacketBuf = 8 << 10
 // packets, leaving the reader positioned at the first audio packet. A first
 // packet without the OpusHead magic returns an error wrapping ErrNotOpus. A header
 // packet spanning more than maxHeaderSpan bytes returns an error wrapping
-// ErrPacketTooLarge.
+// ErrPacketTooLarge. An OpusTags cut at maxHeaderPacketLen keeps its vendor and
+// the comments wholly inside the kept bytes, and fails only on a bad magic.
 //
 // br is the buffered source. The reader's buffers are sized here for the largest
 // page, the most packets a page can complete and minPacketBuf bytes of carried
@@ -183,11 +192,11 @@ func newContainerReader(br *bufio.Reader, reuse *containerReader) (*containerRea
 		return nil, headerErr("OpusTags", err)
 	}
 	var tags opusTags
-	if len(tp) >= maxHeaderPacketLen {
-		// The packet may have been cut, so only the magic is checked: the comments
-		// are not exposed, and RFC 7845 section 5.2 lets a reader ignore those past
-		// the first 61,440 bytes.
-		err = checkOpusTagsMagic(tp)
+	if cr.tagsCut {
+		// RFC 7845 section 5.2 lets a reader ignore the comments not wholly inside
+		// the first 61,440 bytes, so a cut OpusTags keeps the rest and needs only
+		// its magic.
+		tags, err = parseCutOpusTags(tp)
 	} else {
 		tags, err = parseOpusTags(tp)
 	}
@@ -213,8 +222,9 @@ func (cr *containerReader) presize() {
 }
 
 // resetPartial empties partial, dropping it when a packet that spanned several
-// pages grew it past maxReusedBuf.
+// pages grew it past maxReusedBuf, and clears partialCut with it.
 func (cr *containerReader) resetPartial() {
+	cr.partialCut = false
 	if cap(cr.partial) > maxReusedBuf {
 		cr.partial = nil
 	} else {
@@ -327,8 +337,9 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 // are never joined. An audio packet whose bytes all lie on pg aliases pg.body, so
 // pg must not be rewritten while the queue is in use; the packet that continues to
 // the next page is copied into partial. An audio packet longer than cr.limit fails
-// with ErrPacketTooLarge; a header packet is cut to maxHeaderPacketLen instead, and
-// fails with ErrPacketTooLarge only once it spans more than maxHeaderSpan.
+// with ErrPacketTooLarge; a header packet is cut to maxHeaderPacketLen instead
+// (recorded in partialCut), and fails with ErrPacketTooLarge only once it spans
+// more than maxHeaderSpan.
 func (cr *containerReader) processPage(pg *page) error {
 	if !cr.serialSet {
 		cr.serial = pg.serial
@@ -352,9 +363,10 @@ func (cr *containerReader) processPage(pg *page) error {
 	// begun on an earlier page is skipped, and the packets that start and complete
 	// on it are queued again. A header packet is left to the header handling, as for
 	// skip below: it is joined across the gap and its parse decides, so a joined
-	// OpusTags shorter than 61,440 bytes whose lengths no longer fit fails NewDecoder
-	// with a plain error, and one of 61,440 bytes or more is cut to that size and
-	// passes on its magic.
+	// OpusTags that lost no bytes is parsed strictly, and one whose lengths no longer
+	// fit fails NewDecoder with a plain error; one longer than 61,440 bytes is cut to
+	// that size, needs only its magic, and keeps the comments wholly inside the kept
+	// bytes.
 	if len(cr.partial) > 0 && (pg.flags&flagContinued == 0 || (gap && cr.headers == 0)) {
 		cr.resetPartial()
 	}
@@ -407,6 +419,7 @@ func (cr *containerReader) processPage(pg *page) error {
 				return cr.packetTooLarge()
 			}
 			seg = seg[:limit-len(cr.partial)] // a header packet is cut; only its span can fail it
+			cr.partialCut = true
 		}
 		if cr.headers == 0 && len(cr.partial) == 0 {
 			// An audio packet that started on this page.
@@ -420,6 +433,11 @@ func (cr *containerReader) processPage(pg *page) error {
 		start = off
 		if l < maxSegmentLen {
 			if cr.headers > 0 {
+				if cr.headers == 1 {
+					// The second header packet is OpusTags (newContainerReader starts
+					// headers at 2); resetPartial below clears partialCut.
+					cr.tagsCut = cr.partialCut
+				}
 				cr.headers--
 				cr.headerSpan = 0
 			}
