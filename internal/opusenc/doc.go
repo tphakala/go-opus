@@ -43,15 +43,14 @@
 //     though the st->prev_HB_gain = HB_gain assignment (:2319) is still live.
 //   - decide_fec (returns 0 at :943), compute_redundancy_bytes,
 //     compute_silk_rate_for_hybrid.
-//   - DTX (deferred).
 //
 // # Executed but output-dead
 //
-// compute_stereo_width (:854, mutates st->width_mem) and compute_frame_energy /
-// is_digital_silence (mutate st->peak_signal_energy) RUN in C but their results
-// are consumed only by paths that are dead here: stereo_width only inside the
-// user_forced_mode == OPUS_AUTO mode decision, and peak_signal_energy only by
-// DTX. Both are omitted, stereo_width is pinned to 0, and width_mem /
-// peak_signal_energy are EXCLUDED from State(). See the State doc for the full
-// argument and the condition under which that must be revisited.
+// compute_stereo_width (:854, mutates st->width_mem) RUNS in C, but its result is
+// read only by the user_forced_mode == OPUS_AUTO mode decision, which is dead
+// here. It is omitted, stereo_width is pinned to 0, and width_mem is EXCLUDED
+// from State(). is_digital_silence and compute_frame_energy are ported (dtx.go)
+// and run for DTX. DTX fires only on exact digital silence in this config, so
+// peak_signal_energy is output-dead too, but it is computed, carried in State()
+// and compared with the C. See dtx.go and the State doc.
 package opusenc

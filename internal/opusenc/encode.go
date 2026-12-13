@@ -108,12 +108,14 @@ package opusenc
 // the same TOC-only packet the C does, so encodeMultiframe only ever sees a
 // non-degenerate long frame.
 //
+// DTX (:2564-2576) IS ported; see dtx.go.
+//
 // # Deliberately not ported
 //
-// DTX (:2564-2576), redundancy / celt_to_silk / to_celt / prefill (they need a
-// mode transition, which a forced-CELT-only encoder can never make), the whole
-// SILK block (:2043-2261), gain_fade (:2315, HB_gain is pinned to Q15ONE) and
-// analysis (DISABLE_FLOAT_API). Each is marked at its line below.
+// Redundancy / celt_to_silk / to_celt / prefill (they need a mode transition,
+// which a forced-CELT-only encoder can never make), the whole SILK block
+// (:2043-2261), gain_fade (:2315, HB_gain is pinned to Q15ONE) and analysis
+// (DISABLE_FLOAT_API). Each is marked at its line below.
 
 import (
 	"errors"
@@ -256,9 +258,9 @@ func (st *Encoder) Encode(pcm []int16, analysisFrameSize int, data []byte, maxDa
 //	:1223      st->rangeFinal = 0                                     LIVE
 //	:1224-1235 the rejection rules                                    LIVE
 //	:1242      lsb_depth = IMIN(lsb_depth, st->lsb_depth)             LIVE
-//	:1246      is_digital_silence                                     DEAD (feeds only voice_ratio, which :1307 re-pins, and DTX)
+//	:1246      is_digital_silence                                     LIVE (DTX: silk_mode.useDTX and the activity decision)
 //	:1247-1305 run_analysis / detected_bandwidth                      DEAD (DISABLE_FLOAT_API)
-//	:1310-1320 peak_signal_energy                                     DEAD-OUTPUT (DTX only; omitted, see State doc)
+//	:1310-1320 peak_signal_energy                                     DEAD-OUTPUT (computed and compared in State; see dtx.go)
 //	:1321-1324 compute_stereo_width                                   DEAD-OUTPUT (OPUS_AUTO mode decision only; omitted)
 //	:1325-1685 the decision chain                                     LIVE  -> DecideRates
 //	:1340-1406 the degenerate TOC-only packet                         LIVE  -> EncodeDegenerate
@@ -373,8 +375,8 @@ func (st *Encoder) encodeNative(pcm []int16, frameSize int, data []byte, outData
 }
 
 // encodeFrameNative is opus_encode_frame_native (opus_encoder.c:1855, static) for
-// the frozen config: forced MODE_CELT_ONLY, no redundancy, no DTX, no DRED, no
-// analysis.
+// the frozen config: forced MODE_CELT_ONLY, no redundancy, no DRED, no analysis;
+// the DTX decision (:2564-2576) is live.
 //
 // Stage map, with the C line and LIVE/DEAD:
 //
