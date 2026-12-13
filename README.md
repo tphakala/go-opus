@@ -116,8 +116,8 @@ straight onto SSE and NEON, and because integer SIMD is exact, accelerated
 kernels stay bit-exact against the same test suites. The hot pitch, haar1,
 band-gain and comb-filter kernels are backed by the cgo-free
 github.com/tphakala/simd library (assembly plus a pure-Go fallback), and the
-Opus-specific ones (the FFT stages, the spreading histogram, and the PVQ search
-on 32-bit ARM) are hand-written assembly in this module; all are verified
+Opus-specific ones (the FFT stages, the MDCT rotations, the spreading histogram,
+and the PVQ search on 32-bit ARM) are hand-written assembly in this module; all are verified
 against the scalar reference on every build.
 
 ## Performance
@@ -205,9 +205,11 @@ Four things closed most of it:
 
 What remains is the rest of that 72%: the fused, Opus-specific kernels the
 profile ranks next, and several have since landed. The FFT radix
-stages run hand-written AVX2, NEON and ARMv6 kernels in `internal/celt`, and their
-strided twiddle gather is precomputed at plan time rather than looked up through
-a process-global map; the spreading-decision histogram has a hand-written NEON
+stages and the four MDCT rotations around them run hand-written AVX2, NEON and
+ARMv6 kernels in `internal/celt`, except that on AVX2 and NEON the two strided
+rotations of transient short blocks stay in Go; the strided twiddle gather of the
+stages is precomputed at plan time rather than looked up through a process-global
+map; the spreading-decision histogram has a hand-written NEON
 and SSE2 kernel; `haar1` runs its in-place Q31 scale through the `simd` `i32`
 `ScaleQ31` kernel; the band-gain requant on both paths
 (`normaliseBands` and `denormaliseBands`) goes through the `i32` `GainQ31`

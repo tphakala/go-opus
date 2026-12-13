@@ -47,6 +47,12 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   cint) by the same author and are covered by this module's license. They are
   checked bit-exact against the C-shaped kfBfly2 to kfBfly5 and the frozen
   reference in internal/celt/fft_oracle_test.go.
+- The MDCT rotation kernels in internal/celt (mdct_kernels_amd64.s,
+  mdct_kernels_arm64.s, mdct_kernels_arm.s) are ported from
+  github.com/tphakala/simd 45b9bce (package cint) by the same author and are
+  covered by this module's license. They are checked bit-exact against the
+  C-shaped loops in mdct.go and the frozen references in
+  internal/celt/mdct_oracle_test.go.
 - The asmcheck package of github.com/tphakala/simd checks the hand-written
   assembly in internal/celt (internal/celt/asm_check_test.go). It pulls
   golang.org/x/arch (BSD 3-clause, indirect) for its ARM disassemblers. Only
