@@ -18,6 +18,11 @@ import (
 // energy prediction, post-filter, LTP, resampler and transition memory across
 // packets, so packets from one stream must be fed to one Decoder in order. It is
 // not safe for concurrent use; use one Decoder per goroutine.
+//
+// The zero value is not ready for use; create one with NewDecoder. Calling a
+// method on it does not panic: a method with an error result returns an error,
+// Reset does nothing, and every other method returns the zero value of its
+// result type.
 type Decoder struct {
 	sampleRate int
 	channels   int
@@ -75,6 +80,9 @@ func (d *Decoder) DecodeFEC(pkt []byte, pcm []int16) (int, error) {
 // decode is the shared body of Decode / DecodeFEC. frameSize is the caller's
 // per-channel buffer capacity, exactly the frame_size opus_decode passes down.
 func (d *Decoder) decode(pkt []byte, pcm []int16, decodeFec int) (int, error) {
+	if d.dec == nil {
+		return 0, errUninitialized
+	}
 	frameSize := len(pcm) / d.channels
 	n, err := d.dec.Decode(pkt, pcm, frameSize, decodeFec)
 	if err != nil {
@@ -87,17 +95,30 @@ func (d *Decoder) decode(pkt []byte, pcm []int16, decodeFec int) (int, error) {
 // (OPUS_GET_FINAL_RANGE). For a conformant decode it equals the encoder's final
 // range recorded in the test bitstream, the strong per-packet bit-exactness
 // check across all modes, including the mode-transition vectors.
-func (d *Decoder) FinalRange() uint32 { return d.dec.FinalRange() }
+func (d *Decoder) FinalRange() uint32 {
+	if d.dec == nil {
+		return 0
+	}
+	return d.dec.FinalRange()
+}
 
 // LastPacketDuration returns the number of samples per channel produced by the
 // most recent successful Decode call.
-func (d *Decoder) LastPacketDuration() int { return d.dec.LastPacketDuration() }
+func (d *Decoder) LastPacketDuration() int {
+	if d.dec == nil {
+		return 0
+	}
+	return d.dec.LastPacketDuration()
+}
 
 // Reset clears cross-packet decoder state (SILK and CELT overlap-add, energy
 // prediction, post-filter, LTP, resampler and transition memory) while keeping
 // the configured sample rate and channel count, mirroring
 // opus_decoder_ctl(OPUS_RESET_STATE).
 func (d *Decoder) Reset() {
+	if d.dec == nil {
+		return
+	}
 	d.dec.ResetState()
 }
 
