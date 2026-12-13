@@ -514,7 +514,8 @@ func TestFFTStageOffTableShapes(t *testing.T) {
 	const fstride = 4 // a twiddle stride inside st.twiddles for every shape below
 	r := rand.New(rand.NewPCG(0x0ff, 0x9e3779b97f4a7c15))
 	for _, s := range []struct{ radix, m int }{
-		{3, 1}, {3, 3}, {3, 5}, {3, 6}, {4, 1}, {4, 3}, {4, 6}, {5, 1}, {5, 3}, {5, 6},
+		{3, 1}, {3, 3}, {3, 5}, {3, 6}, {3, 12}, {4, 1}, {4, 3}, {4, 6}, {4, 12},
+		{5, 1}, {5, 3}, {5, 4}, {5, 6}, {5, 8},
 	} {
 		const blocks = 2
 		mm := s.radix * s.m
