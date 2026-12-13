@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tphakala/simd/cpu"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
@@ -499,6 +501,58 @@ func FuzzFFT(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestFFTStageOffTableShapes sends stages that no static mode has through fftStage: the
+// kernels must run exactly where their gate says (on ARMv6 for any m, on AVX2 and NEON
+// for the fixed-twiddle radix-4 m = 1 stage and for m a multiple of 4), and where one
+// runs it must match kfBfly3/4/5 on the same input. The production tests only reach m
+// that are multiples of 4, so without this a lost m&3 gate, or an ARMv6 kernel wrong at
+// another m, would go unseen.
+func TestFFTStageOffTableShapes(t *testing.T) {
+	st := mode48000_960.mdct.kfft[0]
+	const fstride = 4 // a twiddle stride inside st.twiddles for every shape below
+	r := rand.New(rand.NewPCG(0x0ff, 0x9e3779b97f4a7c15))
+	for _, s := range []struct{ radix, m int }{
+		{3, 1}, {3, 3}, {3, 5}, {3, 6}, {4, 1}, {4, 3}, {4, 6}, {5, 1}, {5, 3}, {5, 6},
+	} {
+		const blocks = 2
+		mm := s.radix * s.m
+		var tw []int16
+		if fftTakesTable(s.radix, s.m) {
+			for k := 1; k < s.radix; k++ {
+				for j := 0; j < s.m; j++ {
+					c := st.twiddles[j*k*fstride]
+					tw = append(tw, c.r, c.i)
+				}
+			}
+		}
+		got := make([]kissFFTCpx, blocks*mm)
+		fillCpx(got, r)
+		want := slices.Clone(got)
+		ran := fftStage(s.radix, s.m, cpxAsInt32(got), tw)
+		wantRan := hasFFTKernels && (cpu.ARM.ARMv6 || (s.radix == 4 && s.m == 1) || s.m%4 == 0)
+		if ran != wantRan {
+			t.Errorf("radix %d m %d: kernel ran %v, want %v (cpu.Info() = %q)", s.radix, s.m, ran, wantRan, cpu.Info())
+			continue
+		}
+		if !ran {
+			continue
+		}
+		switch s.radix {
+		case 3:
+			kfBfly3(want, fstride, st, s.m, blocks, mm)
+		case 4:
+			kfBfly4(want, fstride, st, s.m, blocks, mm)
+		case 5:
+			kfBfly5(want, fstride, st, s.m, blocks, mm)
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("radix %d m %d: out[%d] got=(%d,%d) want=(%d,%d)", s.radix, s.m, i, got[i].r, got[i].i, want[i].r, want[i].i)
+			}
+		}
+	}
 }
 
 // TestFFTStageShortSlicePanics checks that fftStage and opusFFTImpl compare lengths
