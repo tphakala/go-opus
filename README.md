@@ -279,7 +279,9 @@ input, prints both caveats, and skips any comparator that is not installed.
   seek docs describe what malformed streams do. `SeekToSample` is fast and sample-aligned, but
   its output can differ slightly from sequential decoding; `SeekToSampleExact`
   gives output bit-identical to sequential decoding, at a cost linear in the
-  distance it decodes. The decoder bounds the memory a packet spanning pages can
+  distance it decodes. `Vendor` and `Tags` return the stream's OpusTags vendor
+  string and comments, in stream order (of an OpusTags over 61,440 bytes, only
+  those wholly within its first 61,440 bytes). The decoder bounds the memory a packet spanning pages can
   take: an audio packet over the limit fails with `ErrPacketTooLarge`, and an
   oversized OpusHead or OpusTags is cut rather than rejected, unless it spans
   more than 32 MiB. The decoder reads channel mapping families 0, 1, 2 and 255

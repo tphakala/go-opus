@@ -195,40 +195,64 @@ func checkOpusTagsMagic(b []byte) error {
 // read; trailing bytes after the declared comment list are ignored (RFC 7845
 // permits padding, and unlike Vorbis there is no framing bit).
 func parseOpusTags(b []byte) (opusTags, error) {
-	const magicLen = 8
-	if len(b) < magicLen+4 {
-		return opusTags{}, fmt.Errorf("oggopus: OpusTags too short (%d bytes)", len(b))
-	}
 	if err := checkOpusTagsMagic(b); err != nil {
 		return opusTags{}, err
 	}
-	pos := magicLen
+	t, err := parseOpusTagsBody(b)
+	if err != nil {
+		return opusTags{}, err
+	}
+	return t, nil
+}
 
+// parseCutOpusTags decodes an OpusTags packet that processPage cut at
+// maxHeaderPacketLen. It keeps whichever of the vendor string and the comments
+// lie wholly inside b, ignoring the rest as RFC 7845 section 5.2 permits, so only
+// a bad magic fails it.
+func parseCutOpusTags(b []byte) (opusTags, error) {
+	if err := checkOpusTagsMagic(b); err != nil {
+		return opusTags{}, err
+	}
+	t, _ := parseOpusTagsBody(b)
+	return t, nil
+}
+
+// parseOpusTagsBody decodes the fields after the magic of b. It returns what it
+// parsed before the first field that does not fit in b, together with that
+// field's error, so the strict and the cut parse share one reading of the
+// layout.
+func parseOpusTagsBody(b []byte) (opusTags, error) {
+	pos := len(opusTagsMagic)
+	var t opusTags
+	if pos+4 > len(b) {
+		return t, fmt.Errorf("oggopus: OpusTags too short (%d bytes)", len(b))
+	}
 	vendorLen := int(binary.LittleEndian.Uint32(b[pos : pos+4]))
 	pos += 4
 	if vendorLen < 0 || vendorLen > len(b)-pos {
-		return opusTags{}, fmt.Errorf("oggopus: OpusTags vendor length %d overruns packet", vendorLen)
+		return t, fmt.Errorf("oggopus: OpusTags vendor length %d overruns packet", vendorLen)
 	}
-	t := opusTags{vendor: string(b[pos : pos+vendorLen])}
+	t.vendor = string(b[pos : pos+vendorLen])
 	pos += vendorLen
 
 	if pos+4 > len(b) {
-		return opusTags{}, fmt.Errorf("oggopus: OpusTags missing comment count")
+		return t, fmt.Errorf("oggopus: OpusTags missing comment count")
 	}
-	count := int(binary.LittleEndian.Uint32(b[pos : pos+4]))
+	// Unsigned, so a count of 2^31 or more does not turn negative where int is 32
+	// bits; the loop stops at the first comment that does not fit anyway.
+	count := binary.LittleEndian.Uint32(b[pos : pos+4])
 	pos += 4
-	if count < 0 {
-		return opusTags{}, fmt.Errorf("oggopus: OpusTags comment count %d invalid", count)
-	}
-	t.comments = make([]string, 0, min(count, 1024))
+	// Every comment takes at least its 4-byte length, so the bytes present bound
+	// the allocation as well as the cap.
+	t.comments = make([]string, 0, min((len(b)-pos)/4, int(min(count, 1024))))
 	for i := range count {
 		if pos+4 > len(b) {
-			return opusTags{}, fmt.Errorf("oggopus: OpusTags comment %d length truncated", i)
+			return t, fmt.Errorf("oggopus: OpusTags comment %d length truncated", i)
 		}
 		clen := int(binary.LittleEndian.Uint32(b[pos : pos+4]))
 		pos += 4
 		if clen < 0 || clen > len(b)-pos {
-			return opusTags{}, fmt.Errorf("oggopus: OpusTags comment %d length %d overruns packet", i, clen)
+			return t, fmt.Errorf("oggopus: OpusTags comment %d length %d overruns packet", i, clen)
 		}
 		t.comments = append(t.comments, string(b[pos:pos+clen]))
 		pos += clen

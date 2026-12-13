@@ -7,7 +7,7 @@
 //
 // It is a thin facade over the oggopus package: interleaved little-endian int16
 // PCM goes in, an RFC 7845 Ogg Opus stream comes out, and back. Every type here
-// (Config, Encoder, Decoder, Info) is a type ALIAS of its oggopus counterpart, so
+// (Config, Encoder, Decoder, Info, Tag) is a type ALIAS of its oggopus counterpart, so
 // the two packages interoperate with zero conversion: a *pcm.Encoder is an
 // *oggopus.Encoder and a pcm.Config is an oggopus.Config. The container-level
 // documentation (the Ogg pages and the OpusHead details) lives in oggopus; this
@@ -32,7 +32,9 @@
 // PCM through io.Reader and io.WriterTo. Decode output is always 48 kHz
 // (OutputSampleRate); label the decoded PCM with Info().OutputSampleRate, never
 // with Info().InputSampleRate, which is the informational original source rate
-// recorded in OpusHead.
+// recorded in OpusHead. Vendor and Tags return the stream's OpusTags vendor
+// string and comments (of an OpusTags over 61,440 bytes, only those wholly
+// within its first 61,440 bytes).
 //
 // When the source is an io.ReadSeeker, Decoder.Length reports the exact number of
 // per-channel samples a well-formed stream decodes to (oggopus.Decoder.Length

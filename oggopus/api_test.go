@@ -155,6 +155,12 @@ func TestZeroValueEncoderDoesNotPanic(t *testing.T) {
 	if _, err := d.WriteTo(io.Discard); !errors.Is(err, errUninitialized) {
 		t.Fatalf("zero-value WriteTo: got %v, want errUninitialized", err)
 	}
+	if got := d.Vendor(); got != "" {
+		t.Fatalf("zero-value Vendor = %q, want empty", got)
+	}
+	if got := d.Tags(); got != nil {
+		t.Fatalf("zero-value Tags = %q, want nil", got)
+	}
 }
 
 func TestEncodeInterleavedWired(t *testing.T) {

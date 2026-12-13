@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strings"
 )
 
 // Decoder implements io.Reader and io.WriterTo, the go-flac pcm.Decoder shape.
@@ -39,13 +40,30 @@ type Info struct {
 	OutputGain       int16  // Q7.8 gain in dB applied on decode
 }
 
+// Tag is one OpusTags user comment: a field name and its value, carried in the
+// stream as "NAME=value" (RFC 7845 section 5.2). Tags are an ordered list rather
+// than a map because the comment header preserves order and permits repeated
+// names (for example several ARTIST fields). Names are case-insensitive by the
+// RFC but are returned in the case the stream stored them (ffmpeg writes title
+// and artist in lower case), so compare them with strings.EqualFold. Values are
+// the stored bytes verbatim: RFC 7845 requires UTF-8, but the decoder does not
+// validate it, so a stream written by another tool may yield a value that is not
+// valid UTF-8. To write comments, set Config.Comments.
+type Tag struct {
+	Name  string
+	Value string
+}
+
 // Decoder reads an Ogg Opus stream from an io.Reader and yields interleaved
 // little-endian int16 PCM at 48 kHz, implementing io.Reader and io.WriterTo. It
 // is shaped like go-flac's pcm.Decoder.
 //
-// NewDecoder parses and validates the headers, and Info reports the stream
-// parameters. The packet->PCM conversion goes through the codec seam (codec.go),
-// which wraps the public opus.Decoder. Output is always 48 kHz, the rate RFC 7845
+// NewDecoder parses and validates the headers, Info reports the stream
+// parameters, and Vendor and Tags return the OpusTags vendor string and comments
+// (of an OpusTags over 61,440 bytes, only those wholly within its first 61,440
+// bytes).
+// The packet->PCM conversion goes through the codec seam (codec.go), which wraps
+// the public opus.Decoder. Output is always 48 kHz, the rate RFC 7845
 // defines the pre-skip and every granule position at, whatever OpusHead's
 // informational input-sample-rate field says. A Decoder is not safe for
 // concurrent use.
@@ -200,9 +218,9 @@ func (d *Decoder) Reset(r io.Reader) error {
 // release drops every reference a Decoder holds to the caller's source, so a
 // Decoder parked in decoderPool does not keep a file or network buffer reachable:
 // the source behind d.br, d.rs and the scan window, the caller's *bufio.Reader the
-// container reader reads through, and the parsed OpusTags, which only
-// newContainerReader assigns and nothing reads, but whose strings would otherwise
-// stay live. It keeps the read buffer, the PCM buffer, the codec and the container's
+// container reader reads through, and the parsed OpusTags, which Vendor and Tags
+// read but no caller can reach on a pooled Decoder, and whose strings would
+// otherwise stay live. It keeps the read buffer, the PCM buffer, the codec and the container's
 // page and packet buffers, with the arena and the partial-packet buffer trimmed to
 // maxReusedBuf, so a call that ends right after a large multistream packet does
 // not park that packet's memory in the pool.
@@ -321,6 +339,40 @@ func (d *Decoder) init(r io.Reader, reuse *containerReader, reuseDec frameDecode
 
 // Info returns the stream parameters parsed from OpusHead.
 func (d *Decoder) Info() Info { return d.info }
+
+// Vendor returns the OpusTags vendor string, verbatim and not validated as UTF-8.
+// It returns "" when the stream declared an empty vendor, when the vendor of a
+// cut OpusTags does not fit in its first 61,440 bytes, on a zero Decoder and after
+// a failed Reset.
+func (d *Decoder) Vendor() string {
+	if d.cr == nil {
+		return ""
+	}
+	return d.cr.tags.vendor
+}
+
+// Tags returns the OpusTags user comments in stream order, duplicates included,
+// each split at its first '=' into a Tag. A comment without '=' yields its whole
+// text as Name and an empty Value. Values are verbatim (see Tag).
+//
+// An OpusTags longer than 61,440 bytes, usually because of embedded cover art
+// (METADATA_BLOCK_PICTURE), keeps only the comments wholly inside its first
+// 61,440 bytes, as RFC 7845 section 5.2 permits. Tags returns nil when the stream
+// has no comments (a vendor-only OpusTags), when no comment of a cut OpusTags
+// fits in those bytes, on a zero Decoder and after a failed Reset.
+//
+// Each call returns a new slice, so changing it does not change the Decoder. The
+// tags do not change as the Decoder reads or seeks; Reset replaces them.
+func (d *Decoder) Tags() []Tag {
+	if d.cr == nil || len(d.cr.tags.comments) == 0 {
+		return nil
+	}
+	tags := make([]Tag, len(d.cr.tags.comments))
+	for i, c := range d.cr.tags.comments {
+		tags[i].Name, tags[i].Value, _ = strings.Cut(c, "=")
+	}
+	return tags
+}
 
 // Read fills p with interleaved little-endian int16 PCM at 48 kHz, applying the
 // pre-skip drop, the end-trim, and the OpusHead output gain. It returns io.EOF

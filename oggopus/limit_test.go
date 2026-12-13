@@ -3,8 +3,10 @@ package oggopus
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -203,6 +205,81 @@ func TestContainerHeaderCut(t *testing.T) {
 	// bytes; the literal pins that figure, not just the constant.
 	if got := len(cr.queue[cr.qi-1]); got != 61440 {
 		t.Fatalf("OpusTags kept %d bytes of %d, want 61440", got, len(tags))
+	}
+}
+
+// TestDecoderCutOpusTags pins which OpusTags NewDecoder parses as cut: only one
+// that lost bytes to the 61,440-byte limit, which keeps whichever of its vendor
+// and comments lie wholly inside the kept bytes. A complete packet of exactly 61,440
+// bytes is parsed strictly, and neither a cut OpusHead nor a dropped cut fragment
+// makes the OpusTags after it count as cut.
+func TestDecoderCutOpusTags(t *testing.T) {
+	head := testHead(1, 312).marshal()
+	audio := [][]byte{filled(17)}
+	stream := func(tags []byte) []byte {
+		return limitStream(t, head, tags, audio, maxPageSegments, true)
+	}
+	exact := opusTags{vendor: "v", comments: []string{"c=" + strings.Repeat("x", 61417)}}.marshal()
+	if len(exact) != 61440 {
+		t.Fatalf("exact OpusTags is %d bytes, want 61440", len(exact))
+	}
+	malformedExact := slices.Clone(exact)
+	binary.LittleEndian.PutUint32(malformedExact[len(opusTagsMagic)+4+len("v"):], 2) // the comment count
+	// An empty vendor and one comment whose length overruns the packet.
+	malformed := []byte("OpusTags\x00\x00\x00\x00\x01\x00\x00\x00\xff\xff\xff\x7f")
+
+	// OpusHead cut on the page that also completes the malformed OpusTags.
+	p := &pager{t: t, serial: 0x1234, max: maxPageSegments}
+	p.add(slices.Concat(head, make([]byte, 62000-len(head))), 0)
+	p.add(malformed, 0)
+	p.flush(false)
+	p.add(filled(17), 960)
+	p.flush(true)
+	cutHead := p.out.Bytes()
+
+	// An OpusTags fragment cut on its first page, then dropped because the next
+	// page does not continue it; that page holds the malformed OpusTags.
+	big := limitStream(t, head, opusTags{vendor: "v", comments: []string{strings.Repeat("x", 100000)}}.marshal(), nil, maxPageSegments, false)
+	offs, _, _ := pageMetaOf(t, big)
+	dropped := bytes.NewBuffer(slices.Clone(big[:offs[2]]))
+	if err := writePage(dropped, 0, 0, 0x1234, 2, lacing(len(malformed)), malformed); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		stream []byte
+		fails  bool
+		vendor string
+		tags   []Tag
+	}{
+		{"cut keeps the comments that fit", stream(opusTags{vendor: "v", comments: []string{
+			"title=Day", "artist=Night", "METADATA_BLOCK_PICTURE=" + strings.Repeat("x", 200000), "after=1",
+		}}.marshal()), false, "v", []Tag{{"title", "Day"}, {"artist", "Night"}}},
+		{"exactly 61,440 bytes is not cut", stream(exact), false, "v", []Tag{{"c", strings.Repeat("x", 61417)}}},
+		{"61,441 bytes is cut", stream(opusTags{vendor: "v", comments: []string{"c=" + strings.Repeat("x", 61418)}}.marshal()), false, "v", nil},
+		{"exactly 61,440 bytes, malformed, fails", stream(malformedExact), true, "", nil},
+		{"a cut OpusHead on the same page does not make OpusTags cut", cutHead, true, "", nil},
+		{"a dropped cut fragment does not make OpusTags cut", dropped.Bytes(), true, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, err := NewDecoder(bytes.NewReader(tc.stream))
+			if tc.fails {
+				if err == nil || errors.Is(err, ErrPacketTooLarge) || errors.Is(err, ErrNotOpus) {
+					t.Fatalf("NewDecoder = %v, want an error that is neither ErrPacketTooLarge nor ErrNotOpus", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewDecoder: %v", err)
+			}
+			if got := d.Vendor(); got != tc.vendor {
+				t.Fatalf("Vendor = %q, want %q", got, tc.vendor)
+			}
+			if got := d.Tags(); !reflect.DeepEqual(got, tc.tags) {
+				t.Fatalf("Tags = %.40q, want %.40q", got, tc.tags)
+			}
+		})
 	}
 }
 

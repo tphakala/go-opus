@@ -82,11 +82,23 @@ func FuzzParseOpusHead(f *testing.F) {
 	})
 }
 
+// FuzzParseOpusTags runs the strict and the cut parse on the same bytes: the cut
+// parse fails exactly when the magic is bad, and whenever the strict parse
+// succeeds the two agree.
 func FuzzParseOpusTags(f *testing.F) {
-	f.Add(opusTags{vendor: "go-opus", comments: []string{"A=1"}}.marshal())
+	full := opusTags{vendor: "go-opus", comments: []string{"A=1", "TITLE=two"}}.marshal()
+	f.Add(full)
+	f.Add(full[:len(full)-3]) // cut inside the last comment
 	f.Add([]byte("OpusTags"))
-	f.Fuzz(func(_ *testing.T, data []byte) {
-		_, _ = parseOpusTags(data)
+	f.Fuzz(func(t *testing.T, data []byte) {
+		strict, strictErr := parseOpusTags(data)
+		cut, cutErr := parseCutOpusTags(data)
+		if badMagic := checkOpusTagsMagic(data) != nil; (cutErr != nil) != badMagic {
+			t.Fatalf("parseCutOpusTags error %v, bad magic %v", cutErr, badMagic)
+		}
+		if strictErr == nil && (cut.vendor != strict.vendor || !slices.Equal(cut.comments, strict.comments)) {
+			t.Fatalf("cut parse %q %q differs from strict parse %q %q", cut.vendor, cut.comments, strict.vendor, strict.comments)
+		}
 	})
 }
 

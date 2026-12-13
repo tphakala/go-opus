@@ -208,7 +208,8 @@ func TestDecodeInterleavedReleasesSource(t *testing.T) {
 		{name: "success bytes.Reader", src: bytesReader(mono), check: func(t *testing.T, d *Decoder) {
 			t.Helper()
 			// The codec and container buffers stay for the next call, so a release
-			// that works like Reset(nil) fails here; the tags are dead after parsing.
+			// that works like Reset(nil) fails here; the tags must not stay reachable
+			// from the pool.
 			if d.dec == nil || d.cr == nil {
 				t.Errorf("release dropped the codec (%v) or the container reader (%v), which the pool keeps", d.dec != nil, d.cr != nil)
 			}
