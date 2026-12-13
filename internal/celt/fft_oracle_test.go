@@ -501,9 +501,9 @@ func FuzzFFT(f *testing.F) {
 	})
 }
 
-// TestFFTStageShortSlicePanics checks that fftStage compares lengths before a kernel
-// runs: a slice one element short of the shape, with spare capacity behind it, must
-// panic on every target. A check that only resliced would pass it, because a reslice
+// TestFFTStageShortSlicePanics checks that fftStage and opusFFTImpl compare lengths
+// before a kernel runs: a slice one element short of the shape, with spare capacity
+// behind it, must panic on every target. A check that only resliced would pass it, because a reslice
 // checks capacity, and the kernels would then touch memory past the slice.
 func TestFFTStageShortSlicePanics(t *testing.T) {
 	tw := make([]int16, 2*(3-1)*4+2)
@@ -538,4 +538,21 @@ func TestFFTStageShortSlicePanics(t *testing.T) {
 			fftStage(c.radix, c.m, c.x, c.tw)
 		}()
 	}
+
+	// opusFFTImpl slices its buffer to nfft before the stages, a reslice that checks
+	// capacity only, so it compares the length first. Downshift 0 runs no fftDownshift
+	// loop, and the kernels and kfBfly2..5 (whose full slice expressions also check
+	// capacity) would both run past the slice, so on every target only that comparison
+	// can panic.
+	st := mode48000_960.mdct.kfft[3]
+	buf := make([]kissFFTCpx, st.nfft)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Errorf("opusFFTImpl(nfft %d, len %d cap %d) did not panic (kernels %v)",
+					st.nfft, st.nfft-1, cap(buf), hasFFTKernels)
+			}
+		}()
+		opusFFTImpl(st, buf[:st.nfft-1], 0)
+	}()
 }
