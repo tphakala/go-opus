@@ -179,7 +179,7 @@ func TestInitialGranuleHostile(t *testing.T) {
 		eos     bool
 		wantErr bool  // Length and the seeks return an error wrapping ErrSeekUnsupported
 		invalid bool  // Length and the seeks return an error that is not ErrSeekUnsupported (RFC 7845 section 4.5 forbids the stream)
-		length  int64 // the Length when it succeeds, or -1 when only a non-negative value is required
+		length  int64 // the Length when it succeeds
 		decoded int64 // samples per channel Read yields
 	}{
 		{
@@ -251,8 +251,32 @@ func TestInitialGranuleHostile(t *testing.T) {
 			name:    "smallest granule on the end page",
 			pages:   []hostilePage{{5, math.MinInt64}},
 			eos:     true,
-			length:  -1,
+			wantErr: true,
 			decoded: allDecoded(5),
+		},
+		{
+			// Read trims nothing: the reader takes the negative position as the
+			// final one and the end trim needs one of zero or more.
+			name:    "negative granule on the end page after a granule-bearing page",
+			pages:   []hostilePage{{3, 3 * pkt}, {2, -5}},
+			eos:     true,
+			wantErr: true,
+			decoded: allDecoded(5),
+		},
+		{
+			name:    "negative granule on a page before an end page without one",
+			pages:   []hostilePage{{3, 3 * pkt}, {2, -5}, {2, granuleNone}},
+			eos:     true,
+			wantErr: true,
+			decoded: allDecoded(7),
+		},
+		{
+			// -1 means no position, so the final one is the first page's.
+			name:    "no granule on the end page after a granule-bearing page",
+			pages:   []hostilePage{{3, 3 * pkt}, {2, granuleNone}},
+			eos:     true,
+			length:  allDecoded(3),
+			decoded: allDecoded(3),
 		},
 		{
 			name:    "smallest granule on the first of two pages",
@@ -284,7 +308,7 @@ func TestInitialGranuleHostile(t *testing.T) {
 					}
 				case err != nil:
 					t.Fatalf("Length: %v", err)
-				case length < 0 || row.length >= 0 && length != row.length:
+				case length != row.length:
 					t.Fatalf("Length = %d, want %d", length, row.length)
 				}
 			}

@@ -1103,6 +1103,85 @@ func checkExactSeek(d *Decoder, data []byte, target, got int64) {
 	}
 }
 
+// TestLengthFinalGranuleOnPageWithoutPacket pins which page gives the final
+// granule position of a stream that ends with an end-of-stream page, when a page
+// on which no packet completes carries a position. One of zero or more there is
+// ignored, as on any page without a packet; one below -1 is taken as the final
+// position, which no length can describe, so Length and the seeks refuse the
+// stream while Read decodes it untrimmed.
+func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
+	pkt := filled(600) // lacing [255 255 90]
+	type rawPage struct {
+		flags headerType
+		gran  int64
+		segs  []byte
+		body  []byte
+	}
+	three := rawPage{gran: 3 * 960, segs: []byte{255, 255, 90, 255, 255, 90, 255, 255, 90}, body: slices.Concat(pkt, pkt, pkt)}
+	rows := []struct {
+		name    string
+		pages   []rawPage
+		length  int64 // samples per channel every path yields, or -1 for ErrSeekUnsupported
+		decoded int64 // samples per channel Read yields
+	}{
+		{
+			name:    "non-negative position on an end page that completes nothing",
+			pages:   []rawPage{three, {flagEOS, 2000, []byte{255}, pkt[:255]}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name: "negative position on a page that completes nothing, before the end page",
+			pages: []rawPage{three, {0, -5, []byte{255}, pkt[:255]},
+				{flagContinued | flagEOS, granuleNone, []byte{255, 90, 255, 255, 90}, slices.Concat(pkt[255:], pkt)}},
+			length:  -1,
+			decoded: 5*960 - 312,
+		},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			p := &pager{t: t, serial: 0x1234, max: maxPageSegments}
+			p.add(testHead(1, 312).marshal(), 0)
+			p.flush(false)
+			p.add(opusTags{vendor: "v"}.marshal(), 0)
+			p.flush(false)
+			for i, pg := range row.pages {
+				if err := writePage(&p.out, pg.flags, pg.gran, p.serial, uint32(2+i), pg.segs, pg.body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stream := p.out.Bytes()
+			if got := int64(len(streamingDecode(t, stream)) / 2); got != row.decoded {
+				t.Fatalf("Read yields %d samples, want %d", got, row.decoded)
+			}
+			d := seekDecoder(t, stream)
+			length, err := d.Length()
+			if row.length < 0 {
+				if !errors.Is(err, ErrSeekUnsupported) {
+					t.Fatalf("Length = %d, %v; want an error wrapping ErrSeekUnsupported", length, err)
+				}
+			} else if err != nil || length != row.length {
+				t.Fatalf("Length = %d, %v; want %d", length, err, row.length)
+			}
+			for _, seek := range []func(int64) (int64, error){d.SeekToSample, d.SeekToSampleExact} {
+				_, err := seek(0)
+				if row.length < 0 {
+					if !errors.Is(err, ErrSeekUnsupported) {
+						t.Fatalf("seek err = %v, want ErrSeekUnsupported", err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("seek: %v", err)
+				}
+				if rest := readAll(t, d); int64(len(rest)/2) != row.length {
+					t.Fatalf("Read after the seek yields %d samples, want %d", len(rest)/2, row.length)
+				}
+			}
+		})
+	}
+}
+
 // TestSeekIgnoresGranuleOnPagesWithoutPacket pins that a page on which no packet
 // completes is never a landing, whatever its granule field says (RFC 7845 section
 // 4 and RFC 3533 require -1 there).
@@ -1307,6 +1386,89 @@ func TestLengthRejectsBadFirstAudioPage(t *testing.T) {
 	d = seekDecoder(t, corrupt)
 	if _, err := d.Length(); err == nil || !strings.Contains(err.Error(), "CRC") {
 		t.Fatalf("Length err = %v, want a CRC error", err)
+	}
+}
+
+// TestLengthWithNothingToMeasure covers streams in which no audio page carries a
+// usable granule position, or no packet completes that the reader returns. The
+// first audio page is checked before anything is measured, so a stream whose pages
+// lack a position gets that page's error, and only a stream in which nothing
+// completes has length 0. Length is called twice, since a rejection is cached.
+func TestLengthWithNothingToMeasure(t *testing.T) {
+	_, pkts := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 48000, 64000)))
+	head, tags := testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal()
+	// Lacing [255 255] then [90]: without its second page the packet never ends.
+	whole := limitStream(t, head, tags, [][]byte{filled(600)}, 2, false)
+	noPacket, _ := withoutPage(t, whole, func(_ *page, before int) bool { return before == 1 })
+	// Lacing [255 255], [90 255], [255 90]: from the third page on, the only packet
+	// that completes is the second one, whose start the cut removed, so the reader
+	// drops it.
+	whole = limitStream(t, head, tags, [][]byte{filled(600), filled(600)}, 2, true)
+	fragmentOnly, _ := croppedAt(t, whole, func(_ *page, before int) bool { return before == 2 })
+
+	rows := []struct {
+		name        string
+		stream      []byte
+		errText     string // Length fails with an error containing it that does not wrap ErrSeekUnsupported
+		unsupported bool   // Length fails with an error wrapping ErrSeekUnsupported
+		decoded     int64  // samples per channel Read yields
+	}{
+		{
+			name:    "no granule position on any page",
+			stream:  hostileStream(t, pkts, []hostilePage{{5, granuleNone}}, 312, false),
+			errText: "no granule position",
+			decoded: 5*960 - 312,
+		},
+		{
+			// The first page passes its check (a negative position is allowed with
+			// the end-of-stream flag) and Read stops there, but no page carries a
+			// position to measure from.
+			name:        "negative position on an end-of-stream first page",
+			stream:      hostileChain(t, pkts, []hostilePage{{3, -5}, {2, granuleNone}}, 312, 0),
+			unsupported: true,
+			decoded:     3*960 - 312,
+		},
+		{name: "no packet completes", stream: noPacket},
+		{name: "only a dropped fragment completes", stream: fragmentOnly},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			if got := int64(len(streamingDecode(t, row.stream)) / 2); got != row.decoded {
+				t.Fatalf("Read yields %d samples, want %d", got, row.decoded)
+			}
+			d := seekDecoder(t, row.stream)
+			check := func(what string, n int64, err error) {
+				t.Helper()
+				switch {
+				case row.unsupported:
+					if !errors.Is(err, ErrSeekUnsupported) {
+						t.Fatalf("%s = %d, %v; want an error wrapping ErrSeekUnsupported", what, n, err)
+					}
+				case row.errText != "":
+					if err == nil || errors.Is(err, ErrSeekUnsupported) || !strings.Contains(err.Error(), row.errText) {
+						t.Fatalf("%s = %d, %v; want a %q error", what, n, err, row.errText)
+					}
+				case err != nil || n != 0:
+					t.Fatalf("%s = %d, %v; want 0", what, n, err)
+				}
+			}
+			for range 2 {
+				n, err := d.Length()
+				check("Length", n, err)
+			}
+			for _, seek := range []struct {
+				name string
+				fn   func(int64) (int64, error)
+			}{{"SeekToSample(0)", d.SeekToSample}, {"SeekToSampleExact(0)", d.SeekToSampleExact}} {
+				n, err := seek.fn(0)
+				check(seek.name, n, err)
+				if err == nil {
+					if rest, err := io.ReadAll(d); err != nil || len(rest) != 0 {
+						t.Fatalf("Read after %s yields %d bytes, %v; want none", seek.name, len(rest), err)
+					}
+				}
+			}
+		})
 	}
 }
 
