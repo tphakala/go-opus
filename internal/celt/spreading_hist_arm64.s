@@ -27,9 +27,9 @@ TEXT ·spreadingHistNEON(SB), NOSPLIT, $0-56
 	MOVD	n+24(FP), R9		// R9 = int16(n) for the scalar tail multiply
 	SXTH	R9, R9
 
-	WORD	$0x4f000411		// movi v17.4s, #0   (acc0)
-	WORD	$0x4f000412		// movi v18.4s, #0   (acc1)
-	WORD	$0x4f000413		// movi v19.4s, #0   (acc2)
+	WORD	$0x4f000411		// movi v17.4s, #0x0 (acc0)
+	WORD	$0x4f000412		// movi v18.4s, #0x0 (acc1)
+	WORD	$0x4f000413		// movi v19.4s, #0x0 (acc2)
 
 	MOVD	$2048, R2
 	WORD	$0x4e040c54		// dup v20.4s, w2    (thr0)
