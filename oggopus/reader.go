@@ -255,8 +255,8 @@ func (cr *containerReader) nextPacket() ([]byte, error) {
 
 // totalSamples reports the playable sample count per channel at 48 kHz derived
 // from the granule accounting (final granule minus the initial granule and the
-// pre-skip). The boolean is false until the EOS page has been read, i.e. until
-// nextPacket has returned io.EOF on a stream that carried an end-of-stream page.
+// pre-skip). The boolean is true as soon as processPage has read the end-of-stream
+// page, before the packets on it are returned, so fill can trim them.
 // A final granule below the initial granule has no meaningful count: the total is
 // negative, which fill reads as no end trim.
 func (cr *containerReader) totalSamples() (int64, bool) {
@@ -347,8 +347,12 @@ func (cr *containerReader) processPage(pg *page) error {
 	// previous page's, so pages between are missing or this one repeats one, and the
 	// bytes that open this page belong to a packet whose start is gone or to the rest
 	// of a packet whose middle is gone. Either way drop the fragment rather than fuse
-	// across the gap. A header packet is left to the header handling, as for skip
-	// below.
+	// across the gap. A repeated page counts as a gap, and the packets that complete
+	// on it are queued again. A header packet is left to the header handling, as for
+	// skip below: it is joined across the gap and its parse decides, so a joined
+	// OpusTags shorter than 61,440 bytes whose lengths no longer fit fails NewDecoder
+	// with a plain error, and one of 61,440 bytes or more is cut to that size and
+	// passes on its magic.
 	if len(cr.partial) > 0 && (pg.flags&flagContinued == 0 || (gap && cr.headers == 0)) {
 		cr.resetPartial()
 	}
