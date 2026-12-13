@@ -40,12 +40,13 @@ type kissFFTState struct {
 	factors    [2 * maxFactors]int16
 	bitrev     []int16
 	twiddles   []kissTwiddleCpx
-	// packedTw holds the strided-to-contiguous twiddle runs the radix-3/5
-	// butterflies consume, indexed by [stage][k] (k selects the j*(k+1)*stride
-	// gather). It is written only during init and read-only thereafter, so
-	// concurrent FFT calls index it without synchronization. Rows for radix-2/4
-	// stages stay nil. See buildPackedTwiddles in kiss_fft.go.
-	packedTw [maxFactors][4][]int16
+	// stageTw holds, per stage, the twiddle table of the FFT stage kernels: the
+	// radix-1 contiguous runs of the strided gathers, laid end to end. It is written
+	// only during init and read-only thereafter, so concurrent FFT calls index it
+	// without synchronization. The rows of the stages without a table (fftTakesTable:
+	// radix 2, and radix 4 with m == 1) stay nil.
+	// See buildStageTwiddles in kiss_fft.go.
+	stageTw [maxFactors][]int16
 }
 
 // mdctLookup mirrors celt/mdct.h mdct_lookup. kfft holds the four decimation

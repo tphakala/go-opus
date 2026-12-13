@@ -11,7 +11,7 @@
 
 A native Go implementation of the [Opus](https://opus-codec.org/) audio codec
 (RFC 6716), built as a pure-Go port of [libopus](https://gitlab.xiph.org/xiph/opus).
-No cgo. The one direct runtime dependency is github.com/tphakala/simd (pure Go plus its own assembly, also cgo-free), which backs the hot pitch, FFT, haar1, band-gain and comb-filter kernels; it pulls golang.org/x/sys (indirect, also cgo-free) for CPU-feature detection.
+No cgo. The one direct runtime dependency is github.com/tphakala/simd (pure Go plus its own assembly, also cgo-free), which backs the hot pitch, haar1, band-gain and comb-filter kernels; it pulls golang.org/x/sys (indirect, also cgo-free) for CPU-feature detection.
 
 It is the Opus member of a family of pure-Go audio libraries that also covers
 [WAV](https://github.com/tphakala/go-wav),
@@ -113,11 +113,12 @@ pipelines need. Quality is that of the fixed-point reference (both libopus build
 are RFC-conformant and perceptually equivalent); go-opus reproduces it exactly.
 Fixed-point is also SIMD-friendly: the integer multiply-accumulate kernels map
 straight onto SSE and NEON, and because integer SIMD is exact, accelerated
-kernels stay bit-exact against the same test suites. The hot pitch, FFT, haar1,
-band-gain and comb-filter kernels are already backed by the cgo-free
-github.com/tphakala/simd library (assembly plus a pure-Go fallback), verified
-against the scalar reference on every build; further Opus-specific kernels are
-planned behind the same scalar function signatures.
+kernels stay bit-exact against the same test suites. The hot pitch, haar1,
+band-gain and comb-filter kernels are backed by the cgo-free
+github.com/tphakala/simd library (assembly plus a pure-Go fallback), and the
+Opus-specific ones (the FFT stages, the spreading histogram, and the PVQ search
+on 32-bit ARM) are hand-written assembly in this module; all are verified
+against the scalar reference on every build.
 
 ## Performance
 
@@ -203,8 +204,8 @@ Four things closed most of it:
   at 11% of the gap, so the remaining long tail is tracked but not urgent.
 
 What remains is the rest of that 72%: the fused, Opus-specific kernels the
-profile ranks next, and several have since landed. The MDCT/FFT radix
-butterflies are vectorized (via the `tphakala/simd` `cint` kernels), and their
+profile ranks next, and several have since landed. The FFT radix
+stages run hand-written AVX2, NEON and ARMv6 kernels in `internal/celt`, and their
 strided twiddle gather is precomputed at plan time rather than looked up through
 a process-global map; the spreading-decision histogram has a hand-written NEON
 and SSE2 kernel; `haar1` runs its in-place Q31 scale through the `simd` `i32`

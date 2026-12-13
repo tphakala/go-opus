@@ -1,20 +1,25 @@
 package celt
 
 import (
+	"encoding/binary"
 	"math/rand/v2"
+	"slices"
 	"testing"
+
+	"github.com/tphakala/simd/cpu"
 
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
-// This file is the fast (no-cgo) bit-exactness oracle for the cint-vectorized
-// FFT butterflies. The reference implementations below (kfBfly{2,3,4,5}Ref and
-// opusFFTImplRef) are VERBATIM copies of the original scalar transliteration of
-// libopus that the differential refc gate (internal/reftest/oracle) already
-// proved byte-identical to the C reference. The production kiss_fft.go now routes
-// through cint; TestFFTCintBitExact asserts the production opusFFTImpl is
-// byte-identical to this frozen scalar reference over every FFT size the codec
-// uses and over adversarial inputs. Reference == C (refc gate) and production ==
+// This file is the fast (no-cgo) bit-exactness oracle for the FFT stages. The
+// reference implementations below (kfBfly{2,3,4,5}Ref and opusFFTImplRef) are
+// VERBATIM copies of the original scalar transliteration of libopus that the
+// differential refc gate (internal/reftest/oracle) already proved byte-identical to
+// the C reference. The production kiss_fft.go runs each stage through its in-tree
+// kernel where the CPU has one (fft_kernels_<arch>.go) and through kfBfly2..5
+// otherwise; TestFFTMatchesFrozenRef and FuzzFFT assert the production opusFFTImpl
+// is byte-identical to this frozen scalar reference over every FFT size the codec
+// uses and over adversarial and fuzzed inputs. Reference == C (refc gate) and production ==
 // reference (this test) transitively proves production == C without cgo.
 
 func kfBfly2Ref(fout []kissFFTCpx, m, N int) {
@@ -283,10 +288,10 @@ func adversarialCpx(nfft int) map[string][]kissFFTCpx {
 	}
 }
 
-// TestFFTCintBitExact is the core oracle: production opusFFTImpl (cint-backed)
-// must be byte-identical to the frozen scalar reference over every FFT size, the
+// TestFFTMatchesFrozenRef is the core oracle: production opusFFTImpl (stage kernels
+// or kfBfly2..5, whichever the CPU selects) must be byte-identical to the frozen scalar reference over every FFT size, the
 // full downshift budget, adversarial vectors, and random full-scale fuzz.
-func TestFFTCintBitExact(t *testing.T) {
+func TestFFTMatchesFrozenRef(t *testing.T) {
 	downshifts := []int{0, 1, 2, 3, 5, 8, 13, 20, 22, 29}
 	for idx := 0; idx < 4; idx++ {
 		st := mode48000_960.mdct.kfft[idx]
@@ -335,7 +340,7 @@ func TestFFTCintBitExact(t *testing.T) {
 
 // TestInverseMDCTCintBitExact drives the full backward MDCT (pre-rotate, FFT,
 // post-rotate, TDAC) through the production path and compares against a run that
-// uses the scalar-reference FFT, so any divergence in the cint FFT surfaces at
+// uses the scalar-reference FFT, so any divergence in the FFT stages surfaces at
 // the MDCT output too. Covers LM 0..3 and adversarial + fuzz inputs.
 func TestInverseMDCTCintBitExact(t *testing.T) {
 	m := &mode48000_960
@@ -463,4 +468,146 @@ func inverseMDCTRef(m *celtMode, in []int32, overlap, shift, n2 int) []int32 {
 		}
 	}
 	return out
+}
+
+// FuzzFFT drives production opusFFTImpl against the frozen opusFFTImplRef. The first
+// byte picks the FFT size, the second the downshift budget, and the rest, read as
+// little-endian int32 and repeated as needed, fills the buffer. It catches a
+// data-dependent wrap or truncation error in a stage kernel that the fixed adversarial
+// and random sets of TestFFTMatchesFrozenRef miss.
+func FuzzFFT(f *testing.F) {
+	f.Add(uint8(0), uint8(0), []byte{0xff, 0xff, 0xff, 0x7f, 0x00, 0x00, 0x00, 0x80})
+	f.Add(uint8(1), uint8(6), []byte{0x01, 0x00, 0x00, 0x80})
+	f.Add(uint8(2), uint8(13), []byte{0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xbf, 0x12, 0x34})
+	f.Add(uint8(3), uint8(29), []byte{0x55, 0xaa, 0x55, 0xaa})
+	f.Fuzz(func(t *testing.T, size, downshift uint8, data []byte) {
+		st := mode48000_960.mdct.kfft[int(size)%4]
+		ds := int(downshift) % 32
+		got := make([]kissFFTCpx, st.nfft)
+		if n := len(data) / 4; n > 0 {
+			v := cpxAsInt32(got)
+			for i := range v {
+				j := 4 * (i % n)
+				v[i] = int32(binary.LittleEndian.Uint32(data[j:]))
+			}
+		}
+		want := slices.Clone(got)
+		opusFFTImpl(st, got, ds)
+		opusFFTImplRef(st, want, ds)
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("nfft %d ds %d: out[%d] got=(%d,%d) want=(%d,%d)",
+					st.nfft, ds, i, got[i].r, got[i].i, want[i].r, want[i].i)
+			}
+		}
+	})
+}
+
+// TestFFTStageOffTableShapes sends stages that no static mode has through fftStage: the
+// kernels must run exactly where their gate says (on ARMv6 for any m, on AVX2 and NEON
+// for the fixed-twiddle radix-4 m = 1 stage and for m a multiple of 4), and where one
+// runs it must match kfBfly3/4/5 on the same input. The production tests only reach m
+// that are multiples of 4, so without this a lost m&3 gate, or an ARMv6 kernel wrong at
+// another m, would go unseen.
+func TestFFTStageOffTableShapes(t *testing.T) {
+	st := mode48000_960.mdct.kfft[0]
+	const fstride = 4 // a twiddle stride inside st.twiddles for every shape below
+	r := rand.New(rand.NewPCG(0x0ff, 0x9e3779b97f4a7c15))
+	for _, s := range []struct{ radix, m int }{
+		{3, 1}, {3, 3}, {3, 5}, {3, 6}, {3, 12}, {4, 1}, {4, 3}, {4, 6}, {4, 12},
+		{5, 1}, {5, 3}, {5, 4}, {5, 6}, {5, 8},
+	} {
+		const blocks = 2
+		mm := s.radix * s.m
+		var tw []int16
+		if fftTakesTable(s.radix, s.m) {
+			for k := 1; k < s.radix; k++ {
+				for j := 0; j < s.m; j++ {
+					c := st.twiddles[j*k*fstride]
+					tw = append(tw, c.r, c.i)
+				}
+			}
+		}
+		got := make([]kissFFTCpx, blocks*mm)
+		fillCpx(got, r)
+		want := slices.Clone(got)
+		ran := fftStage(s.radix, s.m, cpxAsInt32(got), tw)
+		wantRan := hasFFTKernels && (cpu.ARM.ARMv6 || (s.radix == 4 && s.m == 1) || s.m%4 == 0)
+		if ran != wantRan {
+			t.Errorf("radix %d m %d: kernel ran %v, want %v (cpu.Info() = %q)", s.radix, s.m, ran, wantRan, cpu.Info())
+			continue
+		}
+		if !ran {
+			continue
+		}
+		switch s.radix {
+		case 3:
+			kfBfly3(want, fstride, st, s.m, blocks, mm)
+		case 4:
+			kfBfly4(want, fstride, st, s.m, blocks, mm)
+		case 5:
+			kfBfly5(want, fstride, st, s.m, blocks, mm)
+		}
+		for i := range got {
+			if got[i] != want[i] {
+				t.Fatalf("radix %d m %d: out[%d] got=(%d,%d) want=(%d,%d)", s.radix, s.m, i, got[i].r, got[i].i, want[i].r, want[i].i)
+			}
+		}
+	}
+}
+
+// TestFFTStageShortSlicePanics checks that fftStage and opusFFTImpl compare lengths
+// before a kernel runs: a slice one element short of the shape, with spare capacity
+// behind it, must panic on every target. A check that only resliced would pass it, because a reslice
+// checks capacity, and the kernels would then touch memory past the slice.
+func TestFFTStageShortSlicePanics(t *testing.T) {
+	tw := make([]int16, 2*(3-1)*4+2)
+	x := make([]int32, 2*3*4+2)
+	cases := []struct {
+		name  string
+		radix int
+		m     int
+		x     []int32
+		tw    []int16
+	}{
+		{"x short", 3, 4, x[:2*3*4-1], tw[:2*(3-1)*4]},
+		{"x empty", 3, 4, x[:0], tw[:2*(3-1)*4]},
+		{"x partial block", 3, 4, x[:2*3*4+2], tw[:2*(3-1)*4]},
+		{"tw short", 3, 4, x[:2*3*4], tw[:2*(3-1)*4-1]},
+		{"tw long", 3, 4, x[:2*3*4], tw[:2*(3-1)*4+2]},
+		{"4x1 empty", 4, 1, x[:0], nil},
+		{"4x1 partial block", 4, 1, x[:7], nil},
+		{"2x4 partial block", 2, 4, x[:15], nil},
+		{"m negative", 2, -4, x[:16], nil},
+		{"radix 3 m one, no table", 3, 1, x[:6], nil},
+		{"radix 5 m one, no table", 5, 1, x[:10], nil},
+	}
+	for _, c := range cases {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: fftStage(%d, %d, len %d cap %d, len %d) did not panic (kernels %v)",
+						c.name, c.radix, c.m, len(c.x), cap(c.x), len(c.tw), hasFFTKernels)
+				}
+			}()
+			fftStage(c.radix, c.m, c.x, c.tw)
+		}()
+	}
+
+	// opusFFTImpl slices its buffer to nfft before the stages, a reslice that checks
+	// capacity only, so it compares the length first. Downshift 0 runs no fftDownshift
+	// loop, and the kernels and kfBfly2..5 (whose full slice expressions also check
+	// capacity) would both run past the slice, so on every target only that comparison
+	// can panic.
+	st := mode48000_960.mdct.kfft[3]
+	buf := make([]kissFFTCpx, st.nfft)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Errorf("opusFFTImpl(nfft %d, len %d cap %d) did not panic (kernels %v)",
+					st.nfft, st.nfft-1, cap(buf), hasFFTKernels)
+			}
+		}()
+		opusFFTImpl(st, buf[:st.nfft-1], 0)
+	}()
 }

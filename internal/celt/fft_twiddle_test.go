@@ -2,28 +2,18 @@ package celt
 
 import "testing"
 
-// TestPackedTwiddlesPrecomputed independently re-walks the opusFFTImpl fstride/m
-// factorization and, for every radix-3/5 stage, asserts st.packedTw[stage][k] equals
-// the expected strided twiddle gather computed inline here (NOT via the production
-// packTwiddleRun, so an r/i swap or layout bug in that helper is caught too). It also
-// asserts radix-2/4 stages and the unused radix-3 slots stay nil. This is the
-// correctness half of dropping the process-global sync.Map: the init-time precompute
-// must reproduce byte-for-byte what the old lazy gather produced, indexed by the same
-// stage the driver passes back down. The 0-alloc contract is pinned separately by
-// TestFFTCintAllocFree, and the end-to-end bit-exactness by TestFFTCintBitExact.
-func TestPackedTwiddlesPrecomputed(t *testing.T) {
-	// wantRun computes the expected [tr,ti,...] gather inline, independent of the
-	// production packTwiddleRun helper, so this test is a genuine oracle for it.
-	wantRun := func(stride, count int, tw []kissTwiddleCpx) []int16 {
-		p := make([]int16, 2*count)
-		for j := 0; j < count; j++ {
-			c := tw[j*stride]
-			p[2*j] = c.r
-			p[2*j+1] = c.i
-		}
-		return p
-	}
-
+// TestStageTwiddlesPrecomputed independently re-walks the opusFFTImpl fstride/m
+// factorization and, for every stage that takes a table (radix 3 or 5, or radix 4 with
+// m > 1), asserts that st.stageTw[stage] is the radix-1 strided twiddle gathers
+// r*j*fstride (r = 1 to radix-1) laid end to end, computed inline here from the factor
+// table, so an r/i swap, a wrong stride or a stage index off by one in
+// buildStageTwiddles fails. Radix-2 stages and the radix-4 stage with m == 1 take no
+// table and must stay nil. No value may be -32768: the NEON kernels multiply with
+// SQDMULH, which saturates where S_MUL wraps for that twiddle, and nothing scans for it
+// at run time. The kernels and kfBfly3/4/5 read different tables (stageTw and
+// st.twiddles), so this test is what keeps them in step; TestFFTMatchesFrozenRef pins
+// the end-to-end result.
+func TestStageTwiddlesPrecomputed(t *testing.T) {
 	for idx := 0; idx < 4; idx++ {
 		st := mode48000_960.mdct.kfft[idx]
 
@@ -51,44 +41,33 @@ func TestPackedTwiddlesPrecomputed(t *testing.T) {
 			} else {
 				m2 = 1
 			}
+			radix := int(st.factors[2*i])
+			got := st.stageTw[i]
+			if radix == 2 || (radix == 4 && m == 1) {
+				if got != nil {
+					t.Fatalf("idx %d stage %d (radix %d, m %d): want nil, got len %d", idx, i, radix, m, len(got))
+				}
+				m = m2
+				continue
+			}
 			bf := fstride[i] << shift
-			// check asserts packedTw[i][k] equals the inline expected gather.
-			check := func(k, stride int) {
-				got := st.packedTw[i][k]
-				want := wantRun(stride, m, st.twiddles)
-				if len(got) != len(want) {
-					t.Fatalf("idx %d stage %d k %d: len got=%d want=%d", idx, i, k, len(got), len(want))
-				}
-				for j := range want {
-					if got[j] != want[j] {
-						t.Fatalf("idx %d stage %d k %d: run[%d] got=%d want=%d", idx, i, k, j, got[j], want[j])
-					}
+			var want []int16
+			for r := 1; r < radix; r++ {
+				for j := 0; j < m; j++ {
+					c := st.twiddles[j*r*bf]
+					want = append(want, c.r, c.i)
 				}
 			}
-			// nilRun asserts an unused slot stays nil (the radix-2/4 and unused
-			// radix-3 rows must not be populated).
-			nilRun := func(k int) {
-				if st.packedTw[i][k] != nil {
-					t.Fatalf("idx %d stage %d (radix %d) k %d: want nil, got len %d",
-						idx, i, st.factors[2*i], k, len(st.packedTw[i][k]))
-				}
+			if len(got) != len(want) {
+				t.Fatalf("idx %d stage %d (radix %d, m %d): len got=%d want=%d", idx, i, radix, m, len(got), len(want))
 			}
-			switch st.factors[2*i] {
-			case 3:
-				check(0, bf)
-				check(1, 2*bf)
-				nilRun(2)
-				nilRun(3)
-			case 5:
-				check(0, bf)
-				check(1, 2*bf)
-				check(2, 3*bf)
-				check(3, 4*bf)
-			default: // radix 2/4 consume no packed twiddles
-				nilRun(0)
-				nilRun(1)
-				nilRun(2)
-				nilRun(3)
+			for j := range want {
+				if got[j] != want[j] {
+					t.Fatalf("idx %d stage %d (radix %d, m %d): tw[%d] got=%d want=%d", idx, i, radix, m, j, got[j], want[j])
+				}
+				if got[j] == -32768 {
+					t.Fatalf("idx %d stage %d (radix %d, m %d): tw[%d] is -32768, which SQDMULH cannot multiply by", idx, i, radix, m, j)
+				}
 			}
 			m = m2
 		}

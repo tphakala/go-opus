@@ -102,8 +102,9 @@ jobs:
       # arms a per-kernel counter at the exact kernel call site; the Dispatch tests
       # then assert each dispatcher reaches its vector kernel (and, where an in-tree
       # fallback exists, that the fallback shape does not). Runs on both arches;
-      # test-armv6 runs it for the 32-bit ARM kernel. The second run checks that
-      # SIMD_DISABLE=all turns the in-tree spreading histogram kernel off. The
+      # test-armv6 runs it for the 32-bit ARM kernels. The second run checks that
+      # SIMD_DISABLE=all turns the in-tree spreading histogram and FFT stage kernels
+      # off. The
       # dispatch tests expect what simd's CPU flags say, so TestSIMDFallbackForced
       # has to check that the flags are clear. TestSpreadingHistShortSlicePanics runs
       # there too, so the kernel-off path is checked on arm64 as well (forcego runs
@@ -122,8 +123,8 @@ jobs:
           files: coverage.out
           fail_ci_if_error: false
 
-  # Forced pure-Go SIMD fallback (#38). The pitch (i16), haar1/band-gain/comb
-  # (i32), and FFT butterfly (cint) kernels are backed by tphakala/simd, which runs
+  # Forced pure-Go SIMD fallback (#38). The pitch (i16) and haar1/band-gain/comb
+  # (i32) kernels are backed by tphakala/simd, which runs
   # hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts and a pure-Go
   # fallback on the other 64-bit architectures (riscv64, ppc64le, s390x, loong64,
   # wasm). The `test` job therefore only ever exercises the assembly; the Go fallback's
@@ -131,8 +132,9 @@ jobs:
   # library's own suite, not go-opus's differential gate. SIMD_DISABLE=all makes
   # the simd cpu package clear every detected feature at init, so every dispatch
   # falls to the exact Go functions the exotic arches run, letting the existing
-  # differential suites (pitch/haar1/band-gain/comb/FFT-cint) cover the fallback on a
-  # native amd64 runner. -count=1 is mandatory: the outcome depends on an env var
+  # differential suites (pitch/haar1/band-gain/comb) cover the fallback on a
+  # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages) read
+  # the same simd flags, so this leg also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
   # the go test cache does not track, so a cached SIMD result would defeat the
   # leg. TestSIMDFallbackForced asserts the features really were cleared, so a
   # green run that quietly kept running SIMD fails instead of passing hollow.
@@ -193,8 +195,8 @@ jobs:
           fail_ci_if_error: false
 
   # 32-bit ARM. A linux/arm build with GOARM=6 or 7 runs simd's ARMv6 assembly for
-  # most of the kernels behind internal/celt, and the PVQ kernel in that package. No
-  # other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
+  # most of the kernels behind internal/celt, and the PVQ and FFT stage kernels in that
+  # package. No other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
   # loops. qemu's ARM1176 model is the core of the Raspberry Pi 1 and Zero, and it
   # faults on newer instructions. TestARMv6KernelsSelected fails the leg if the assembly
   # is not what runs. oggopus is left out: it has no kernels, is slow under emulation,
@@ -227,13 +229,56 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # The second run checks that SIMD_DISABLE turns the PVQ kernel off. The dispatch
-      # test expects what simd's CPU flag says, so TestSIMDFallbackForced has to check
-      # that the flag is clear.
-      - name: Verify the PVQ dispatch on an emulated ARM1176
+      # The second run checks that SIMD_DISABLE turns the PVQ and FFT stage kernels
+      # off. The dispatch tests expect what simd's CPU flag says, so
+      # TestSIMDFallbackForced has to check that the flag is clear.
+      - name: Verify the in-tree kernel dispatch on an emulated ARM1176
         run: |
           go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/
           SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced' -exec 'qemu-arm -cpu arm1176' ./internal/celt/
+
+  # amd64 CPUs below AVX2. Every CI and dev host has AVX2, so without this job a kernel
+  # reached on a CPU that lacks its feature would only fault on hardware nobody here
+  # owns. Opteron_G5 has AVX, FMA3 and F16C but no AVX2, which catches a gate on AVX or
+  # FMA where AVX2 is needed; qemu64 stripped to SSE2 catches an SSE3 or later
+  # instruction in the SSE2 spreading histogram kernel. qemu does not fault on every
+  # AVX2 encoding (it executes the register-source VBROADCASTSS/SD), so the test binary
+  # is built with -tags dispatchcount: the Dispatch tests then fail if a kernel runs
+  # where simd reports no AVX2. TestX86TierUnderQEMU fails the leg if the model does
+  # not report the features of its tier.
+  test-x86-tiers:
+    name: Test (amd64 ${{ matrix.tier }}, qemu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tier: Opteron_G5
+            model: Opteron_G5
+          - tier: SSE2
+            model: qemu64,-pni,-ssse3,-sse4.1,-sse4.2,-avx,-avx2
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: Build the test binary
+        run: CGO_ENABLED=0 go test -tags dispatchcount -c -o celt.test ./internal/celt
+      - name: Install qemu-user
+        run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - name: Run the kernel tests on the emulated CPU
+        env:
+          MODEL: ${{ matrix.model }}
+          GOOPUS_ASSERT_X86_TIER: ${{ matrix.tier }}
+        run: |
+          timeout -k 30s 10m qemu-x86_64 -cpu "$MODEL" ./celt.test -test.short -test.count=1 \
+            -test.run 'FFT|MDCT|Dispatch|Spreading|Pvq|X86Tier|SIMDFallback'
 
   # Differential round-trip against the pinned libopus oracle (FIXED_POINT +
   # DISABLE_FLOAT_API). The cgo harness compiles the vendored libopus sources
@@ -487,3 +532,5 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzCeltMaxabs16$' -fuzztime=15s ./internal/celt
       - name: Fuzz PVQ position search differential
         run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s ./internal/celt
+      - name: Fuzz FFT stages against the frozen reference
+        run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s ./internal/celt
