@@ -3,6 +3,7 @@ package celt
 import (
 	"math"
 	"math/rand"
+	"runtime"
 	"testing"
 )
 
@@ -116,6 +117,32 @@ func TestSpreadingHistMatchesGeneric(t *testing.T) {
 			if g0 != a0 || g1 != a1 || g2 != a2 {
 				t.Fatalf("N=%d pattern=%d: generic=(%d,%d,%d) kernel=(%d,%d,%d)\n x[:min]=%v",
 					n, pi, g0, g1, g2, a0, a1, a2, xk[:min(n, 8)])
+			}
+		}
+	}
+}
+
+// TestSpreadingHistShortSlicePanics checks that spreadingHist on amd64 and arm64
+// bounds x by len(x), not cap(x), on both paths: an x one element short must panic
+// with and without SIMD_DISABLE, and an exact fit must not. CI also runs it with the
+// kernel off (the forcego leg on amd64, the dispatch step's SIMD_DISABLE run on both
+// arches), where spreadingHistGeneric alone would read the spare capacity. Other
+// GOARCHes have no such check, so it skips there.
+func TestSpreadingHistShortSlicePanics(t *testing.T) {
+	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
+		t.Skip("spreadingHist is spreadingHistGeneric on this GOARCH, which slices x by capacity")
+	}
+	for _, n := range []int{1, 16, 17} {
+		backing := make([]int32, n+4)
+		for _, l := range []int{n - 1, n} {
+			wantPanic := l < n
+			panicked := func() (p bool) {
+				defer func() { p = recover() != nil }()
+				spreadingHist(backing[:l], n)
+				return false
+			}()
+			if panicked != wantPanic {
+				t.Errorf("N=%d len=%d cap=%d kernel=%v: panic=%v, want %v", n, l, cap(backing), hasSpreadingHistAsm, panicked, wantPanic)
 			}
 		}
 	}
