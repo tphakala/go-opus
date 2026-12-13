@@ -206,9 +206,9 @@ func parseOpusTags(b []byte) (opusTags, error) {
 }
 
 // parseCutOpusTags decodes an OpusTags packet that processPage cut at
-// maxHeaderPacketLen. It keeps the vendor string and the comments wholly inside
-// b, ignoring the rest as RFC 7845 section 5.2 permits, so only a bad magic fails
-// it.
+// maxHeaderPacketLen. It keeps whichever of the vendor string and the comments
+// lie wholly inside b, ignoring the rest as RFC 7845 section 5.2 permits, so only
+// a bad magic fails it.
 func parseCutOpusTags(b []byte) (opusTags, error) {
 	if err := checkOpusTagsMagic(b); err != nil {
 		return opusTags{}, err

@@ -209,8 +209,8 @@ func TestContainerHeaderCut(t *testing.T) {
 }
 
 // TestDecoderCutOpusTags pins which OpusTags NewDecoder parses as cut: only one
-// that lost bytes to the 61,440-byte limit, which keeps its vendor and the
-// comments wholly inside the kept bytes. A complete packet of exactly 61,440
+// that lost bytes to the 61,440-byte limit, which keeps whichever of its vendor
+// and comments lie wholly inside the kept bytes. A complete packet of exactly 61,440
 // bytes is parsed strictly, and neither a cut OpusHead nor a dropped cut fragment
 // makes the OpusTags after it count as cut.
 func TestDecoderCutOpusTags(t *testing.T) {

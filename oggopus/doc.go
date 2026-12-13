@@ -12,8 +12,8 @@
 // packet over the limit described for ErrPacketTooLarge fails with that error.
 // OpusHead and OpusTags are cut instead: each keeps its first 61,440 bytes and
 // the rest is read and dropped, so a stream with large tags still decodes (a cut
-// OpusTags keeps its vendor string and the comments that lie wholly within its
-// first 61,440 bytes; see Decoder.Tags). A header packet that spans more than
+// OpusTags keeps whichever of its vendor string and comments lie wholly within
+// its first 61,440 bytes; see Decoder.Vendor and Decoder.Tags). A header packet that spans more than
 // 32 MiB fails NewDecoder and Reset with ErrPacketTooLarge, so a header that
 // never ends is not read forever. The ceiling on one-shot decoded output,
 // ErrDecodeLimit, is separate.

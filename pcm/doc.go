@@ -33,7 +33,8 @@
 // (OutputSampleRate); label the decoded PCM with Info().OutputSampleRate, never
 // with Info().InputSampleRate, which is the informational original source rate
 // recorded in OpusHead. Vendor and Tags return the stream's OpusTags vendor
-// string and comments.
+// string and comments (of an OpusTags over 61,440 bytes, only those wholly
+// within its first 61,440 bytes).
 //
 // When the source is an io.ReadSeeker, Decoder.Length reports the exact number of
 // per-channel samples a well-formed stream decodes to (oggopus.Decoder.Length

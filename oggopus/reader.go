@@ -157,8 +157,9 @@ const minPacketBuf = 8 << 10
 // packets, leaving the reader positioned at the first audio packet. A first
 // packet without the OpusHead magic returns an error wrapping ErrNotOpus. A header
 // packet spanning more than maxHeaderSpan bytes returns an error wrapping
-// ErrPacketTooLarge. An OpusTags cut at maxHeaderPacketLen keeps its vendor and
-// the comments wholly inside the kept bytes, and fails only on a bad magic.
+// ErrPacketTooLarge. An OpusTags cut at maxHeaderPacketLen keeps whichever of its
+// vendor and comments lie wholly inside the kept bytes, and fails only on a bad
+// magic.
 //
 // br is the buffered source. The reader's buffers are sized here for the largest
 // page, the most packets a page can complete and minPacketBuf bytes of carried

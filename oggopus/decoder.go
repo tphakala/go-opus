@@ -59,7 +59,9 @@ type Tag struct {
 // is shaped like go-flac's pcm.Decoder.
 //
 // NewDecoder parses and validates the headers, Info reports the stream
-// parameters, and Vendor and Tags return the OpusTags vendor string and comments.
+// parameters, and Vendor and Tags return the OpusTags vendor string and comments
+// (of an OpusTags over 61,440 bytes, only those wholly within its first 61,440
+// bytes).
 // The packet->PCM conversion goes through the codec seam (codec.go), which wraps
 // the public opus.Decoder. Output is always 48 kHz, the rate RFC 7845
 // defines the pre-skip and every granule position at, whatever OpusHead's
