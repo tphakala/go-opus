@@ -22,8 +22,9 @@ const (
 // independent so the result is bit-identical to the scalar reference. The counts
 // are order-independent (no cross-position dependency beyond the three sums), so
 // this is safe to reassociate and to vectorize. It is dispatched per architecture
-// (spreading_hist_{arm64,amd64,noasm}.go); this file holds the shared constants
-// and the pure-Go reference.
+// (spreading_hist_{arm64,amd64,noasm}.go); on arm64 and amd64 the kernel also
+// depends on simd's CPU flags, so SIMD_DISABLE=all selects this reference. This
+// file holds the shared constants and the pure-Go reference.
 //
 // spreadingHistGeneric is bit-exact against C spreading_decision through
 // TestSpreadingDecisionMatchesC, and is the oracle the SIMD kernels are checked

@@ -36,11 +36,6 @@ func runHaar1Pair(t *testing.T, src []int32, N0, stride int) {
 func TestHaar1SIMDMatchesScalar(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	strides := []int{-1, 0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 30}
-	// Both sides of the butterfly dispatch boundary must stay in the matrix, or a
-	// future threshold change would silently leave one branch untested.
-	if !slices.Contains(strides, minHaar1ButterflyStride) || !slices.Contains(strides, minHaar1ButterflyStride-1) {
-		t.Fatalf("stride matrix must straddle minHaar1ButterflyStride=%d", minHaar1ButterflyStride)
-	}
 	n0s := []int{0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 30, 32, 64, 120, 176, 240}
 	for _, stride := range strides {
 		for _, N0 := range n0s {
@@ -57,7 +52,7 @@ func TestHaar1SIMDMatchesScalar(t *testing.T) {
 func TestHaar1SIMDExtremes(t *testing.T) {
 	edges := []int32{math.MinInt32, math.MinInt32 + 1, -1, 0, 1, math.MaxInt32 - 1, math.MaxInt32}
 	cases := []struct{ N0, stride int }{
-		{2, 1}, {4, 1}, {4, 2}, {8, 2}, {16, 4}, {64, 8}, {32, 16},
+		{2, 1}, {4, 1}, {4, 2}, {8, 2}, {16, 4}, {64, 8},
 	}
 	for _, c := range cases {
 		n := haar1TouchLen(c.N0, c.stride) + 4
@@ -65,6 +60,51 @@ func TestHaar1SIMDExtremes(t *testing.T) {
 		runHaar1Pair(t, edgeFill(edges, n), c.N0, c.stride)
 		// Alternating min/max to stress sum/difference overflow.
 		runHaar1Pair(t, altMinMax(n), c.N0, c.stride)
+	}
+}
+
+// TestHaar1ShortSlicePanics checks that haar1 and haar1Generic bound the touched
+// region by len(X), not cap(X): an X one element short must panic before writing
+// anything, and an exact fit must not panic or write into spare capacity. Each
+// stride takes its own loop in haar1, and the odd N0 makes the bound
+// (N0>>1)*stride*2 differ from N0*stride. The sentinel is nonzero, so any write of
+// the transform changes it.
+func TestHaar1ShortSlicePanics(t *testing.T) {
+	const N0, sentinel = 17, 1 << 20
+	fns := []struct {
+		name string
+		fn   func([]int32, int, int)
+	}{{"haar1", haar1}, {"haar1Generic", haar1Generic}}
+	for _, f := range fns {
+		for _, stride := range []int{1, 2, 4, 8} {
+			need := haar1TouchLen(N0, stride)
+			backing := make([]int32, need+8)
+			for _, n := range []int{need - 1, need} {
+				wantPanic := n < need
+				for i := range backing {
+					backing[i] = sentinel
+				}
+				panicked := func() (p bool) {
+					defer func() { p = recover() != nil }()
+					f.fn(backing[:n], N0, stride)
+					return false
+				}()
+				if panicked != wantPanic {
+					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, n, cap(backing), panicked, wantPanic)
+				}
+				// A panic must come before any write; an exact fit writes only X.
+				untouched := n
+				if wantPanic {
+					untouched = 0
+				}
+				for i := untouched; i < len(backing); i++ {
+					if backing[i] != sentinel {
+						t.Errorf("%s stride=%d len=%d: backing[%d] written (%d)", f.name, stride, n, i, backing[i])
+						break
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -86,10 +126,9 @@ func FuzzHaar1(f *testing.F) {
 
 func BenchmarkHaar1(b *testing.B) {
 	// Representative (N0, stride) pairs from quant_all_bands haar1(X, N>>k, 1<<k)
-	// and the TF analysis: stride grows and comb count shrinks as k rises. Strides 16
-	// and 32 do not occur there; they time the i32.Butterfly path.
+	// and the TF analysis: stride grows and comb count shrinks as k rises.
 	cases := []struct{ N0, stride int }{
-		{960, 1}, {480, 2}, {240, 4}, {120, 8}, {64, 16}, {32, 32},
+		{960, 1}, {480, 2}, {240, 4}, {120, 8},
 		{176, 1}, {176, 2}, {88, 4},
 		// touch = 100 is not a multiple of the 8-wide SIMD width, so this shape
 		// times the ScaleQ31 scalar remainder that the divisible-by-8 shapes skip.

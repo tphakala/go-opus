@@ -144,7 +144,6 @@ var combTestLengths = []int{0, 1, 2, 3, 7, 8, 9, 13, 15, 16, 17, 31, 32, 33, 63,
 // not that the vector path ran. One period and one length at or above the gate
 // already imply a cell with T-2 >= minCombBlock and N >= minCombBlock, so the two
 // straddle checks are sufficient and a separate reaches-the-vector check is redundant.
-// Modelled on the straddle check in haar1_simd_test.go.
 func assertStraddlesCombGate(t *testing.T, periods, lengths []int) {
 	t.Helper()
 	var periodBelow, periodAtOrAbove, lengthBelow, lengthAtOrAbove bool

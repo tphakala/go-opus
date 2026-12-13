@@ -34,7 +34,7 @@ func haar1Generic(X []int32, N0, stride int) {
 	if stride <= 0 || m <= 0 {
 		return
 	}
-	rest := X[:m*stride*2]
+	rest := X[: m*stride*2 : len(X)]
 	for len(rest) >= 2*stride {
 		evens := rest[:stride]
 		odds := rest[stride:][:stride]

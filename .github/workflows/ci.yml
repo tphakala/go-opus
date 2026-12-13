@@ -99,12 +99,19 @@ jobs:
       # The SIMD differential suites diff each dispatcher against a scalar reference
       # that is also the dispatcher's fallback, so a green suite cannot tell a working
       # vector kernel from one that never ran (issue #72). The dispatchcount build
-      # arms a per-kernel counter at the exact library call site; the Dispatch tests
+      # arms a per-kernel counter at the exact kernel call site; the Dispatch tests
       # then assert each dispatcher reaches its vector kernel (and, where an in-tree
       # fallback exists, that the fallback shape does not). Runs on both arches;
-      # test-armv6 runs it for the 32-bit ARM kernel.
+      # test-armv6 runs it for the 32-bit ARM kernel. The second run checks that
+      # SIMD_DISABLE=all turns the in-tree spreading histogram kernel off. The
+      # dispatch tests expect what simd's CPU flags say, so TestSIMDFallbackForced
+      # has to check that the flags are clear. TestSpreadingHistShortSlicePanics runs
+      # there too, so the kernel-off path is checked on arm64 as well (forcego runs
+      # on amd64 only).
       - name: Verify the SIMD dispatchers reach their vector kernels
-        run: go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/
+        run: |
+          go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/
+          SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced|SpreadingHistShortSlicePanics' ./internal/celt/
       # Coverage is informational (codecov, fail_ci_if_error: false), never a gate.
       # Only the amd64 leg sets `cover`, so it is the only leg of this job with a
       # coverage.out to upload; the arm leg skips this step.

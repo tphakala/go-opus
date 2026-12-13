@@ -18,17 +18,17 @@ import (
 // in-tree fallback BRANCH, and the two classes are deliberately not claimed to be
 // equivalent:
 //
-//   - comb and haar1 route to the vector kernel only past a real branch (comb: the
-//     block width and N reach minCombBlock; haar1: stride reaches
-//     minHaar1ButterflyStride). The counter sits on the vector side of that branch,
-//     so a threshold retune that silently demoted every call into the scalar
-//     fallback drops the count to zero and turns the test red. These tests drive
-//     both a shape above the branch (counter MUST move) and one below it (counter
-//     must NOT move), so the counter is proven to track the branch, not merely the
-//     call. This is the case issue #72 was filed for and it is fully closed here.
-//     The PVQ position search branches on the CPU instead of on a shape: its counter
-//     must move once per pulse when simd reports the ARMv6 kernels, and never on any
-//     other CPU or with SIMD_DISABLE=all.
+//   - comb routes to the vector kernel only past a real shape branch (the block
+//     width and N reach minCombBlock). The counter sits on the vector side of that
+//     branch, so a threshold retune that silently demoted every call into the scalar
+//     fallback drops the count to zero and turns the test red. The test drives both
+//     a shape above the branch (counter MUST move) and one below it (counter must
+//     NOT move), so the counter is proven to track the branch, not merely the call.
+//     This is the case issue #72 was filed for and it is fully closed here.
+//     The in-tree kernels branch on the CPU instead of on a shape: the PVQ counter
+//     must move once per pulse when simd reports the ARMv6 kernels, and the spreading
+//     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
+//     arm64; neither moves on any other CPU or with SIMD_DISABLE=all.
 //
 //   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
 //     fallback: they delegate to the library unconditionally (past an empty-input
@@ -69,26 +69,6 @@ func TestCombDispatchObserved(t *testing.T) {
 	combFilterConst(fout, fxb, fbuf, fxb, fbT, fbN, g10, g11, g12)
 	if combDispatches.Load() != mid {
 		t.Fatalf("comb fallback shape T=%d N=%d wrongly counted as a vector dispatch", fbT, fbN)
-	}
-}
-
-func TestHaar1DispatchObserved(t *testing.T) {
-	// stride >= minHaar1ButterflyStride routes through haar1WideButterfly.
-	const wideStride, wideN0 = minHaar1ButterflyStride, 64
-	wide := randI32(1, haar1TouchLen(wideN0, wideStride)+8)
-	before := haar1Dispatches.Load()
-	haar1(wide, wideN0, wideStride)
-	if haar1Dispatches.Load() == before {
-		t.Fatalf("haar1 wide butterfly not observed for N0=%d stride=%d", wideN0, wideStride)
-	}
-
-	// A narrow stride keeps the inlined scalar butterfly: counter must not move.
-	const narrowStride, narrowN0 = minHaar1ButterflyStride - 1, 64
-	narrow := randI32(2, haar1TouchLen(narrowN0, narrowStride)+8)
-	mid := haar1Dispatches.Load()
-	haar1(narrow, narrowN0, narrowStride)
-	if haar1Dispatches.Load() != mid {
-		t.Fatalf("haar1 narrow stride=%d wrongly counted as a wide-butterfly dispatch", narrowStride)
 	}
 }
 
@@ -191,5 +171,24 @@ func TestPvqArgmaxDispatchObserved(t *testing.T) {
 	opPvqSearch(X, make([]int32, N), K, N, &scratch{})
 	if got := pvqArgmaxDispatches.Load() - before; got != want {
 		t.Fatalf("pvqArgmaxAsm ran for %d of %d pulses, want %d (cpu.Info() = %q)", got, K, want, cpu.Info())
+	}
+}
+
+// TestSpreadingHistDispatchObserved checks that the spreading histogram kernel runs once
+// per call where simd reports SSE2 (amd64) or NEON (arm64), and never on other GOARCHes or
+// with SIMD_DISABLE=all. cpu.X86 is filled only on amd64 and cpu.ARM64 only on arm64,
+// exactly the two GOARCHes with a kernel. The expected count comes from simd's flags, not
+// from hasSpreadingHistAsm, so a flag that is stuck, or that ignores SIMD_DISABLE, fails.
+// TestSIMDFallbackForced checks that SIMD_DISABLE=all clears the flags.
+func TestSpreadingHistDispatchObserved(t *testing.T) {
+	want := uint64(0)
+	if cpu.X86.SSE2 || cpu.ARM64.NEON {
+		want = 1
+	}
+	x := make([]int32, 16)
+	before := spreadingHistDispatches.Load()
+	spreadingHist(x, len(x))
+	if got := spreadingHistDispatches.Load() - before; got != want {
+		t.Fatalf("spreading histogram kernel ran %d times, want %d (cpu.Info() = %q)", got, want, cpu.Info())
 	}
 }

@@ -207,8 +207,8 @@ profile ranks next, and several have since landed. The MDCT/FFT radix
 butterflies are vectorized (via the `tphakala/simd` `cint` kernels), and their
 strided twiddle gather is precomputed at plan time rather than looked up through
 a process-global map; the spreading-decision histogram has a hand-written NEON
-and SSE2 kernel; `haar1` runs through the `simd` `i32` kernels (an in-place Q31
-scale plus a wide-stride butterfly); the band-gain requant on both paths
+and SSE2 kernel; `haar1` runs its in-place Q31 scale through the `simd` `i32`
+`ScaleQ31` kernel; the band-gain requant on both paths
 (`normaliseBands` and `denormaliseBands`) goes through the `i32` `GainQ31`
 kernel; and the post-filter comb (`combFilterConst`) runs through the `i32`
 `FIRSymValidQ15` kernel above a tuned block-size threshold, with the scalar

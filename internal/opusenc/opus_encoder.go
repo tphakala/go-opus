@@ -376,9 +376,9 @@ func (st *Encoder) SetBandwidth(v int) error {
 	return nil
 }
 
-// SetDTX is OPUS_SET_DTX (:2916). DTX itself is deferred; the field is carried so
-// the configuration round-trips and so the deferral is explicit rather than
-// silent.
+// SetDTX is OPUS_SET_DTX (:2916). It sets st->use_dtx, which enables the DTX
+// decision in encodeFrameNative (:2564-2576); in this config DTX fires only on
+// exact digital silence (see dtx.go).
 func (st *Encoder) SetDTX(v int) error {
 	if v < 0 || v > 1 {
 		return ErrBadArg

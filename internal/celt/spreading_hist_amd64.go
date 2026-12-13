@@ -2,6 +2,8 @@
 
 package celt
 
+import "github.com/tphakala/simd/cpu"
+
 // spreadingHistSSE2 is the hand-written SSE2 kernel (spreading_hist_amd64.s),
 // processing 4 int32 lanes per iteration with a scalar tail. On Intel the pure-Go
 // restructure does not help (the original inline is already optimal there), so
@@ -15,10 +17,17 @@ package celt
 //go:noescape
 func spreadingHistSSE2(x []int32, n int) (t0, t1, t2 int)
 
+// hasSpreadingHistAsm selects spreadingHistSSE2; simd clears it under SIMD_DISABLE=all.
+var hasSpreadingHistAsm = cpu.X86.SSE2
+
 func spreadingHist(x []int32, N int) (t0, t1, t2 int) {
 	if N <= 0 {
 		return 0, 0, 0
 	}
-	_ = x[N-1] // bounds-check the extent the kernel reads before it runs
+	_ = x[N-1] // checked on both paths, so SIMD_DISABLE cannot turn a short x into a read past len
+	if !hasSpreadingHistAsm {
+		return spreadingHistGeneric(x, N)
+	}
+	observeSpreadingHistDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
 	return spreadingHistSSE2(x, N)
 }
