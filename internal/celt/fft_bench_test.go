@@ -36,7 +36,7 @@ func BenchmarkFFTImpl120(b *testing.B) { benchFFTImpl(b, 2, 6) }
 func BenchmarkFFTImpl60(b *testing.B)  { benchFFTImpl(b, 3, 6) }
 
 // benchFFTImplRef is the scalar-reference counterpart of benchFFTImpl, used to
-// benchstat the cint production path against the frozen scalar path in the same
+// benchstat the production path against the frozen scalar path in the same
 // binary under identical conditions.
 func benchFFTImplRef(b *testing.B, idx, downshift int) {
 	b.Helper()
@@ -57,84 +57,61 @@ func BenchmarkFFTImplRef240(b *testing.B) { benchFFTImplRef(b, 1, 6) }
 func BenchmarkFFTImplRef120(b *testing.B) { benchFFTImplRef(b, 2, 6) }
 func BenchmarkFFTImplRef60(b *testing.B)  { benchFFTImplRef(b, 3, 6) }
 
-// benchBfly3 isolates the radix-3 butterfly (cint or scalar) on a fixed buffer,
-// reset each iteration. params match a real stage: idx picks (m, N, mm, fstride).
-func benchBfly3(b *testing.B, useCint bool, fstride, m, N, mm int) {
+// benchStage isolates the stage of the given radix in FFT size idx, through its kernel
+// (fftStage on the stageTw run) or through the C-shaped kfBfly3/kfBfly5, on a buffer
+// of exactly nfft values reset each iteration.
+func benchStage(b *testing.B, idx, radix int, kernel bool) {
 	b.Helper()
-	st := mode48000_960.mdct.kfft[0]
-	n := N*mm + 3*m
+	st := mode48000_960.mdct.kfft[idx]
+	shift := max(st.shift, 0)
+	fstride := 1
+	i := 0
+	for int(st.factors[2*i]) != radix {
+		fstride *= int(st.factors[2*i])
+		i++
+	}
+	m := int(st.factors[2*i+1])
+	mm := radix * m
 	r := rand.New(rand.NewPCG(0x777, 0x9e3779b97f4a7c15))
-	golden := make([]kissFFTCpx, n)
+	golden := make([]kissFFTCpx, st.nfft)
 	fillCpx(golden, r)
-	buf := make([]kissFFTCpx, n)
-	// The cint core takes its twiddle runs as inputs; build them once for the
-	// benched (fstride,m) the same way buildPackedTwiddles would for a real stage.
-	tw1p := packTwiddleRun(st.twiddles, fstride, m)
-	tw2p := packTwiddleRun(st.twiddles, 2*fstride, m)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	buf := make([]kissFFTCpx, st.nfft)
+	x := cpxAsInt32(buf)
+	if kernel && !fftStage(radix, m, x, st.stageTw[i]) {
+		b.Skip("no FFT stage kernel on this CPU or build")
+	}
+	for b.Loop() {
 		copy(buf, golden)
-		if useCint {
-			kfBfly3Cint(buf, m, N, mm, tw1p, tw2p)
-		} else {
-			kfBfly3Scalar(buf, fstride, st, m, N, mm)
+		switch {
+		case kernel:
+			fftStage(radix, m, x, st.stageTw[i])
+		case radix == 3:
+			kfBfly3(buf, fstride<<shift, st, m, fstride, mm)
+		default:
+			kfBfly5(buf, fstride<<shift, st, m, fstride, mm)
 		}
 	}
 }
 
-// idx0 radix-3 stage: fstride=5, m=32, N=5, mm=96 (large run).
-func BenchmarkBfly3_m32_cint(b *testing.B) { benchBfly3(b, true, 5, 32, 5, 96) }
-func BenchmarkBfly3_m32_ref(b *testing.B)  { benchBfly3(b, false, 5, 32, 5, 96) }
+// Radix 3 runs with m = 32, 16, 8 and 4 for nfft 480, 240, 120 and 60.
+func BenchmarkBfly3_m32_kernel(b *testing.B) { benchStage(b, 0, 3, true) }
+func BenchmarkBfly3_m32_ref(b *testing.B)    { benchStage(b, 0, 3, false) }
+func BenchmarkBfly3_m16_kernel(b *testing.B) { benchStage(b, 1, 3, true) }
+func BenchmarkBfly3_m16_ref(b *testing.B)    { benchStage(b, 1, 3, false) }
+func BenchmarkBfly3_m8_kernel(b *testing.B)  { benchStage(b, 2, 3, true) }
+func BenchmarkBfly3_m8_ref(b *testing.B)     { benchStage(b, 2, 3, false) }
+func BenchmarkBfly3_m4_kernel(b *testing.B)  { benchStage(b, 3, 3, true) }
+func BenchmarkBfly3_m4_ref(b *testing.B)     { benchStage(b, 3, 3, false) }
 
-// idx1 radix-3 stage: fstride=5<<1=10, m=16, N=5, mm=48.
-func BenchmarkBfly3_m16_cint(b *testing.B) { benchBfly3(b, true, 10, 16, 5, 48) }
-func BenchmarkBfly3_m16_ref(b *testing.B)  { benchBfly3(b, false, 10, 16, 5, 48) }
-
-// idx2 radix-3 stage: fstride=5<<2=20, m=8, N=5, mm=24.
-func BenchmarkBfly3_m8_cint(b *testing.B) { benchBfly3(b, true, 20, 8, 5, 24) }
-func BenchmarkBfly3_m8_ref(b *testing.B)  { benchBfly3(b, false, 20, 8, 5, 24) }
-
-// idx3 radix-3 stage: fstride=5<<3=40, m=4, N=5, mm=12 (small run).
-func BenchmarkBfly3_m4_cint(b *testing.B) { benchBfly3(b, true, 40, 4, 5, 12) }
-func BenchmarkBfly3_m4_ref(b *testing.B)  { benchBfly3(b, false, 40, 4, 5, 12) }
-
-// benchBfly5 isolates the radix-5 butterfly (cint or scalar). All real radix-5
-// stages have N=1, mm=1; the run length is m and the twiddle stride is fstride.
-func benchBfly5(b *testing.B, useCint bool, fstride, m int) {
-	b.Helper()
-	st := mode48000_960.mdct.kfft[0]
-	n := 5 * m
-	r := rand.New(rand.NewPCG(0x999, 0x9e3779b97f4a7c15))
-	golden := make([]kissFFTCpx, n)
-	fillCpx(golden, r)
-	buf := make([]kissFFTCpx, n)
-	// The cint core takes its four twiddle runs as inputs; build them once for the
-	// benched (fstride,m) the same way buildPackedTwiddles would for a real stage.
-	tw1p := packTwiddleRun(st.twiddles, fstride, m)
-	tw2p := packTwiddleRun(st.twiddles, 2*fstride, m)
-	tw3p := packTwiddleRun(st.twiddles, 3*fstride, m)
-	tw4p := packTwiddleRun(st.twiddles, 4*fstride, m)
-	// Call the cores directly so each arm measures the intended path regardless
-	// of the production m-gate.
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		copy(buf, golden)
-		if useCint {
-			kfBfly5Cint(buf, m, 1, 1, tw1p, tw2p, tw3p, tw4p)
-		} else {
-			kfBfly5Scalar(buf, fstride, st, m, 1, 1)
-		}
-	}
-}
-
-func BenchmarkBfly5_m96_cint(b *testing.B) { benchBfly5(b, true, 1, 96) }
-func BenchmarkBfly5_m96_ref(b *testing.B)  { benchBfly5(b, false, 1, 96) }
-func BenchmarkBfly5_m48_cint(b *testing.B) { benchBfly5(b, true, 2, 48) }
-func BenchmarkBfly5_m48_ref(b *testing.B)  { benchBfly5(b, false, 2, 48) }
-func BenchmarkBfly5_m24_cint(b *testing.B) { benchBfly5(b, true, 4, 24) }
-func BenchmarkBfly5_m24_ref(b *testing.B)  { benchBfly5(b, false, 4, 24) }
-func BenchmarkBfly5_m12_cint(b *testing.B) { benchBfly5(b, true, 8, 12) }
-func BenchmarkBfly5_m12_ref(b *testing.B)  { benchBfly5(b, false, 8, 12) }
+// Radix 5 runs with m = 96, 48, 24 and 12 for nfft 480, 240, 120 and 60.
+func BenchmarkBfly5_m96_kernel(b *testing.B) { benchStage(b, 0, 5, true) }
+func BenchmarkBfly5_m96_ref(b *testing.B)    { benchStage(b, 0, 5, false) }
+func BenchmarkBfly5_m48_kernel(b *testing.B) { benchStage(b, 1, 5, true) }
+func BenchmarkBfly5_m48_ref(b *testing.B)    { benchStage(b, 1, 5, false) }
+func BenchmarkBfly5_m24_kernel(b *testing.B) { benchStage(b, 2, 5, true) }
+func BenchmarkBfly5_m24_ref(b *testing.B)    { benchStage(b, 2, 5, false) }
+func BenchmarkBfly5_m12_kernel(b *testing.B) { benchStage(b, 3, 5, true) }
+func BenchmarkBfly5_m12_ref(b *testing.B)    { benchStage(b, 3, 5, false) }
 
 // benchInverseMDCT runs the full backward MDCT hot path (pre-rotate, FFT,
 // post-rotate, TDAC) for the given LM.
@@ -164,13 +141,11 @@ func BenchmarkInverseMDCT_LM2(b *testing.B) { benchInverseMDCT(b, 2) }
 func BenchmarkInverseMDCT_LM1(b *testing.B) { benchInverseMDCT(b, 1) }
 func BenchmarkInverseMDCT_LM0(b *testing.B) { benchInverseMDCT(b, 0) }
 
-// TestFFTCintAllocFree pins the cint FFT hot path at zero allocations per call.
-// The path is perf-motivated (stack-allocated scratch plus twiddle runs precomputed
-// once at init), so a regression that escaped the scratch to the heap, or that
-// re-packed twiddles on the hot path, would otherwise pass the bit-exact oracle
-// silently. Runs all four FFT sizes so both the cint and below-crossover scalar
-// dispatches are covered.
-func TestFFTCintAllocFree(t *testing.T) {
+// TestFFTAllocFree pins the FFT hot path at zero allocations per call over all four
+// sizes, whichever of the stage kernels and kfBfly2..5 the CPU selects. A missing
+// //go:noescape on a kernel declaration, or a twiddle run built on the hot path
+// instead of once at init, would otherwise pass the bit-exact oracle silently.
+func TestFFTAllocFree(t *testing.T) {
 	for idx := 0; idx < 4; idx++ {
 		st := mode48000_960.mdct.kfft[idx]
 		r := rand.New(rand.NewPCG(0x1234+uint64(idx), 0x9e3779b97f4a7c15))

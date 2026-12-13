@@ -4,6 +4,7 @@ package celt
 
 import (
 	"math"
+	"sync/atomic"
 	"testing"
 
 	"github.com/tphakala/simd/cpu"
@@ -28,7 +29,9 @@ import (
 //     The in-tree kernels branch on the CPU instead of on a shape: the PVQ counter
 //     must move once per pulse when simd reports the ARMv6 kernels, and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
-//     arm64; neither moves on any other CPU or with SIMD_DISABLE=all.
+//     arm64, and each FFT stage counter once per stage of its kind when simd reports
+//     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
+//     any other CPU or with SIMD_DISABLE=all.
 //
 //   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
 //     fallback: they delegate to the library unconditionally (past an empty-input
@@ -190,5 +193,57 @@ func TestSpreadingHistDispatchObserved(t *testing.T) {
 	spreadingHist(x, len(x))
 	if got := spreadingHistDispatches.Load() - before; got != want {
 		t.Fatalf("spreading histogram kernel ran %d times, want %d (cpu.Info() = %q)", got, want, cpu.Info())
+	}
+}
+
+// TestFFTStageDispatchObserved checks that every stage of every FFT size runs its kernel
+// where simd reports AVX2 (amd64), NEON (arm64) or the ARMv6 kernels (32-bit ARM), and
+// that no stage does on other targets or with SIMD_DISABLE=all. cpu.X86, cpu.ARM64 and
+// cpu.ARM are each filled only on the GOARCH that has these kernels. The expected counts
+// come from simd's flags and the static factor tables, not from hasFFTKernels, so a flag
+// that is stuck or ignores SIMD_DISABLE fails, and so does a stage the shape switch
+// stops sending to its kernel.
+func TestFFTStageDispatchObserved(t *testing.T) {
+	kernels := cpu.X86.AVX2 || cpu.ARM64.NEON || cpu.ARM.ARMv6
+	counters := []struct {
+		name string
+		c    *atomic.Uint64
+	}{
+		{"4x1", &fftBfly4x1Dispatches},
+		{"2x4", &fftBfly2x4Dispatches},
+		{"3", &fftBfly3Dispatches},
+		{"4", &fftBfly4Dispatches},
+		{"5", &fftBfly5Dispatches},
+	}
+	for idx := 0; idx < 4; idx++ {
+		st := mode48000_960.mdct.kfft[idx]
+		want := make(map[string]uint64)
+		if kernels {
+			for i := 0; i < maxFactors && st.factors[2*i] != 0; i++ {
+				radix, m := st.factors[2*i], st.factors[2*i+1]
+				switch {
+				case radix == 4 && m == 1:
+					want["4x1"]++
+				case radix == 2:
+					want["2x4"]++
+				case radix == 3:
+					want["3"]++
+				case radix == 4:
+					want["4"]++
+				case radix == 5:
+					want["5"]++
+				}
+			}
+		}
+		before := make([]uint64, len(counters))
+		for i, c := range counters {
+			before[i] = c.c.Load()
+		}
+		opusFFTImpl(st, make([]kissFFTCpx, st.nfft), 0)
+		for i, c := range counters {
+			if got := c.c.Load() - before[i]; got != want[c.name] {
+				t.Errorf("nfft %d: stage kernel %s ran %d times, want %d (cpu.Info() = %q)", st.nfft, c.name, got, want[c.name], cpu.Info())
+			}
+		}
 	}
 }

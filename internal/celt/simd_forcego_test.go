@@ -9,13 +9,13 @@ import (
 
 // Forced-fallback guard for the simd Go path (#38).
 //
-// The pitch (i16), haar1/band-gain/comb (i32), and FFT butterfly (cint) kernels
-// are backed by github.com/tphakala/simd, which selects NEON/SSE2/AVX2 assembly at
-// compile time on arm64/amd64, ARMv6 assembly for some of them on linux/arm from
-// GOARM=6, and a pure-Go fallback (dotGo/xcorrGo, scaleQ31Go, mulGo, ...) everywhere
-// else. go-opus's own differential suites (pitch_simd_test.go, haar1_simd_test.go,
-// bandgain_simd_test.go, comb_simd_test.go, fft_cint_oracle_test.go) run on the
-// amd64/arm64 CI hosts, so they normally exercise the assembly, never that Go fallback.
+// The pitch (i16) and haar1/band-gain/comb (i32) kernels are backed by
+// github.com/tphakala/simd, which selects NEON/SSE2/AVX2 assembly at compile time on
+// arm64/amd64, ARMv6 assembly for some of them on linux/arm from GOARM=6, and a
+// pure-Go fallback (dotGo/xcorrGo, scaleQ31Go, ...) everywhere else. go-opus's own
+// differential suites (pitch_simd_test.go, haar1_simd_test.go, bandgain_simd_test.go,
+// comb_simd_test.go) run on the amd64/arm64 CI hosts, so they normally exercise the
+// assembly, never that Go fallback.
 // On riscv64/ppc64le/s390x/loong64/wasm the fallback's bit-exactness would then rest
 // only on the simd library's own tests, not go-opus's gate.
 //
@@ -24,9 +24,10 @@ import (
 // detected CPU feature (cpu.applyDisable's "all" token does *f = Features{}).
 // With no feature bits set, every kernel dispatch falls to its default arm, the
 // exact same Go functions the exotic arches run, so the existing differential
-// tests now cover the fallback on a native host. The in-tree spreading histogram
-// and PVQ kernels read the same simd flags (spreading_hist_{amd64,arm64}.go,
-// pvq_argmax_arm.go), so the forced leg runs their Go forms too.
+// tests now cover the fallback on a native host. The in-tree spreading histogram,
+// PVQ and FFT stage kernels read the same simd flags (spreading_hist_{amd64,arm64}.go,
+// pvq_argmax_arm.go, fft_kernels_{amd64,arm64,arm}.go), so the forced leg runs their
+// Go forms too.
 //
 // This guard exists so that leg cannot silently pass without actually forcing
 // the fallback: a green run only proves coverage if the feature flags really are
@@ -60,5 +61,44 @@ func TestARMv6KernelsSelected(t *testing.T) {
 	}
 	if !cpu.ARM.ARMv6 {
 		t.Fatalf("simd's ARMv6 kernels are not selected (cpu.Info() = %q)", cpu.Info())
+	}
+}
+
+// TestX86TierUnderQEMU guards the `test-x86-tiers` CI legs, which run the package under
+// qemu-x86_64 CPU models below AVX2 so that a kernel reached on a CPU without its
+// feature faults or fails its dispatch test. A qemu that changed a model's features
+// would turn a leg into another copy of a tier already covered, so the leg names its
+// tier in GOOPUS_ASSERT_X86_TIER and this test checks both the features the tier has and
+// the ones it lacks.
+func TestX86TierUnderQEMU(t *testing.T) {
+	tier := os.Getenv("GOOPUS_ASSERT_X86_TIER")
+	if tier == "" {
+		t.Skip("only asserted in the CI legs that run under qemu-x86_64 CPU models")
+	}
+	f := cpu.X86
+	type feature struct {
+		name string
+		set  bool
+	}
+	var have, lack []feature
+	switch tier {
+	case "Opteron_G5": // AVX, FMA3 and F16C, no AVX2
+		have = []feature{{"AVX", f.AVX}, {"FMA", f.FMA}}
+		lack = []feature{{"AVX2", f.AVX2}}
+	case "SSE2": // qemu64 stripped to the amd64 baseline
+		have = []feature{{"SSE2", f.SSE2}}
+		lack = []feature{{"SSE3", f.SSE3}, {"SSSE3", f.SSSE3}, {"SSE4.1", f.SSE41}, {"SSE4.2", f.SSE42}, {"AVX", f.AVX}, {"AVX2", f.AVX2}}
+	default:
+		t.Fatalf("unknown GOOPUS_ASSERT_X86_TIER %q, want Opteron_G5 or SSE2", tier)
+	}
+	for _, x := range have {
+		if !x.set {
+			t.Errorf("tier %s: %s not reported (cpu.Info() = %q)", tier, x.name, cpu.Info())
+		}
+	}
+	for _, x := range lack {
+		if x.set {
+			t.Errorf("tier %s: %s reported, the tier must not have it (cpu.Info() = %q)", tier, x.name, cpu.Info())
+		}
 	}
 }

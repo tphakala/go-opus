@@ -24,6 +24,11 @@ var (
 	maxabs16Dispatches      atomic.Uint64
 	pvqArgmaxDispatches     atomic.Uint64
 	spreadingHistDispatches atomic.Uint64
+	fftBfly4x1Dispatches    atomic.Uint64
+	fftBfly2x4Dispatches    atomic.Uint64
+	fftBfly3Dispatches      atomic.Uint64
+	fftBfly4Dispatches      atomic.Uint64
+	fftBfly5Dispatches      atomic.Uint64
 )
 
 func observeCombDispatch()          { combDispatches.Add(1) }
@@ -34,3 +39,8 @@ func observeMaxabs32Dispatch()      { maxabs32Dispatches.Add(1) }
 func observeMaxabs16Dispatch()      { maxabs16Dispatches.Add(1) }
 func observePvqArgmaxDispatch()     { pvqArgmaxDispatches.Add(1) }
 func observeSpreadingHistDispatch() { spreadingHistDispatches.Add(1) }
+func observeFFTBfly4x1Dispatch()    { fftBfly4x1Dispatches.Add(1) }
+func observeFFTBfly2x4Dispatch()    { fftBfly2x4Dispatches.Add(1) }
+func observeFFTBfly3Dispatch()      { fftBfly3Dispatches.Add(1) }
+func observeFFTBfly4Dispatch()      { fftBfly4Dispatches.Add(1) }
+func observeFFTBfly5Dispatch()      { fftBfly5Dispatches.Add(1) }

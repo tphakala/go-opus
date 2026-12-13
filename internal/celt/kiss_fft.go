@@ -23,36 +23,11 @@ package celt
 import (
 	"unsafe"
 
-	"github.com/tphakala/simd/cint"
-
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
 // coefShift mirrors COEF_SHIFT for the non-QEXT build (celt/kiss_fft.h:52).
 const coefShift = 16
-
-// maxFFTRun bounds the largest contiguous per-block span a radix butterfly
-// vectorizes: the radix-5 stage of the nfft=480 transform has m=96 (N=1 block of
-// 96 complex). Scratch arrays sized to this live on the stack, so the cint paths
-// stay zero-allocation. The butterfly dispatch treats it as a hard upper bound
-// and falls back to the scalar path for any m above it, so a future mode with a
-// longer run stays correct (scalar) instead of overrunning the stack scratch.
-const maxFFTRun = 96
-
-// minCintBfly3 / minCintBfly5 are the per-butterfly run-length thresholds below
-// which the scalar inner loop wins: the cint call plus scratch setup does not
-// amortize on short runs. The values are the empirical crossovers from
-// BenchmarkBfly3_* / BenchmarkBfly5_* on the arm64 NEON kernels. radix-3
-// vectorizes both C_MULs plus the add/sub/scale and crosses over near m=16
-// (-25% at m=16, +2% at m=8). radix-5 vectorizes only its four C_MULs (the large
-// ya/yb combine stays scalar and reads the results back from scratch), so it
-// needs a longer run to pay back and crosses over near m=48 (-11% at m=48, +3.5%
-// at m=24). radix-4 non-CUSTOM runs are only ever m<=8, below any crossover, so
-// it is left fully scalar.
-const (
-	minCintBfly3 = 16
-	minCintBfly5 = 48
-)
 
 // Compile-time guard: kissFFTCpx must stay exactly two adjacent int32 (8 bytes,
 // no padding) for cpxAsInt32's reinterpret to []int32 to be sound. If a future
@@ -65,9 +40,9 @@ var (
 )
 
 // cpxAsInt32 reinterprets a run of kissFFTCpx as the interleaved [r,i,r,i,...]
-// []int32 that the cint package operates on. kissFFTCpx is struct{r,i int32}
+// []int32 that the FFT stage kernels operate on. kissFFTCpx is struct{r,i int32}
 // (8 bytes, no padding), so a []kissFFTCpx is bit-for-bit a []int32 of twice the
-// length; this is a view, not a copy. cint's data model is exactly this layout.
+// length; this is a view, not a copy.
 func cpxAsInt32(c []kissFFTCpx) []int32 {
 	if len(c) == 0 {
 		return nil
@@ -75,25 +50,25 @@ func cpxAsInt32(c []kissFFTCpx) []int32 {
 	return unsafe.Slice((*int32)(unsafe.Pointer(&c[0])), 2*len(c))
 }
 
-// init precomputes the packed twiddle runs for every static FFT state before any
-// FFT can run. Package-level vars (the states and the mode) are fully initialized
-// before init functions execute, so mode48000_960.mdct.kfft is ready here. Doing
-// this once, single-threaded, at init means the per-state runs are read-only for
-// the process lifetime and the hot butterflies index them directly, with no atomic
-// and no map hash.
+// init builds the twiddle runs of the FFT stage kernels for every static FFT state
+// before any FFT can run. Package-level vars (the states and the mode) are fully
+// initialized before init functions execute, so mode48000_960.mdct.kfft is ready here.
+// Doing this once, single-threaded, at init means the runs are read-only for the
+// process lifetime and the hot path indexes them directly, with no atomic and no map
+// hash.
 func init() {
 	for _, st := range mode48000_960.mdct.kfft {
-		st.buildPackedTwiddles()
+		st.buildStageTwiddles()
 	}
 }
 
-// buildPackedTwiddles fills st.packedTw[stage] with the contiguous twiddle runs the
-// radix-3/5 butterfly at that stage consumes: entries 0..1 for radix 3 and 0..3 for
-// radix 5, where entry k is the twiddles[j*(k+1)*stride] gather. It mirrors the
-// fstride/m walk in opusFFTImpl exactly, so the stage index it fills is the same one
-// the driver passes back down to kfBfly3/kfBfly5; radix-2/4 stages and the m==1
-// terminal consume no packed twiddles and leave their rows nil.
-func (st *kissFFTState) buildPackedTwiddles() {
+// buildStageTwiddles fills st.stageTw[stage] with the table the stage kernel at that
+// stage takes: for a radix-p stage with run length m > 1 (p = 3, 4 or 5), the p-1 runs
+// twiddles[j*r*fstride], j = 0..m-1, for r = 1..p-1, laid end to end. It mirrors the
+// fstride/m walk in opusFFTImpl exactly, so the stage index it fills is the one the
+// driver reads. The radix-2 stage and the m == 1 stage have fixed twiddles and leave
+// their rows nil.
+func (st *kissFFTState) buildStageTwiddles() {
 	var fstride [maxFactors]int
 	shift := 0
 	if st.shift > 0 {
@@ -118,23 +93,21 @@ func (st *kissFFTState) buildPackedTwiddles() {
 		} else {
 			m2 = 1
 		}
-		bf := fstride[i] << shift
-		switch st.factors[2*i] {
-		case 3:
-			st.packedTw[i][0] = packTwiddleRun(st.twiddles, bf, m)
-			st.packedTw[i][1] = packTwiddleRun(st.twiddles, 2*bf, m)
-		case 5:
-			st.packedTw[i][0] = packTwiddleRun(st.twiddles, bf, m)
-			st.packedTw[i][1] = packTwiddleRun(st.twiddles, 2*bf, m)
-			st.packedTw[i][2] = packTwiddleRun(st.twiddles, 3*bf, m)
-			st.packedTw[i][3] = packTwiddleRun(st.twiddles, 4*bf, m)
+		p := int(st.factors[2*i])
+		if p != 2 && m > 1 {
+			bf := fstride[i] << shift
+			tw := make([]int16, 0, 2*(p-1)*m)
+			for r := 1; r < p; r++ {
+				tw = append(tw, packTwiddleRun(st.twiddles, r*bf, m)...)
+			}
+			st.stageTw[i] = tw
 		}
 		m = m2
 	}
 }
 
 // packTwiddleRun gathers the strided twiddles tw[j*stride] for j in 0..count-1 into
-// the contiguous Q15 [tr,ti,tr,ti,...] int16 layout cint.Mul consumes.
+// the contiguous Q15 [tr,ti,tr,ti,...] int16 layout the stage kernels take.
 func packTwiddleRun(tw []kissTwiddleCpx, stride, count int) []int16 {
 	p := make([]int16, 2*count)
 	for j := 0; j < count; j++ {
@@ -306,19 +279,7 @@ func kfBfly4(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
 
 // kf_bfly3 is the radix-3 butterfly. epi3.i is the fixed constant
 // -QCONST32(0.86602540f, COEF_SHIFT-1). (celt/kiss_fft.c:180)
-//
-// Small runs do not amortize the cint call and scratch-setup overhead (the
-// crossover sits near m=16 for this two-C_MUL stage, -25% at m=16, +2% at m=8),
-// so they keep the scalar inner loop. See BenchmarkBfly3_*.
-func kfBfly3(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm, stage int) {
-	if m < minCintBfly3 || m > maxFFTRun {
-		kfBfly3Scalar(fout, fstride, st, m, N, mm)
-		return
-	}
-	kfBfly3Cint(fout, m, N, mm, st.packedTw[stage][0], st.packedTw[stage][1])
-}
-
-func kfBfly3Scalar(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
+func kfBfly3(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
 	epi3i := int16(-fixedmath.QCONST32(0.86602540, coefShift-1))
 	tw := st.twiddles
 	for i := 0; i < N; i++ {
@@ -358,77 +319,8 @@ func kfBfly3Scalar(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm in
 	}
 }
 
-// kfBfly3Cint vectorizes the two C_MULs plus the add/sub/scale via cint, then
-// finishes each block with the scalar cross-lane combine. The inner k-loop
-// touches disjoint fout indices per k (pos+k, pos+m+k, pos+m2+k), and the two
-// per-k C_MUL inputs (the m- and m2-groups) are read before any combine writes
-// them, so a whole block splits cleanly into a vectorized phase and a scalar
-// cross-lane combine. The three groups are the contiguous runs fout[pos:pos+3m].
-// tw1p and tw2p are the precomputed twiddles[j*fstride] and twiddles[j*2*fstride]
-// runs for this stage (see buildPackedTwiddles); the caller supplies them so the
-// core stays a pure kernel with no plan lookup.
-func kfBfly3Cint(fout []kissFFTCpx, m, N, mm int, tw1p, tw2p []int16) {
-	epi3i := int16(-fixedmath.QCONST32(0.86602540, coefShift-1))
-
-	var s1a, s2a, s3a, s0a [maxFFTRun]kissFFTCpx
-	s1i := cpxAsInt32(s1a[:m])
-	s2i := cpxAsInt32(s2a[:m])
-	s3 := s3a[:m]
-	s0 := s0a[:m]
-	s3i := cpxAsInt32(s3)
-	s0i := cpxAsInt32(s0)
-
-	for i := 0; i < N; i++ {
-		pos := i * mm
-		// The three radix-3 groups are the contiguous length-m windows
-		// fout[pos:pos+m], fout[pos+m:pos+2m], fout[pos+2m:pos+3m]. Slicing them
-		// to a known length m up front lets the combine loop index each by k with
-		// no per-element bounds check (the same idiom that already keeps s3[k]/
-		// s0[k] check-free); fm/fm2 double as the C_MUL int32 sources.
-		f0 := fout[pos : pos+m : pos+m]
-		fm := fout[pos+m : pos+m+m : pos+m+m]
-		fm2 := fout[pos+m+m : pos+m+m+m : pos+m+m+m]
-		foutM := cpxAsInt32(fm)   // scratch[1] source
-		foutM2 := cpxAsInt32(fm2) // scratch[2] source
-
-		cint.Mul(s1i, foutM, tw1p)  // scratch[1] = C_MUL(fout[pos+m], tw1)
-		cint.Mul(s2i, foutM2, tw2p) // scratch[2] = C_MUL(fout[pos+2m], tw2)
-		cint.Add(s3i, s1i, s2i)     // scratch[3] = scratch[1] + scratch[2]
-		cint.Sub(s0i, s1i, s2i)     // scratch[0] = scratch[1] - scratch[2]
-		cint.MulByScalar(s0i, epi3i)
-
-		for k := range f0 {
-			// HALF_OF(x) = x>>1 (arithmetic). Computed from the pre-add fout[pos].
-			fmr := fixedmath.SUB32_ovflw(f0[k].r, s3[k].r>>1)
-			fmi := fixedmath.SUB32_ovflw(f0[k].i, s3[k].i>>1)
-
-			f0[k] = cAdd(f0[k], s3[k])
-
-			fm2[k].r = fixedmath.ADD32_ovflw(fmr, s0[k].i)
-			fm2[k].i = fixedmath.SUB32_ovflw(fmi, s0[k].r)
-			fm[k].r = fixedmath.SUB32_ovflw(fmr, s0[k].i)
-			fm[k].i = fixedmath.ADD32_ovflw(fmi, s0[k].r)
-		}
-	}
-}
-
-// kf_bfly5 is the radix-5 butterfly. ya and yb are the fixed constants derived
-// from the fifth roots of unity. (celt/kiss_fft.c:239)
-//
-// radix-5 vectorizes only its four C_MULs; the large ya/yb combine stays scalar
-// and reads the results back from scratch, so it needs a longer run than radix-3
-// to pay back and crosses over near m=48 (-11% at m=48, +3.5% at m=24). See
-// BenchmarkBfly5_*.
-func kfBfly5(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm, stage int) {
-	if m < minCintBfly5 || m > maxFFTRun {
-		kfBfly5Scalar(fout, fstride, st, m, N, mm)
-		return
-	}
-	kfBfly5Cint(fout, m, N, mm, st.packedTw[stage][0], st.packedTw[stage][1], st.packedTw[stage][2], st.packedTw[stage][3])
-}
-
-// bfly5Consts returns the fifth-root-of-unity twiddle constants ya, yb shared by
-// the scalar and cint radix-5 cores.
+// bfly5Consts returns the fifth-root-of-unity twiddle constants ya, yb of the radix-5
+// butterfly.
 func bfly5Consts() (ya, yb kissTwiddleCpx) {
 	ya = kissTwiddleCpx{
 		r: int16(fixedmath.QCONST32(0.30901699, coefShift-1)),
@@ -441,7 +333,9 @@ func bfly5Consts() (ya, yb kissTwiddleCpx) {
 	return ya, yb
 }
 
-func kfBfly5Scalar(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
+// kf_bfly5 is the radix-5 butterfly. ya and yb are the fixed constants derived
+// from the fifth roots of unity. (celt/kiss_fft.c:239)
+func kfBfly5(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
 	ya, yb := bfly5Consts()
 	tw := st.twiddles
 	for i := 0; i < N; i++ {
@@ -494,83 +388,57 @@ func kfBfly5Scalar(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm in
 	}
 }
 
-// kfBfly5Cint vectorizes the four C_MULs (scratch[1..4]) over the contiguous
-// m-length groups via precomputed contiguous twiddle runs. The ya/yb combine
-// mixes real and imag lanes with per-lane constants, which cint does not express,
-// so it stays a scalar pass reading the C_MUL results from scratch. The four
-// C_MUL inputs (groups f1..f4) are fully read before the combine overwrites any
-// group, so there is no read-after-write hazard.
-// tw1p..tw4p are the precomputed twiddles[j*k*fstride] runs (k=1..4) for this
-// stage (see buildPackedTwiddles); the caller supplies them so the core stays a
-// pure kernel with no plan lookup.
-func kfBfly5Cint(fout []kissFFTCpx, m, N, mm int, tw1p, tw2p, tw3p, tw4p []int16) {
-	ya, yb := bfly5Consts()
-
-	var s1a, s2a, s3a, s4a [maxFFTRun]kissFFTCpx
-	s1 := s1a[:m]
-	s2 := s2a[:m]
-	s3 := s3a[:m]
-	s4 := s4a[:m]
-	s1i := cpxAsInt32(s1)
-	s2i := cpxAsInt32(s2)
-	s3i := cpxAsInt32(s3)
-	s4i := cpxAsInt32(s4)
-
-	for i := 0; i < N; i++ {
-		b0 := i * mm
-		b1 := b0 + m
-		b2 := b0 + 2*m
-		b3 := b0 + 3*m
-		b4 := b0 + 4*m
-
-		// The five radix-5 groups are the contiguous length-m windows starting at
-		// b0..b4. Slicing them to a known length m lets the combine loop index each
-		// by u with no per-element bounds check; w1..w4 double as the C_MUL sources.
-		w0 := fout[b0 : b0+m : b0+m]
-		w1 := fout[b1 : b1+m : b1+m]
-		w2 := fout[b2 : b2+m : b2+m]
-		w3 := fout[b3 : b3+m : b3+m]
-		w4 := fout[b4 : b4+m : b4+m]
-
-		cint.Mul(s1i, cpxAsInt32(w1), tw1p)
-		cint.Mul(s2i, cpxAsInt32(w2), tw2p)
-		cint.Mul(s3i, cpxAsInt32(w3), tw3p)
-		cint.Mul(s4i, cpxAsInt32(w4), tw4p)
-
-		for u := range w0 {
-			var scratch [13]kissFFTCpx
-			scratch[0] = w0[u]
-			scratch[1] = s1[u]
-			scratch[2] = s2[u]
-			scratch[3] = s3[u]
-			scratch[4] = s4[u]
-
-			scratch[7] = cAdd(scratch[1], scratch[4])
-			scratch[10] = cSub(scratch[1], scratch[4])
-			scratch[8] = cAdd(scratch[2], scratch[3])
-			scratch[9] = cSub(scratch[2], scratch[3])
-
-			w0[u].r = fixedmath.ADD32_ovflw(scratch[0].r, fixedmath.ADD32_ovflw(scratch[7].r, scratch[8].r))
-			w0[u].i = fixedmath.ADD32_ovflw(scratch[0].i, fixedmath.ADD32_ovflw(scratch[7].i, scratch[8].i))
-
-			scratch[5].r = fixedmath.ADD32_ovflw(scratch[0].r, fixedmath.ADD32_ovflw(sMul(scratch[7].r, ya.r), sMul(scratch[8].r, yb.r)))
-			scratch[5].i = fixedmath.ADD32_ovflw(scratch[0].i, fixedmath.ADD32_ovflw(sMul(scratch[7].i, ya.r), sMul(scratch[8].i, yb.r)))
-
-			scratch[6].r = fixedmath.ADD32_ovflw(sMul(scratch[10].i, ya.i), sMul(scratch[9].i, yb.i))
-			scratch[6].i = fixedmath.NEG32_ovflw(fixedmath.ADD32_ovflw(sMul(scratch[10].r, ya.i), sMul(scratch[9].r, yb.i)))
-
-			w1[u] = cSub(scratch[5], scratch[6])
-			w4[u] = cAdd(scratch[5], scratch[6])
-
-			scratch[11].r = fixedmath.ADD32_ovflw(scratch[0].r, fixedmath.ADD32_ovflw(sMul(scratch[7].r, yb.r), sMul(scratch[8].r, ya.r)))
-			scratch[11].i = fixedmath.ADD32_ovflw(scratch[0].i, fixedmath.ADD32_ovflw(sMul(scratch[7].i, yb.r), sMul(scratch[8].i, ya.r)))
-			scratch[12].r = fixedmath.SUB32_ovflw(sMul(scratch[9].i, ya.i), sMul(scratch[10].i, yb.i))
-			scratch[12].i = fixedmath.SUB32_ovflw(sMul(scratch[10].r, yb.i), sMul(scratch[9].r, ya.i))
-
-			w2[u] = cAdd(scratch[11], scratch[12])
-			w3[u] = cSub(scratch[11], scratch[12])
-		}
+// fftStage runs one stage of opusFFTImpl through its in-tree kernel
+// (fft_kernels_<arch>.go) and reports whether it did; on false the caller runs the
+// C-shaped kfBfly2..5, which give the same result. A stage of radix p and run length m
+// works in place on x, the interleaved [r,i,...] view of the whole FFT buffer, as
+// len(x)/(2*p*m) blocks of p consecutive runs of m complex values; column k, the k-th
+// value of each run, goes through one p-point butterfly. For m > 1 and p != 2, tw is
+// st.stageTw[stage]: p-1 runs of m Q15 twiddles, run r holding W^(r*k) for k = 0..m-1.
+// S_MUL(x, c) is int32(int64(x)*int64(c) >> 15), truncated, and every add and subtract
+// wraps in int32. Per column, with a from run 0 and s1..s(p-1) from runs 1..p-1 after
+// the C_MUL by their twiddles:
+//
+//	radix 4, m = 1 (no twiddles, s = the raw values b, c, d):
+//	  x0 = (a + c) + (b + d)    x1 = (a - c) - j*(b - d)
+//	  x2 = (a + c) - (b + d)    x3 = (a - c) + j*(b - d)
+//	radix 2, m = 4 (fixed eighth roots, c = 23170, sqrt(1/2) in Q15):
+//	  a'[k] = a[k] + b[k]*W^k   b'[k] = a[k] - b[k]*W^k, with
+//	  b*W^1 = S_MUL(br + bi, c), S_MUL(bi - br, c)
+//	  b*W^2 = bi, -br
+//	  b*W^3 = S_MUL(bi - br, c), S_MUL(-(bi + br), c)
+//	radix 3:
+//	  s3 = s1 + s2   d = S_MUL(s1 - s2, -28378) per part   h = a - (s3 >> 1) per part
+//	  x0 = a + s3    x1 = h + j*d    x2 = h - j*d
+//	radix 4:
+//	  x0 = (a + s2) + (s1 + s3)    x1 = (a - s2) - j*(s1 - s3)
+//	  x2 = (a + s2) - (s1 + s3)    x3 = (a - s2) + j*(s1 - s3)
+//	radix 5, ya = (10126, -31164), yb = (-26510, -19261):
+//	  p = a + S_MUL(s1 + s4, ya.r) + S_MUL(s2 + s3, yb.r)
+//	  q = a + S_MUL(s1 + s4, yb.r) + S_MUL(s2 + s3, ya.r)
+//	  g = S_MUL(s1 - s4, ya.i) + S_MUL(s2 - s3, yb.i)
+//	  h = S_MUL(s2 - s3, ya.i) - S_MUL(s1 - s4, yb.i)
+//	  x0 = a + (s1 + s4) + (s2 + s3)
+//	  x1 = p + j*g    x2 = q - j*h    x3 = q + j*h    x4 = p - j*g
+//
+// These are kf_bfly2..5 of the fixed-point libopus (celt/kiss_fft.c:52, 108, 180, 239).
+//
+// The shape is checked here, on every target and before any flag test, by comparing
+// lengths: a reslice would only check capacity, and the kernels index from the base
+// pointer without bounds checks. Every kernel is a do-while loop that touches memory
+// before it tests its counter, so an empty x must never reach one. radix, m and the
+// buffer length come from the static mode tables (static_modes_gen.go), never from
+// stream bytes, so a failed check is a programming error and panics.
+func fftStage(radix, m int, x []int32, tw []int16) bool {
+	block := 2 * radix * m
+	if m < 1 || len(x) == 0 || len(x)%block != 0 {
+		panic("celt: FFT stage data is not a whole number of blocks")
 	}
+	twiddled := radix != 2 && m > 1
+	if twiddled && len(tw) != 2*(radix-1)*m {
+		panic("celt: FFT stage twiddle table does not match the stage")
+	}
+	return fftStageKernel(radix, m, x, tw)
 }
 
 // opus_fft_impl is the shared in-place FFT engine used by both the forward and
@@ -578,6 +446,12 @@ func kfBfly5Cint(fout []kissFFTCpx, m, N, mm int, tw1p, tw2p, tw3p, tw4p []int16
 // conjugation and bitrev). downshift is the fixed-point scaling budget spent by
 // fft_downshift across the stages. (celt/kiss_fft.c:562)
 func opusFFTImpl(st *kissFFTState, fout []kissFFTCpx, downshift int) {
+	// The stage kernels index fout without bounds checks. nfft comes from the static
+	// mode tables, never from stream bytes, so a short buffer is a programming error.
+	if len(fout) < st.nfft {
+		panic("celt: FFT buffer shorter than nfft")
+	}
+	x := cpxAsInt32(fout[:st.nfft])
 	var fstride [maxFactors]int
 	// st.shift can be -1.
 	shift := 0
@@ -604,19 +478,28 @@ func opusFFTImpl(st *kissFFTState, fout []kissFFTCpx, downshift int) {
 		} else {
 			m2 = 1
 		}
-		switch st.factors[2*i] {
+		p := int(st.factors[2*i])
+		switch p {
 		case 2:
 			fftDownshift(fout, st.nfft, &downshift, 1)
-			kfBfly2(fout, m, fstride[i])
+			if !fftStage(p, m, x, st.stageTw[i]) {
+				kfBfly2(fout, m, fstride[i])
+			}
 		case 4:
 			fftDownshift(fout, st.nfft, &downshift, 2)
-			kfBfly4(fout, fstride[i]<<shift, st, m, fstride[i], m2)
+			if !fftStage(p, m, x, st.stageTw[i]) {
+				kfBfly4(fout, fstride[i]<<shift, st, m, fstride[i], m2)
+			}
 		case 3:
 			fftDownshift(fout, st.nfft, &downshift, 2)
-			kfBfly3(fout, fstride[i]<<shift, st, m, fstride[i], m2, i)
+			if !fftStage(p, m, x, st.stageTw[i]) {
+				kfBfly3(fout, fstride[i]<<shift, st, m, fstride[i], m2)
+			}
 		case 5:
 			fftDownshift(fout, st.nfft, &downshift, 3)
-			kfBfly5(fout, fstride[i]<<shift, st, m, fstride[i], m2, i)
+			if !fftStage(p, m, x, st.stageTw[i]) {
+				kfBfly5(fout, fstride[i]<<shift, st, m, fstride[i], m2)
+			}
 		}
 		m = m2
 	}
