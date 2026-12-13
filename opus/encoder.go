@@ -105,6 +105,11 @@ type EncoderConfig struct {
 // the CELT overlap-add, energy prediction, prefilter and VBR reservoir all carry
 // across frames, so the frames of one stream must be fed to one Encoder in order.
 // It is not safe for concurrent use; use one Encoder per goroutine.
+//
+// The zero value is not ready for use; create one with NewEncoder. Calling a
+// method on it does not panic: a method with an error result returns an error,
+// Reset does nothing, and every other method returns the zero value of its
+// result type.
 type Encoder struct {
 	sampleRate int
 	channels   int
@@ -227,6 +232,9 @@ func NewEncoder(cfg EncoderConfig) (*Encoder, error) {
 // need up to 6x that, and hard CBR at a very high bitrate can ask for more, and
 // then it pads up to whatever buf allows.
 func (e *Encoder) Encode(pcm []int16, buf []byte) (int, error) {
+	if e.enc == nil {
+		return 0, errUninitialized
+	}
 	// opus_encode_native zeroes st->rangeFinal BEFORE its rejection rules
 	// (opus_encoder.c:1223), so in libopus a rejected call leaves OPUS_GET_FINAL_RANGE
 	// reading 0 rather than the previous packet's range. The internal layer mirrors
@@ -287,7 +295,12 @@ func (e *Encoder) checkFrameSize(frameSize int) error {
 // at every rate this encoder accepts. Returning the unscaled figure is what
 // OPUS_GET_LOOKAHEAD does, and conflating the two misaligns a decoded stream by
 // the difference.
-func (e *Encoder) Lookahead() int { return e.enc.Lookahead() }
+func (e *Encoder) Lookahead() int {
+	if e.enc == nil {
+		return 0
+	}
+	return e.enc.Lookahead()
+}
 
 // PreSkip returns the encoder pre-skip in samples at 48 kHz: the value a
 // container writes into the Ogg OpusHead or the MP4 dOps box. RFC 7845 defines
@@ -298,20 +311,29 @@ func (e *Encoder) Lookahead() int { return e.enc.Lookahead() }
 // header; Lookahead returns the unscaled coding-rate delay (OPUS_GET_LOOKAHEAD),
 // and conflating the two misaligns a decoded stream by the difference. This is
 // the encode-side counterpart of oggopus.Info.PreSkip on the decode side.
-func (e *Encoder) PreSkip() int { return e.Lookahead() * 48000 / e.sampleRate }
+func (e *Encoder) PreSkip() int {
+	if e.enc == nil {
+		return 0
+	}
+	return e.enc.Lookahead() * 48000 / e.sampleRate
+}
 
 // FinalRange returns the range-coder state after the last encoded packet
 // (OPUS_GET_FINAL_RANGE). It is the strong per-packet bit-exactness check: a
 // conformant decoder that consumes the packet ends on the same value, and the
 // differential gate compares it against libopus for every frame it encodes.
-func (e *Encoder) FinalRange() uint32 { return e.enc.FinalRange() }
+func (e *Encoder) FinalRange() uint32 {
+	if e.enc == nil {
+		return 0
+	}
+	return e.enc.FinalRange()
+}
 
 // SetComplexity changes the complexity of a running encoder, mirroring
 // OPUS_SET_COMPLEXITY. complexity is 1..10; any other value returns ErrBadArg and
 // changes nothing. That includes 0, which is the lowest complexity in libopus but
 // selects the default, 10, in EncoderConfig: a caller asking for the cheapest
-// setting must not get the most expensive one. An Encoder that NewEncoder did not
-// create returns an error.
+// setting must not get the most expensive one.
 //
 // The new complexity applies from the next Encode call and stays in effect across
 // Reset. No cross-frame state is cleared, so the stream continues without a break
@@ -328,11 +350,6 @@ func (e *Encoder) SetComplexity(complexity int) error {
 	return e.enc.SetComplexity(complexity) // cannot fail: complexity is in range
 }
 
-// errUninitialized is what SetComplexity returns on an encoder its constructor did
-// not create. It is a misuse of the API and not a condition a caller branches on, so
-// it is not exported.
-var errUninitialized = errors.New("opus: encoder is not initialized")
-
 // checkComplexity returns ErrBadArg unless c is a complexity SetComplexity accepts.
 func checkComplexity(c int) error {
 	if c < 1 || c > maxComplexity {
@@ -348,6 +365,9 @@ func checkComplexity(c int) error {
 // with SetComplexity. Feeding the same PCM to a freshly reset Encoder gives the same
 // packets, byte for byte, as feeding it to a new Encoder with that tuning.
 func (e *Encoder) Reset() {
+	if e.enc == nil {
+		return
+	}
 	e.enc.Reset()
 }
 

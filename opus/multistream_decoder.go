@@ -18,6 +18,11 @@ import (
 // Like Decoder it is stateful (every sub-decoder carries cross-packet memory) and
 // not safe for concurrent use; feed one stream's packets to one decoder in order,
 // and use one MultistreamDecoder per goroutine.
+//
+// The zero value is not ready for use; create one with NewMultistreamDecoder. Calling a
+// method on it does not panic: a method with an error result returns an error,
+// Reset does nothing, and every other method returns the zero value of its
+// result type.
 type MultistreamDecoder struct {
 	sampleRate int
 	channels   int
@@ -96,6 +101,9 @@ func (d *MultistreamDecoder) DecodeFEC(pkt []byte, pcm []int16) (int, error) {
 // per-channel buffer capacity, exactly the frame_size opus_multistream_decode
 // passes down.
 func (d *MultistreamDecoder) decode(pkt []byte, pcm []int16, decodeFec int) (int, error) {
+	if d.dec == nil {
+		return 0, errUninitialized
+	}
 	frameSize := len(pcm) / d.channels
 	n, err := d.dec.Decode(pkt, pcm, frameSize, decodeFec)
 	if err != nil {
@@ -108,27 +116,57 @@ func (d *MultistreamDecoder) decode(pkt []byte, pcm []int16, decodeFec int) (int
 func (d *MultistreamDecoder) Channels() int { return d.channels }
 
 // Streams returns the number of Opus streams each packet carries.
-func (d *MultistreamDecoder) Streams() int { return d.dec.Streams() }
+func (d *MultistreamDecoder) Streams() int {
+	if d.dec == nil {
+		return 0
+	}
+	return d.dec.Streams()
+}
 
 // CoupledStreams returns the number of stereo (coupled) streams; the remaining
 // Streams()-CoupledStreams() streams are mono.
-func (d *MultistreamDecoder) CoupledStreams() int { return d.dec.CoupledStreams() }
+func (d *MultistreamDecoder) CoupledStreams() int {
+	if d.dec == nil {
+		return 0
+	}
+	return d.dec.CoupledStreams()
+}
 
 // Mapping returns a copy of the channel mapping table passed to
 // NewMultistreamDecoder: one entry per output channel, naming the decoded stream
 // channel that feeds it, or 255 for a muted channel. The returned slice is a
 // fresh copy, so mutating it does not affect the decoder.
-func (d *MultistreamDecoder) Mapping() []byte { return d.dec.Mapping() }
+func (d *MultistreamDecoder) Mapping() []byte {
+	if d.dec == nil {
+		return nil
+	}
+	return d.dec.Mapping()
+}
 
 // FinalRange returns the XOR of every stream's post-decode range-coder state
 // (OPUS_GET_FINAL_RANGE), the strong per-packet bit-exactness check against the
 // encoder's recorded value.
-func (d *MultistreamDecoder) FinalRange() uint32 { return d.dec.FinalRange() }
+func (d *MultistreamDecoder) FinalRange() uint32 {
+	if d.dec == nil {
+		return 0
+	}
+	return d.dec.FinalRange()
+}
 
 // LastPacketDuration returns the number of samples per channel produced by the
 // most recent successful Decode call.
-func (d *MultistreamDecoder) LastPacketDuration() int { return d.dec.LastPacketDuration() }
+func (d *MultistreamDecoder) LastPacketDuration() int {
+	if d.dec == nil {
+		return 0
+	}
+	return d.dec.LastPacketDuration()
+}
 
 // Reset clears cross-packet state in every stream decoder while keeping the
 // configured layout, mirroring opus_multistream_decoder_ctl(OPUS_RESET_STATE).
-func (d *MultistreamDecoder) Reset() { d.dec.ResetState() }
+func (d *MultistreamDecoder) Reset() {
+	if d.dec == nil {
+		return
+	}
+	d.dec.ResetState()
+}

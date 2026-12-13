@@ -33,6 +33,13 @@ var (
 	ErrInternal = errors.New("opus: internal error")
 )
 
+// errUninitialized is what every method with an error result of Encoder,
+// MultistreamEncoder, Decoder and MultistreamDecoder returns on a value its
+// constructor did not create. It reports a misuse of the API, not a condition a
+// caller branches on, so it is not exported and matches none of the sentinels
+// above.
+var errUninitialized = errors.New("opus: encoder or decoder is not initialized")
+
 // Mode, Bandwidth, and FrameDuration re-export the packet-inspection types from
 // the internal packet layer so callers of the public API can name them. They are
 // type aliases, so values flow through with no conversion.

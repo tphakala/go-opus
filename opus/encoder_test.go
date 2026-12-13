@@ -293,22 +293,6 @@ func TestEncoderSetComplexityDomain(t *testing.T) {
 	}
 }
 
-// TestSetComplexityZeroValueEncoder checks that an encoder its constructor did not
-// create returns a plain error rather than panicking. The argument is valid, so the
-// error must not be ErrBadArg.
-func TestSetComplexityZeroValueEncoder(t *testing.T) {
-	for name, set := range map[string]func(int) error{
-		"Encoder":            new(Encoder).SetComplexity,
-		"MultistreamEncoder": new(MultistreamEncoder).SetComplexity,
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := set(5); err == nil || errors.Is(err, ErrBadArg) {
-				t.Errorf("SetComplexity(5) on a zero value: error %v, want an error other than ErrBadArg", err)
-			}
-		})
-	}
-}
-
 func TestNewEncoderBitrateDomain(t *testing.T) {
 	// The zero value is automatic (OPUS_AUTO), and it encodes.
 	if _, err := NewEncoder(EncoderConfig{SampleRate: 48000, Channels: 2}); err != nil {

@@ -68,6 +68,11 @@ type MultistreamEncoderConfig struct {
 // Like Encoder it is stateful (every sub-encoder carries cross-frame memory) and
 // not safe for concurrent use; feed one stream's frames to one encoder in order,
 // and use one MultistreamEncoder per goroutine.
+//
+// The zero value is not ready for use; create one with NewMultistreamEncoder. Calling a
+// method on it does not panic: a method with an error result returns an error,
+// Reset does nothing, and every other method returns the zero value of its
+// result type.
 type MultistreamEncoder struct {
 	sampleRate int
 	channels   int
@@ -187,12 +192,15 @@ func NewMultistreamEncoder(cfg MultistreamEncoderConfig) (*MultistreamEncoder, e
 // extra table-of-contents byte per stream there); too small returns ErrBufferTooSmall.
 // buf is caller-provided, so a steady-state encode allocates nothing.
 //
-// After a rejected Encode (the three checks below), FinalRange keeps the previous
+// After Encode rejects its arguments (the checks below), FinalRange keeps the previous
 // packet's value rather than resetting to 0. This differs from the single-stream
 // Encoder, and it matches libopus: a multistream encoder has no top-level range
 // state, so a rejection that never reaches a sub-encoder leaves the sub-encoders'
 // ranges (and thus their XOR) untouched.
 func (e *MultistreamEncoder) Encode(pcm []int16, buf []byte) (int, error) {
+	if e.enc == nil {
+		return 0, errUninitialized
+	}
 	if len(pcm) == 0 || len(pcm)%e.channels != 0 {
 		return 0, fmt.Errorf("%w: len(pcm) is %d, want a positive multiple of %d (the channel count)",
 			ErrBadArg, len(pcm), e.channels)
@@ -231,24 +239,43 @@ func (e *MultistreamEncoder) checkFrameSize(frameSize int) error {
 func (e *MultistreamEncoder) Channels() int { return e.channels }
 
 // Streams returns the number of Opus streams each packet carries.
-func (e *MultistreamEncoder) Streams() int { return e.enc.Streams() }
+func (e *MultistreamEncoder) Streams() int {
+	if e.enc == nil {
+		return 0
+	}
+	return e.enc.Streams()
+}
 
 // CoupledStreams returns the number of stereo (coupled) streams; the remaining
 // Streams()-CoupledStreams() streams are mono.
-func (e *MultistreamEncoder) CoupledStreams() int { return e.enc.CoupledStreams() }
+func (e *MultistreamEncoder) CoupledStreams() int {
+	if e.enc == nil {
+		return 0
+	}
+	return e.enc.CoupledStreams()
+}
 
 // Mapping returns a copy of the channel mapping table passed to
 // NewMultistreamEncoder.
-func (e *MultistreamEncoder) Mapping() []byte { return e.enc.Mapping() }
+func (e *MultistreamEncoder) Mapping() []byte {
+	if e.enc == nil {
+		return nil
+	}
+	return e.enc.Mapping()
+}
 
 // FinalRange returns the XOR of every stream's range-coder state after the last
 // packet (OPUS_GET_FINAL_RANGE), the strong per-packet bit-exactness check.
-func (e *MultistreamEncoder) FinalRange() uint32 { return e.enc.FinalRange() }
+func (e *MultistreamEncoder) FinalRange() uint32 {
+	if e.enc == nil {
+		return 0
+	}
+	return e.enc.FinalRange()
+}
 
 // SetComplexity changes the complexity of every stream of a running encoder. It
 // behaves like Encoder.SetComplexity: complexity is 1..10, and any other value, 0
-// included, returns ErrBadArg and changes nothing. A MultistreamEncoder that
-// NewMultistreamEncoder did not create returns an error.
+// included, returns ErrBadArg and changes nothing.
 func (e *MultistreamEncoder) SetComplexity(complexity int) error {
 	if e.enc == nil {
 		return errUninitialized
@@ -262,4 +289,9 @@ func (e *MultistreamEncoder) SetComplexity(complexity int) error {
 // Reset clears cross-frame state in every sub-encoder, mirroring
 // opus_multistream_encoder_ctl(OPUS_RESET_STATE). It keeps the layout and the current
 // tuning, including a complexity set with SetComplexity.
-func (e *MultistreamEncoder) Reset() { e.enc.ResetState() }
+func (e *MultistreamEncoder) Reset() {
+	if e.enc == nil {
+		return
+	}
+	e.enc.ResetState()
+}
