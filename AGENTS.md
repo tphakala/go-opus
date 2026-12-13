@@ -58,6 +58,7 @@ A change that violates one of these is wrong even if tests pass.
 11. **The version is single-sourced.** The OpusTags vendor string derives from `opus.Version`; do not restate it as a literal.
 12. **Concurrency.** An `Encoder` or `Decoder` is not safe for concurrent use. There is no mutable package-level state that affects output: the only package-level mutables are the `oggopus` encoder and decoder pools and the two codec-constructor variables (`newFrameEncoder`, `newFrameDecoder`; tests substitute only `newFrameDecoder`), and the SIMD dispatch is decided once at init.
 13. **Interop and the C reference are the oracle.** Encoder packets are byte-identical to libopus across the gate corpus; decoder output matches the RFC 8251 reference outputs. Do not weaken a differential assertion to make a change pass.
+14. **Opus-specific kernels live in this module; `tphakala/simd` holds generic primitives only.** A kernel whose contract needs libopus's name, its table or twiddle layout, or "as libopus does it" to state it (the FFT butterflies, the MDCT pre- and post-rotations, haar1, celt_fir5, the PVQ search, the spreading histogram) belongs in `internal/celt` as an in-tree kernel, like `spreading_hist` and `pvq_argmax`: its own assembly per arch, a scalar reference, a parity test, a fuzz target, a dispatch counter, and a flag set from simd's CPU features so `SIMD_DISABLE` turns it off. A primitive whose contract can be stated without Opus (a dot product, a shifted or rounded sum, an elementwise op, a reduction) goes in simd, even when go-opus is its only user. Never add an Opus-specific kernel to simd or ask for one there; a defect or gap in a generic simd primitive is fixed in simd, not worked around here.
 
 ## Layout
 
@@ -123,7 +124,7 @@ For CodeRabbit, Copilot and human reviewers. Rate findings on what a caller of t
 
 Flag these, they are real defects here:
 
-- Any break of the design rules above: cgo in the module, a new runtime dependency, floating point in the codec path, a SIMD kernel without a scalar reference and parity test.
+- Any break of the design rules above: cgo in the module, a new runtime dependency, floating point in the codec path, a SIMD kernel without a scalar reference and parity test, an Opus-specific kernel taken from or proposed for `tphakala/simd`.
 - A divergence from libopus: any change to emitted packets, range state or decoded samples that the `refc` gate or the RFC vectors would not accept.
 - A panic, index error or unbounded allocation reachable from packet or Ogg bytes.
 - A pooled scratch buffer read before it is written, or state that survives `Reset` when it should not.
