@@ -312,7 +312,10 @@ func cltMDCTForward(l *mdctLookup, in, out []int32, window []int16, overlap, shi
 // cltMDCTBackward through its kernel (the ...Kernel functions of
 // mdct_kernels_<arch>.go) and report whether it ran; when it did not, the caller runs
 // its loop. tw is the shift's rotTw table, bitrev its FFT's bit reversal, f2 the FFT
-// buffer, and N4 = len(bitrev) or len(tw)/2 its length.
+// buffer, and N4 = len(bitrev) or len(tw)/2 its length. tw holds no -32768: the NEON
+// kernels multiply with SQDMULH, which saturates where S_MUL wraps when that twiddle
+// meets MinInt32, so their output would differ from the other paths. Every rotTw table
+// meets this (TestMDCTRotationTwiddlesPrecomputed), and nothing here scans for it.
 //
 // The arguments are checked here, on every target and before any flag test, by
 // comparing lengths: a reslice would only check capacity, and the kernels index from
