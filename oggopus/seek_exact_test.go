@@ -301,15 +301,15 @@ func TestSeekToSampleExactRestartsOnlyWhenNeeded(t *testing.T) {
 	})
 }
 
-// TestSeekToSampleExactStopsAtEarlierEndOfStream pins that SeekToSampleExact on a
-// same-serial chain whose first link ends with an end-of-stream page returns the
-// end of what sequential decoding yields, not a position past it. The first page
+// TestSeekStopsAtEarlierEndOfStream pins that a seek on a same-serial chain whose
+// first link ends with an end-of-stream page returns the end of what sequential
+// decoding yields, not a position past it. The first page
 // trims the stream to 2816-312 = 2504 samples, and the later pages claim granule
 // positions near the largest int64, so Length is far larger than what Read
 // yields. Before the fix the pre-roll drop ran before the end trim and counted
 // samples past the trim as delivered, so the seek returned the target (or a
 // position past 2504) and Read then returned io.EOF at once.
-func TestSeekToSampleExactStopsAtEarlierEndOfStream(t *testing.T) {
+func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
 	const end = 2816 - 312 // samples sequential decoding yields
 	_, base := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 3*48000, 64000)))
 	pkts := make([][]byte, 3+3+115)
@@ -355,4 +355,17 @@ func TestSeekToSampleExactStopsAtEarlierEndOfStream(t *testing.T) {
 			seekToEnd(t, d, row.target, "after SeekToSampleExact(1000)")
 		})
 	}
+
+	// SeekToSample on the same first link followed by pages without the flag:
+	// Length is counted past the first link, so the seek sets no limit and
+	// learns the first link's end trim only when it decodes that page.
+	t.Run("SeekToSample without a final end-of-stream page", func(t *testing.T) {
+		d := seekDecoder(t, hostileChain(t, pkts, []hostilePage{{3, 2816}, {3, 5000}, {3, 7880}}, 312, 0))
+		if got, err := d.SeekToSample(2540); err != nil || got != end {
+			t.Fatalf("SeekToSample(2540) = %d, %v; want %d", got, err, end)
+		}
+		if n, err := d.Read(make([]byte, 64)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("Read after the seek = %d, %v; want io.EOF", n, err)
+		}
+	})
 }
