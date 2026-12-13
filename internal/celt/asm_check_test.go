@@ -106,3 +106,46 @@ func TestAmd64KernelISALevel(t *testing.T) {
 		}
 	}
 }
+
+// TestAsmGoroutineRegister rejects any operand use of the register that holds
+// the current goroutine g (R14 on amd64, R28 on arm64, R10 on 32-bit arm). Writing
+// it corrupts g, a crash that stays latent until the function gains a CALL into
+// the runtime or a stack map. Not parallel, for the reason given at
+// TestAsmWordEncodings.
+func TestAsmGoroutineRegister(t *testing.T) {
+	for _, suffix := range asmSuffixes {
+		goarch := strings.TrimSuffix(strings.TrimPrefix(suffix, "_"), ".s")
+		for file, src := range asmSources(t, suffix) {
+			uses, err := asmcheck.GoroutineRegisterUses(goarch, src)
+			if err != nil {
+				t.Errorf("%s: %v", file, err)
+				continue
+			}
+			for _, u := range uses {
+				t.Errorf("%s:%d  uses the goroutine register: %s", file, u.Line, u.Text)
+			}
+		}
+	}
+}
+
+// TestAmd64KernelUpperState rejects a legacy-encoded SSE instruction, or a RET,
+// reached while the YMM/ZMM upper halves may be dirty in an amd64 kernel; on many
+// x86 parts either one costs a state transition or a false dependency on every
+// vector register. The scanner fails closed: what it does not model is an error.
+func TestAmd64KernelUpperState(t *testing.T) {
+	for file, src := range asmSources(t, "_amd64.s") {
+		kernels, err := asmcheck.ScanX86UpperState(src)
+		if err != nil {
+			t.Errorf("%s: %v", file, err)
+			continue
+		}
+		if len(kernels) == 0 {
+			t.Errorf("%s: no TEXT symbol found", file)
+		}
+		for _, k := range kernels {
+			for _, is := range k.Issues {
+				t.Errorf("%s:%d  %s: %s  <- %s", file, is.Line, k.Name, is.Text, is.Reason)
+			}
+		}
+	}
+}
