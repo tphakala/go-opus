@@ -33,8 +33,10 @@ func haar1(X []int32, N0, stride int) {
 		return
 	}
 	// haar1 only ever reaches the first m*stride*2 elements of X (m combs, each
-	// 2*stride wide); the exact-bound reslice is also what ScaleQ31 scales.
-	rest := X[:m*stride*2]
+	// 2*stride wide); the exact-bound reslice is also what ScaleQ31 scales. The
+	// third index bounds the region by len(X), so a short X panics here, before
+	// ScaleQ31 writes anything, instead of being written past its length.
+	rest := X[: m*stride*2 : len(X)]
 	// One contiguous pass scales every even and odd sample by sqrt2Inv31 in
 	// place, amortizing the one expensive op (the Q31 multiply) across the
 	// buffer and reaching the vector kernel once.

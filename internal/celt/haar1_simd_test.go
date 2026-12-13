@@ -63,6 +63,37 @@ func TestHaar1SIMDExtremes(t *testing.T) {
 	}
 }
 
+// TestHaar1ShortSlicePanics checks that haar1 and haar1Generic bound the touched
+// region by len(X), not cap(X): an X one element short must panic, not write into
+// spare capacity, and an exact fit must not panic. Each stride takes its own loop in
+// haar1, and the odd N0 makes the bound (N0>>1)*stride*2 differ from N0*stride.
+func TestHaar1ShortSlicePanics(t *testing.T) {
+	const N0 = 17
+	fns := []struct {
+		name string
+		fn   func([]int32, int, int)
+	}{{"haar1", haar1}, {"haar1Generic", haar1Generic}}
+	for _, f := range fns {
+		for _, stride := range []int{1, 2, 4, 8} {
+			need := haar1TouchLen(N0, stride)
+			backing := make([]int32, need+8)
+			for _, c := range []struct {
+				n         int
+				wantPanic bool
+			}{{need - 1, true}, {need, false}} {
+				panicked := func() (p bool) {
+					defer func() { p = recover() != nil }()
+					f.fn(backing[:c.n], N0, stride)
+					return false
+				}()
+				if panicked != c.wantPanic {
+					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, c.n, cap(backing), panicked, c.wantPanic)
+				}
+			}
+		}
+	}
+}
+
 func FuzzHaar1(f *testing.F) {
 	f.Add(4, 2, int64(1))
 	f.Add(2, 1, int64(7))
