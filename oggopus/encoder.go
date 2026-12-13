@@ -114,11 +114,13 @@ func (e *Encoder) reset(w io.Writer, cfg *Config) error {
 	return e.initStream(enc)
 }
 
-// initStream builds the container writer, emits the header pages and only then
-// binds enc. OpusHead's pre-skip IS the encoder lookahead (scaled to 48 kHz by
-// the seam; see opusFrameEncoder.lookahead). Binding enc last means a sink that
-// fails the header write leaves e.enc nil: the Write and Close guards test
-// e.enc, so an Encoder holding a codec but no container would get past them.
+// initStream builds the container writer, which writes the OpusHead page and any
+// full OpusTags pages to w and leaves the last OpusTags page pending until the
+// first audio page or Close, and only then binds enc. OpusHead's pre-skip IS the
+// encoder lookahead (scaled to 48 kHz by the seam; see
+// opusFrameEncoder.lookahead). Binding enc last means a sink write that fails
+// inside initStream leaves e.enc nil: the Write and Close guards test e.enc, so
+// an Encoder holding a codec but no container would get past them.
 func (e *Encoder) initStream(enc frameEncoder) error {
 	head := opusHead{
 		version:         opusHeadVersion,
