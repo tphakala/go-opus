@@ -53,7 +53,7 @@ func TestAsmFileNames(t *testing.T) {
 	}
 }
 
-// TestAsmWordEncodings decodes every hand-encoded WORD directive in the ARM64 and
+// TestAsmWordEncodings decodes every WORD $0x... directive in the ARM64 and
 // 32-bit ARM assembly and checks it against the instruction its comment names. A
 // WORD without a comment, or one the disassembler cannot decode, fails. Not
 // parallel: asmcheck's decoders write package state without synchronization.
@@ -81,11 +81,12 @@ func TestAsmWordEncodings(t *testing.T) {
 	}
 }
 
-// TestAmd64KernelISALevel holds each amd64 kernel to the feature level its name
-// claims: no AVX2 or AVX-512 instruction in a kernel not named for it, and no VEX
-// or EVEX encoding at all in one whose name does not contain AVX (an ...SSE2
-// kernel, say). asmcheck does not expand macros, so a kernel's ISA-defining
-// instructions must stay outside them.
+// TestAmd64KernelISALevel rejects an AVX2 or AVX-512 instruction in an amd64
+// kernel not named for it, and a V-prefixed instruction or YMM/ZMM operand in one
+// whose name does not contain AVX (an ...SSE2 kernel, say). asmcheck has no class
+// for SSE3 to SSE4.2, BMI or POPCNT, so those pass in an ...SSE2 kernel.
+// asmcheck does not expand macros, so a kernel's ISA-defining instructions must
+// stay outside them.
 func TestAmd64KernelISALevel(t *testing.T) {
 	for file, src := range asmSources(t, "_amd64.s") {
 		kernels := asmcheck.ScanX86Source(src)
