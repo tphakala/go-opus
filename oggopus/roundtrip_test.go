@@ -302,6 +302,66 @@ func TestEncoderResetReproducible(t *testing.T) {
 	}
 }
 
+// TestEncoderResetOntoFailingSink pins a Reset whose OpusHead page fails to write:
+// the Encoder must report errUninitialized from Write and Close rather than panic
+// on a codec with no container, and a later Reset onto a working sink must encode
+// the same packets as a fresh Encoder. The used row is the pooled case: the
+// Encoder carries a previous stream's codec and scratch frame into the Reset.
+func TestEncoderResetOntoFailingSink(t *testing.T) {
+	cfg := Config{SampleRate: 48000, Channels: 1, FrameDurationMS: 20}
+	pcm := int16sToBytes(tone(3*960, 1, 440, 48000))
+
+	var want bytes.Buffer
+	if err := EncodeInterleaved(&want, cfg, pcm); err != nil {
+		t.Fatalf("EncodeInterleaved: %v", err)
+	}
+	_, wantPkts := readContainer(t, bytes.NewReader(want.Bytes()))
+
+	for _, tc := range []struct {
+		name string
+		used bool
+	}{
+		{"zero value", false},
+		{"used", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &Encoder{}
+			if tc.used {
+				if err := e.Reset(io.Discard, cfg); err != nil {
+					t.Fatalf("Reset: %v", err)
+				}
+				if _, err := e.Write(pcm); err != nil {
+					t.Fatalf("Write: %v", err)
+				}
+			}
+			if err := e.Reset(&failingSink{}, cfg); !errors.Is(err, errSinkFull) {
+				t.Fatalf("Reset onto a failing sink: err = %v, want it to wrap the sink error", err)
+			}
+			if _, err := e.Write(pcm); !errors.Is(err, errUninitialized) {
+				t.Fatalf("Write after a failed Reset: err = %v, want errUninitialized", err)
+			}
+			if err := e.Close(); !errors.Is(err, errUninitialized) {
+				t.Fatalf("Close after a failed Reset: err = %v, want errUninitialized", err)
+			}
+
+			var got bytes.Buffer
+			if err := e.Reset(&got, cfg); err != nil {
+				t.Fatalf("Reset onto a working sink: %v", err)
+			}
+			if _, err := e.Write(pcm); err != nil {
+				t.Fatalf("Write after recovery: %v", err)
+			}
+			if err := e.Close(); err != nil {
+				t.Fatalf("Close after recovery: %v", err)
+			}
+			_, gotPkts := readContainer(t, bytes.NewReader(got.Bytes()))
+			if !packetsEqual(gotPkts, wantPkts) {
+				t.Fatalf("recovered Encoder did not reproduce a fresh Encoder's packets")
+			}
+		})
+	}
+}
+
 // TestEncoderEmptyInput: zero samples is a valid, if degenerate, stream. It must
 // close cleanly and produce a parseable header-only file rather than inventing
 // audio or claiming a granule it has no packets for.
