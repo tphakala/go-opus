@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Orientation for coding agents and automated reviewers working on this repository. README.md is the user-facing reference (status, benchmarks, approach); `THIRD_PARTY.md` records provenance. This file is the map for changing and reviewing the code.
+Orientation for coding agents and automated reviewers working on this repository. README.md is the user-facing showcase, and `doc/` holds the public detail (`packages.md`, `performance.md`, `design.md`, `quality.md`); `THIRD_PARTY.md` records provenance. This file is the map for changing and reviewing the code.
 
 ## What this is
 
@@ -74,6 +74,7 @@ internal/celt/   codec port; *_ref.go scalar references, *_simd.go dispatchers, 
                  dispatch_count*.go
 internal/silk/   decoder port; internal/opusdec, internal/opusenc: top-level ports
 internal/reftest/ README.md, libopus/ (submodule), oracle/ (refc cgo harness, generated w_*.c wrappers)
+doc/             public documentation linked from README.md (tracked; docs/ is the ignored internal tree)
 scripts/         fetch-vectors.sh, release.sh, verify-version.sh, bench-encoders.sh
 testdata/        README.md, vectors.sha256 (payloads are fetched, not committed)
 ```
@@ -117,7 +118,7 @@ Run `task check` before pushing, and `task reftest` and `task test:poison` for a
 - **No `//nolint` without a linter name and a reason.** If a linter is wrong often enough to silence globally, change `.golangci.yaml` with a comment saying why.
 - **Errors.** Error strings carry the package prefix (`opus:`, `oggopus:`). Wrap with `%w`; use `errors.New` for constant messages.
 - **Comments.** Explain why: the C source location, the failure being avoided, the measurement behind a constant. Match the surrounding density.
-- **Docs follow code.** A behaviour change updates the package doc, the README and the sentinel's comment in the same change. A sentence that is false for some mode or rate is a defect.
+- **Docs follow code.** A behaviour change updates the package doc, the README or the `doc/` page that describes it, and the sentinel's comment in the same change. A sentence that is false for some mode or rate is a defect.
 - **Commits** use an imperative subject with a type prefix (`feat:`, `fix:`, `docs:`, `build:`, `ci:`, `chore:`, `refactor:`, `perf:`, `deps:`, `test:`), optionally scoped, with `!` for a breaking change. There is no CHANGELOG file; release notes are written on the GitHub release.
 - **Dependencies.** Dependabot keeps Go modules and GitHub Actions current. Workflow actions are pinned to a major version tag (not a SHA).
 
@@ -148,6 +149,6 @@ Intentional, do not flag:
 
 ## Things that do not belong in the repo
 
-- Design docs, specs, plans, research notes and handoff prompts. `docs/` is gitignored on purpose.
+- Design docs, specs, plans, research notes and handoff prompts. `docs/` is gitignored on purpose; public user documentation goes in `doc/`.
 - Conformance vector payloads, the local audio corpus (`testdata/corpus/`), raw captures or scratch media. Only the fetch script and checksums are tracked.
 - Build outputs (`*.test`, `*.out`, `*.exe`), coverage and profile files, `.serena/`, `.claude/` and `.codegraph/`.
