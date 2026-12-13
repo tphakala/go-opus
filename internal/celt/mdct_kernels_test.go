@@ -149,3 +149,26 @@ func TestMDCTRotationTwiddlesPrecomputed(t *testing.T) {
 		}
 	}
 }
+
+// TestHoldsStrided checks the span test of the strided wrappers: n values stride apart
+// need (n-1)*stride+1 elements, and a count or stride below 1 or a product wider than an
+// int never fits.
+func TestHoldsStrided(t *testing.T) {
+	x := make([]int32, 10)
+	for _, c := range []struct {
+		name      string
+		n, stride int
+		want      bool
+	}{
+		{"exact span", 4, 3, true},
+		{"one short", 4, 4, false},
+		{"n 0 stride 0", 0, 0, false},
+		{"n 1 stride -1", 1, -1, false},
+		{"n 0 stride 1", 0, 1, false},
+		{"product wraps to 0", 5, math.MaxInt/2 + 1, false}, // 4 * 2^(bits-2) wraps to 0
+	} {
+		if got := holdsStrided(x, c.n, c.stride); got != c.want {
+			t.Errorf("%s: holdsStrided(len %d, %d, %d) = %v, want %v", c.name, len(x), c.n, c.stride, got, c.want)
+		}
+	}
+}

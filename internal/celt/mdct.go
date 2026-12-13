@@ -373,8 +373,12 @@ func imdctPostRotate(out []int32, f2 []kissFFTCpx, tw []int16, shift int) bool {
 
 // holdsStrided reports whether x has room for n values stride apart: (n-1)*stride+1
 // elements, not n*stride, as the last sub-block of an interleaved buffer is exactly that
-// long. bits.Mul keeps the product from wrapping on 32-bit targets.
+// long. A count or stride below 1 never fits. bits.Mul keeps the product from wrapping
+// on 32-bit targets.
 func holdsStrided(x []int32, n, stride int) bool {
+	if n < 1 || stride < 1 {
+		return false
+	}
 	hi, last := bits.Mul(uint(n-1), uint(stride))
 	return hi == 0 && last < uint(len(x))
 }
