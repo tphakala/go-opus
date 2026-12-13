@@ -3,6 +3,7 @@ package oggopus
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -916,7 +917,9 @@ func TestSeekLandingMatchesLinearScan(t *testing.T) {
 // FuzzDecoderSeek feeds arbitrary bytes and a target through NewDecoder, Length,
 // SeekToSample, SeekToSampleExact (after a Reset) and a bounded drain. It must not
 // panic or hang, and when SeekToSample succeeds on a stream whose last page has the
-// end-of-stream flag the drain must not exceed what Length says remains. Each input
+// end-of-stream flag the drain must not exceed what Length says remains. When
+// SeekToSampleExact succeeds on a target below Length, the bytes Read yields after
+// it must equal sequential decoding from the position it returned. Each input
 // runs a second time with its page checksums recomputed (resignPages), so a
 // mutation inside a page reaches the granule arithmetic instead of failing the
 // page check.
@@ -966,14 +969,12 @@ func FuzzDecoderSeek(f *testing.F) {
 
 	// Granule positions near the largest int64, with more audio after the page a
 	// seek lands on than fits below that limit, with and without an end-of-stream
-	// page: the layouts of TestSeekNearGranuleLimitDoesNotOverflow. A seek to just
-	// below Length lands on the second page, and the drain then counts delivered
-	// samples up to the limit.
-	const landing = math.MaxInt64 - 100000
-	addLanding(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {3, landing}, {115, math.MaxInt64}}, 312, true),
-		math.MaxInt64-312, math.MaxInt64-312-1, math.MaxInt64-312, landing)
-	addLanding(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {3, landing}, {250, math.MaxInt64 - 1000}, {1, math.MaxInt64 - 40}}, 312, false),
-		math.MaxInt64-1000+960-312, math.MaxInt64-1000+960-312-1, landing)
+	// page: the nearLimitLayouts table that TestSeekNearGranuleLimitDoesNotOverflow
+	// pins. A seek to just below Length lands on the second page, and the drain then
+	// counts delivered samples up to the limit.
+	for _, row := range nearLimitLayouts {
+		addLanding(hostileStream(f, pkts, row.pages, 312, row.eos), row.length, row.length-1, row.length, nearLimitLanding)
+	}
 
 	// A stream cut at a page that continues a packet (RFC 7845 section 4.5), with
 	// and without an end-of-stream page. Each packet is 120 ms (six CELT frames)
@@ -992,6 +993,15 @@ func FuzzDecoderSeek(f *testing.F) {
 	// holds: Length is 2000-312 = 1688, and sequential decoding has delivered the
 	// first page (3*960-312 = 2568 samples) before it reads that granule position.
 	f.Add(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {2, 2000}}, 312, true), int64(0))
+	// An end-of-stream page before the last page of a same-serial chain, whose
+	// later pages claim granule positions near the largest int64: sequential
+	// decoding stops at the first link's end trim, 2504 samples. 1000 compares
+	// decoded bytes after an exact seek; 2540 and MaxInt64-313 lie past the end of
+	// what sequential decoding yields, where an exact seek must stop.
+	chain := hostileChain(f, pkts, []hostilePage{{3, 2816}, {3, math.MaxInt64 - 100000}, {115, math.MaxInt64}}, 312, 0, 2)
+	for _, target := range []int64{1000, 2540, math.MaxInt64 - 313} {
+		f.Add(chain, target)
+	}
 	f.Add(goldenHeadPage(), int64(3))
 	f.Add([]byte("OggS garbage"), int64(-1))
 
@@ -1021,6 +1031,10 @@ func fuzzSeek(data []byte, target int64) {
 			seek = d.SeekToSampleExact
 		}
 		got, serr := seek(target)
+		if exact && lerr == nil && serr == nil && target < length {
+			checkExactSeek(d, data, target, got)
+			continue
+		}
 		buf := make([]byte, 4096)
 		var drained int64
 		for range 4096 {
@@ -1045,6 +1059,46 @@ func fuzzSeek(data []byte, target int64) {
 				}
 				break
 			}
+		}
+	}
+}
+
+// checkExactSeek reads d, just positioned at got by SeekToSampleExact(target),
+// in step with a sequential decode of data that has skipped got samples, and
+// panics when the two differ or the seek stopped short of target while the
+// stream goes on.
+func checkExactSeek(d *Decoder, data []byte, target, got int64) {
+	if got < 0 || got > target {
+		panic(fmt.Sprintf("SeekToSampleExact(%d) returned %d", target, got))
+	}
+	seq, err := NewDecoder(bytes.NewReader(data))
+	if err != nil {
+		panic("NewDecoder failed on a stream it accepted before")
+	}
+	frame := int64(2 * d.Info().Channels)
+	if got > math.MaxInt64/frame {
+		panic("position overflows a byte count")
+	}
+	if n, err := io.CopyN(io.Discard, seq, got*frame); err != nil {
+		panic(fmt.Sprintf("SeekToSampleExact returned %d, sequential decoding ends after %d samples (%v)", got, n/frame, err))
+	}
+	a, b := make([]byte, 4096), make([]byte, 4096)
+	for i := range 4096 {
+		n, err := d.Read(a)
+		// A seek may stop short of its target only where the stream ends.
+		if i == 0 && got < target && !errors.Is(err, io.EOF) {
+			panic(fmt.Sprintf("SeekToSampleExact(%d) returned %d, but the stream goes on", target, got))
+		}
+		if err != nil {
+			// Read never returns bytes with an error, so both must end here, the
+			// same way.
+			if m, serr := seq.Read(b[:1]); m != 0 || errors.Is(serr, io.EOF) != errors.Is(err, io.EOF) {
+				panic(fmt.Sprintf("after SeekToSampleExact Read ends with %v, sequential decoding with %d bytes, %v", err, m, serr))
+			}
+			return
+		}
+		if _, serr := io.ReadFull(seq, b[:n]); serr != nil || !bytes.Equal(a[:n], b[:n]) {
+			panic(fmt.Sprintf("output after SeekToSampleExact differs from sequential decoding (%v)", serr))
 		}
 	}
 }

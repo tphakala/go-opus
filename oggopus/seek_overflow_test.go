@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"math"
+	"slices"
 	"testing"
 )
 
@@ -19,6 +20,16 @@ type hostilePage struct {
 // is set.
 func hostileStream(tb testing.TB, pkts [][]byte, pages []hostilePage, preSkip uint16, eos bool) []byte {
 	tb.Helper()
+	if eos {
+		return hostileChain(tb, pkts, pages, preSkip, len(pages)-1)
+	}
+	return hostileChain(tb, pkts, pages, preSkip)
+}
+
+// hostileChain is hostileStream with the end-of-stream flag on the pages whose
+// indexes are in eosAt, so a stream can carry the flag before its last page.
+func hostileChain(tb testing.TB, pkts [][]byte, pages []hostilePage, preSkip uint16, eosAt ...int) []byte {
+	tb.Helper()
 	var buf bytes.Buffer
 	sw := newStreamWriter(&buf, 0x1234)
 	if err := sw.writeHeaders(testHead(1, preSkip), opusTags{vendor: "go-opus"}); err != nil {
@@ -32,11 +43,47 @@ func hostileStream(tb testing.TB, pkts [][]byte, pages []hostilePage, preSkip ui
 			}
 			next++
 		}
-		if err := sw.commit(eos && i == len(pages)-1); err != nil {
+		if err := sw.commit(slices.Contains(eosAt, i)); err != nil {
 			tb.Fatal(err)
 		}
 	}
 	return buf.Bytes()
+}
+
+// nearLimitLanding is the granule position of the page a seek lands on in every
+// nearLimitLayouts row.
+const nearLimitLanding = math.MaxInt64 - 100000
+
+// nearLimitLayouts are streams of 960-sample packets with a pre-skip of 312 whose
+// second page sits within 100000 samples of the largest int64 and is followed by
+// more audio than that, with and without an end-of-stream page.
+// TestSeekNearGranuleLimitDoesNotOverflow pins them and FuzzDecoderSeek seeds them.
+var nearLimitLayouts = []struct {
+	name   string
+	pages  []hostilePage
+	eos    bool
+	length int64
+	after  int // packets after the landing page
+	// trimmed reports that the stream ends with an end-of-stream page, so the end
+	// trim stops the output at Length.
+	trimmed bool
+}{
+	{
+		name:    "end-of-stream page",
+		pages:   []hostilePage{{3, 3 * 960}, {3, nearLimitLanding}, {115, math.MaxInt64}},
+		eos:     true,
+		length:  math.MaxInt64 - 312,
+		after:   115,
+		trimmed: true,
+	},
+	{
+		// Without an end-of-stream page nothing trims the output, and the length is
+		// the granule of the page before the last one plus the one packet after it.
+		name:   "no end-of-stream page",
+		pages:  []hostilePage{{3, 3 * 960}, {3, nearLimitLanding}, {250, math.MaxInt64 - 1000}, {1, math.MaxInt64 - 40}},
+		length: math.MaxInt64 - 1000 + 960 - 312,
+		after:  251,
+	},
 }
 
 // TestSeekNearGranuleLimitDoesNotOverflow pins that the count of delivered samples
@@ -52,37 +99,8 @@ func TestSeekNearGranuleLimitDoesNotOverflow(t *testing.T) {
 		preSkip = 312
 	)
 	_, base := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 3*48000, 64000)))
-	landing := int64(math.MaxInt64 - 100000) // granule of the page every row lands on
 
-	rows := []struct {
-		name   string
-		pages  []hostilePage
-		eos    bool
-		length int64
-		after  int // packets after the landing page
-		// trimmed reports that the stream ends with an end-of-stream page, so the
-		// end trim stops the output at Length.
-		trimmed bool
-	}{
-		{
-			name:    "end-of-stream page",
-			pages:   []hostilePage{{3, 3 * pkt}, {3, landing}, {115, math.MaxInt64}},
-			eos:     true,
-			length:  math.MaxInt64 - preSkip,
-			after:   115,
-			trimmed: true,
-		},
-		{
-			// Without an end-of-stream page nothing trims the output, and the length
-			// is the granule of the page before the last one plus the one packet
-			// after it.
-			name:   "no end-of-stream page",
-			pages:  []hostilePage{{3, 3 * pkt}, {3, landing}, {250, math.MaxInt64 - 1000}, {1, math.MaxInt64 - 40}},
-			length: math.MaxInt64 - 1000 + pkt - preSkip,
-			after:  251,
-		},
-	}
-	for _, row := range rows {
+	for _, row := range nearLimitLayouts {
 		t.Run(row.name, func(t *testing.T) {
 			need := 0
 			for _, pg := range row.pages {
@@ -107,9 +125,9 @@ func TestSeekNearGranuleLimitDoesNotOverflow(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read after the seek: %v", err)
 			}
-			// The first sample after the landing page has index landing-preSkip, so
+			// The first sample after the landing page has index nearLimitLanding-preSkip, so
 			// the seek discards the samples from there up to the target.
-			want := int64(row.after*pkt) - (target - (landing - preSkip))
+			want := int64(row.after*pkt) - (target - (nearLimitLanding - preSkip))
 			if row.trimmed {
 				want = length - target
 			}
