@@ -303,10 +303,9 @@ func TestSeekToSampleExactRestartsOnlyWhenNeeded(t *testing.T) {
 
 // TestSeekStopsAtEarlierEndOfStream pins that a seek on a same-serial chain whose
 // first link ends with an end-of-stream page returns the end of what sequential
-// decoding yields, not a position past it. The first page
-// trims the stream to 2816-312 = 2504 samples, and the later pages claim granule
-// positions near the largest int64, so Length is far larger than what Read
-// yields. Before the fix the pre-roll drop ran before the end trim and counted
+// decoding yields, not a position past it. The first page trims the stream to
+// 2816-312 = 2504 samples, and the later pages claim more, so Length is larger
+// than what Read yields. Before the fix the pre-roll drop ran before the end trim and counted
 // samples past the trim as delivered, so the seek returned the target (or a
 // position past 2504) and Read then returned io.EOF at once.
 func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
