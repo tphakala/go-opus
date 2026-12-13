@@ -36,11 +36,6 @@ func runHaar1Pair(t *testing.T, src []int32, N0, stride int) {
 func TestHaar1SIMDMatchesScalar(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
 	strides := []int{-1, 0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 30}
-	// Both sides of the butterfly dispatch boundary must stay in the matrix, or a
-	// future threshold change would silently leave one branch untested.
-	if !slices.Contains(strides, minHaar1ButterflyStride) || !slices.Contains(strides, minHaar1ButterflyStride-1) {
-		t.Fatalf("stride matrix must straddle minHaar1ButterflyStride=%d", minHaar1ButterflyStride)
-	}
 	n0s := []int{0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 30, 32, 64, 120, 176, 240}
 	for _, stride := range strides {
 		for _, N0 := range n0s {
@@ -57,7 +52,7 @@ func TestHaar1SIMDMatchesScalar(t *testing.T) {
 func TestHaar1SIMDExtremes(t *testing.T) {
 	edges := []int32{math.MinInt32, math.MinInt32 + 1, -1, 0, 1, math.MaxInt32 - 1, math.MaxInt32}
 	cases := []struct{ N0, stride int }{
-		{2, 1}, {4, 1}, {4, 2}, {8, 2}, {16, 4}, {64, 8}, {32, 16},
+		{2, 1}, {4, 1}, {4, 2}, {8, 2}, {16, 4}, {64, 8},
 	}
 	for _, c := range cases {
 		n := haar1TouchLen(c.N0, c.stride) + 4
@@ -86,10 +81,9 @@ func FuzzHaar1(f *testing.F) {
 
 func BenchmarkHaar1(b *testing.B) {
 	// Representative (N0, stride) pairs from quant_all_bands haar1(X, N>>k, 1<<k)
-	// and the TF analysis: stride grows and comb count shrinks as k rises. Strides 16
-	// and 32 do not occur there; they time the i32.Butterfly path.
+	// and the TF analysis: stride grows and comb count shrinks as k rises.
 	cases := []struct{ N0, stride int }{
-		{960, 1}, {480, 2}, {240, 4}, {120, 8}, {64, 16}, {32, 32},
+		{960, 1}, {480, 2}, {240, 4}, {120, 8},
 		{176, 1}, {176, 2}, {88, 4},
 		// touch = 100 is not a multiple of the 8-wide SIMD width, so this shape
 		// times the ScaleQ31 scalar remainder that the divisible-by-8 shapes skip.

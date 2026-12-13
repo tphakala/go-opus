@@ -17,7 +17,6 @@ import "sync/atomic"
 // regardless of which tests run alongside.
 var (
 	combDispatches          atomic.Uint64
-	haar1Dispatches         atomic.Uint64
 	bandGainDispatches      atomic.Uint64
 	innerProdDispatches     atomic.Uint64
 	xcorrDispatches         atomic.Uint64
@@ -28,7 +27,6 @@ var (
 )
 
 func observeCombDispatch()          { combDispatches.Add(1) }
-func observeHaar1Dispatch()         { haar1Dispatches.Add(1) }
 func observeBandGainDispatch()      { bandGainDispatches.Add(1) }
 func observeInnerProdDispatch()     { innerProdDispatches.Add(1) }
 func observeXcorrDispatch()         { xcorrDispatches.Add(1) }

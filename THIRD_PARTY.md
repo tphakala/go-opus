@@ -27,9 +27,8 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   the two hot pitch kernels (celt_inner_prod and xcorr_kernel) through
   i16.DotProduct and i16.XCorr, the radix-3/radix-5 FFT butterflies
   (kiss_fft.go) through the cint fixed-point complex ops (cint.Mul / Add / Sub /
-  MulByScalar), the haar1 transform through the i32 kernels (i32.ScaleQ31 for the
-  in-place Q31 scale, i32.Butterfly for the wide-stride butterfly), the
-  band-gain requant on both paths (normaliseBands / denormaliseBands) through
+  MulByScalar), the in-place Q31 scale of the haar1 transform through
+  i32.ScaleQ31, the band-gain requant on both paths (normaliseBands / denormaliseBands) through
   i32.GainQ31, the post-filter comb (combFilterConst) through
   i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
   i16.MaxAbs and i32.MaxAbs, mirroring the go-flac scalar-reference-plus-SIMD
