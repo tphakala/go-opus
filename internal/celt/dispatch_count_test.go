@@ -31,7 +31,9 @@ import (
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
 //     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
-//     any other CPU or with SIMD_DISABLE=all.
+//     any other CPU or with SIMD_DISABLE=all. The MDCT rotation counters follow the
+//     same CPUs, except that the forward post-rotation and inverse pre-rotation
+//     kernels also branch on the stride: on AVX2 and NEON they take stride 1 only.
 //
 //   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
 //     fallback: they delegate to the library unconditionally (past an empty-input
@@ -243,6 +245,57 @@ func TestFFTStageDispatchObserved(t *testing.T) {
 		for i, c := range counters {
 			if got := c.c.Load() - before[i]; got != want[c.name] {
 				t.Errorf("nfft %d: stage kernel %s ran %d times, want %d (cpu.Info() = %q)", st.nfft, c.name, got, want[c.name], cpu.Info())
+			}
+		}
+	}
+}
+
+// TestMDCTRotationDispatchObserved checks that each forward and inverse MDCT at the
+// codec's shapes reaches the rotation kernels where simd reports AVX2 (amd64), NEON
+// (arm64) or the ARMv6 kernels (32-bit ARM), and none of them on other targets or with
+// SIMD_DISABLE=all. On AVX2 and NEON the forward post-rotation and the inverse
+// pre-rotation take stride 1 only, so a transient short block (stride 8) must leave
+// their counters alone there. The expected counts come from simd's flags, not from
+// hasMDCTKernels, so a flag that is stuck or ignores SIMD_DISABLE fails, and so does a
+// rotation the transforms stop sending to its kernel.
+func TestMDCTRotationDispatchObserved(t *testing.T) {
+	m := &mode48000_960
+	kernels := cpu.X86.AVX2 || cpu.ARM64.NEON || cpu.ARM.ARMv6
+	var sc scratch
+	for _, s := range []struct{ shift, stride int }{{0, 1}, {1, 1}, {2, 1}, {3, 1}, {3, 8}} {
+		N2 := m.mdct.n >> s.shift >> 1
+		strided := uint64(0)
+		if kernels && (s.stride == 1 || cpu.ARM.ARMv6) {
+			strided = 1
+		}
+		plain := uint64(0)
+		if kernels {
+			plain = 1
+		}
+		counters := []struct {
+			name string
+			c    *atomic.Uint64
+			want uint64
+		}{
+			{"forward pre", &mdctPreRotateDispatches, plain},
+			{"forward post", &mdctPostRotateDispatches, strided},
+			{"inverse pre", &imdctPreRotateDispatches, strided},
+			{"inverse post", &imdctPostRotateDispatches, plain},
+		}
+		before := make([]uint64, len(counters))
+		for i, c := range counters {
+			before[i] = c.c.Load()
+		}
+		in := make([]int32, s.stride*N2+m.overlap)
+		for i := range in {
+			in[i] = int32(i * 7919)
+		}
+		cltMDCTForward(&m.mdct, in, make([]int32, s.stride*N2), m.window, m.overlap, s.shift, s.stride, &sc)
+		cltMDCTBackward(&m.mdct, in, make([]int32, N2+m.overlap/2), m.window, m.overlap, s.shift, s.stride, &sc)
+		for i, c := range counters {
+			if got := c.c.Load() - before[i]; got != c.want {
+				t.Errorf("shift %d stride %d: %s kernel ran %d times, want %d (cpu.Info() = %q)",
+					s.shift, s.stride, c.name, got, c.want, cpu.Info())
 			}
 		}
 	}

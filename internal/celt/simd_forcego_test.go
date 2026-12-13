@@ -25,9 +25,9 @@ import (
 // With no feature bits set, every kernel dispatch falls to its default arm, the
 // exact same Go functions the exotic arches run, so the existing differential
 // tests now cover the fallback on a native host. The in-tree spreading histogram,
-// PVQ and FFT stage kernels read the same simd flags (spreading_hist_{amd64,arm64}.go,
-// pvq_argmax_arm.go, fft_kernels_{amd64,arm64,arm}.go), so the forced leg runs their
-// Go forms too.
+// PVQ, FFT stage and MDCT rotation kernels read the same simd flags
+// (spreading_hist_{amd64,arm64}.go, pvq_argmax_arm.go, fft_kernels_{amd64,arm64,arm}.go,
+// mdct_kernels_{amd64,arm64,arm}.go), so the forced leg runs their Go forms too.
 //
 // This guard exists so that leg cannot silently pass without actually forcing
 // the fallback: a green run only proves coverage if the feature flags really are

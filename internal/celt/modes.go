@@ -56,6 +56,11 @@ type mdctLookup struct {
 	maxshift int
 	kfft     [4]*kissFFTState
 	trig     []int16
+	// rotTw holds, per shift, the twiddle table of the MDCT rotation kernels: trig's
+	// cosine and sine halves of that shift's sub-table interleaved, (trig[trigOff+k],
+	// trig[trigOff+N4+k]) for k < N4. It is written only during init and read-only
+	// thereafter. See buildRotationTwiddles in mdct.go.
+	rotTw [4][]int16
 }
 
 // pulseCache mirrors celt/modes.h PulseCache: the prebuilt PVQ pulse cache that
