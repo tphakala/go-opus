@@ -75,10 +75,11 @@ func (e *Encoder) Reset(w io.Writer, cfg Config) error { //nolint:gocritic // Co
 // on every pooled Reset; the public entry points still take it by value to
 // match the go-flac-aligned API.
 //
-// The codec and container writer are cleared FIRST, so a reset that fails partway
-// leaves an Encoder that reports errUninitialized rather than one still holding
-// the previous stream's container: a pooled Encoder whose Reset was rejected must
-// not be able to append to the stream it was last used for.
+// The codec and container writer are cleared FIRST and bound again only once the
+// header page has reached w, so a reset that fails at any point, a failing sink
+// included, leaves an Encoder that reports errUninitialized rather than one still
+// holding the previous stream's container: a pooled Encoder whose Reset was
+// rejected must not be able to append to the stream it was last used for.
 func (e *Encoder) reset(w io.Writer, cfg *Config) error {
 	e.enc = nil
 	e.cw = nil
@@ -110,18 +111,19 @@ func (e *Encoder) reset(w io.Writer, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	e.enc = enc
-	return e.initStream()
+	return e.initStream(enc)
 }
 
-// initStream builds the container writer and emits the header pages. It runs only
-// after the codec exists, because OpusHead's pre-skip IS the encoder lookahead
-// (scaled to 48 kHz by the seam; see opusFrameEncoder.lookahead).
-func (e *Encoder) initStream() error {
+// initStream builds the container writer, emits the header pages and only then
+// binds enc. OpusHead's pre-skip IS the encoder lookahead (scaled to 48 kHz by
+// the seam; see opusFrameEncoder.lookahead). Binding enc last means a sink that
+// fails the header write leaves e.enc nil: the Write and Close guards test
+// e.enc, so an Encoder holding a codec but no container would get past them.
+func (e *Encoder) initStream(enc frameEncoder) error {
 	head := opusHead{
 		version:         opusHeadVersion,
 		channels:        byte(e.cfg.Channels),
-		preSkip:         uint16(e.enc.lookahead()),
+		preSkip:         uint16(enc.lookahead()),
 		inputSampleRate: uint32(e.cfg.SampleRate),
 		outputGain:      0,
 		mappingFamily:   mappingFamily0,
@@ -131,6 +133,7 @@ func (e *Encoder) initStream() error {
 	if err != nil {
 		return err
 	}
+	e.enc = enc
 	e.cw = cw
 	e.frame = e.frame[:e.frameLen*e.cfg.Channels]
 	return nil
