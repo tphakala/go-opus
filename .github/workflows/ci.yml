@@ -103,8 +103,8 @@ jobs:
       # then assert each dispatcher reaches its vector kernel (and, where an in-tree
       # fallback exists, that the fallback shape does not). Runs on both arches;
       # test-armv6 runs it for the 32-bit ARM kernels. The second run checks that
-      # SIMD_DISABLE=all turns the in-tree spreading histogram and FFT stage kernels
-      # off. The
+      # SIMD_DISABLE=all turns the in-tree spreading histogram, FFT stage and MDCT
+      # rotation kernels off. The
       # dispatch tests expect what simd's CPU flags say, so TestSIMDFallbackForced
       # has to check that the flags are clear. TestSpreadingHistShortSlicePanics runs
       # there too, so the kernel-off path is checked on arm64 as well (forcego runs
@@ -133,7 +133,7 @@ jobs:
   # the simd cpu package clear every detected feature at init, so every dispatch
   # falls to the exact Go functions the exotic arches run, letting the existing
   # differential suites (pitch/haar1/band-gain/comb) cover the fallback on a
-  # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages) read
+  # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages, MDCT rotations) read
   # the same simd flags, so this leg also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
   # the go test cache does not track, so a cached SIMD result would defeat the
   # leg. TestSIMDFallbackForced asserts the features really were cleared, so a
@@ -195,8 +195,8 @@ jobs:
           fail_ci_if_error: false
 
   # 32-bit ARM. A linux/arm build with GOARM=6 or 7 runs simd's ARMv6 assembly for
-  # most of the kernels behind internal/celt, and the PVQ and FFT stage kernels in that
-  # package. No other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
+  # most of the kernels behind internal/celt, and the PVQ, FFT stage and MDCT rotation
+  # kernels in that package. No other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
   # loops. qemu's ARM1176 model is the core of the Raspberry Pi 1 and Zero, and it
   # faults on newer instructions. TestARMv6KernelsSelected fails the leg if the assembly
   # is not what runs. oggopus is left out: it has no kernels, is slow under emulation,
@@ -229,8 +229,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # The second run checks that SIMD_DISABLE turns the PVQ and FFT stage kernels
-      # off. The dispatch tests expect what simd's CPU flag says, so
+      # The second run checks that SIMD_DISABLE turns the PVQ, FFT stage and MDCT
+      # rotation kernels off. The dispatch tests expect what simd's CPU flag says, so
       # TestSIMDFallbackForced has to check that the flag is clear.
       - name: Verify the in-tree kernel dispatch on an emulated ARM1176
         run: |
@@ -534,3 +534,5 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s ./internal/celt
+      - name: Fuzz MDCT rotations against the frozen reference
+        run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s ./internal/celt

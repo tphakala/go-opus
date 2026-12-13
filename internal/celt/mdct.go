@@ -9,9 +9,36 @@ package celt
 // The pre/post trig rotation reads the mode's int16 .trig table and the
 // rounding-brittle S_MUL/PSHR32_ovflw macros; they are transliterated exactly
 // (docs/peer-review.md section 7). The forward MDCT (encoder side) is the
-// transpose of the backward one and lives in cltMDCTForward below.
+// transpose of the backward one and lives in cltMDCTForward below. The four
+// rotation loops run through in-tree kernels where the CPU has them
+// (mdct_kernels_<arch>.go) and as written below otherwise.
 
-import "github.com/tphakala/go-opus/internal/fixedmath"
+import (
+	"math/bits"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
+)
+
+func init() {
+	mode48000_960.mdct.buildRotationTwiddles()
+}
+
+// buildRotationTwiddles fills rotTw, walking N and trigOff as cltMDCTForward and
+// cltMDCTBackward do: the rotation kernels read the cosine and sine of column k as
+// one interleaved pair instead of from the two halves of the shift's sub-table.
+func (l *mdctLookup) buildRotationTwiddles() {
+	N, trigOff := l.n, 0
+	for shift := 0; shift <= l.maxshift; shift++ {
+		N4 := N >> 2
+		tw := make([]int16, 2*N4)
+		for k := 0; k < N4; k++ {
+			tw[2*k], tw[2*k+1] = l.trig[trigOff+k], l.trig[trigOff+N4+k]
+		}
+		l.rotTw[shift] = tw
+		N >>= 1
+		trigOff += N
+	}
+}
 
 // clt_mdct_backward computes a backward MDCT (no scaling) and performs the
 // weighted overlap-add (implicit 1/2 scale). l is the mode's mdct_lookup, in the
@@ -62,18 +89,20 @@ func cltMDCTBackward(l *mdctLookup, in, out []int32, window []int16, overlap, sh
 		xp1 := 0
 		xp2 := stride * (N2 - 1)
 		bitrev := l.kfft[shift].bitrev
-		for i := 0; i < N4; i++ {
-			rev := int(bitrev[i])
-			x1 := fixedmath.SHL32_ovflw(in[xp1], preShift)
-			x2 := fixedmath.SHL32_ovflw(in[xp2], preShift)
-			yr := fixedmath.ADD32_ovflw(sMul(x2, trig[trigOff+i]), sMul(x1, trig[trigOff+N4+i]))
-			yi := fixedmath.SUB32_ovflw(sMul(x1, trig[trigOff+i]), sMul(x2, trig[trigOff+N4+i]))
-			// We swap real and imag because we use an FFT instead of an IFFT;
-			// storing the pre-rotation directly in the bitrev order.
-			f2[rev].i = yr
-			f2[rev].r = yi
-			xp1 += 2 * stride
-			xp2 -= 2 * stride
+		if !imdctPreRotate(f2, in, l.rotTw[shift], bitrev, stride, preShift) {
+			for i := 0; i < N4; i++ {
+				rev := int(bitrev[i])
+				x1 := fixedmath.SHL32_ovflw(in[xp1], preShift)
+				x2 := fixedmath.SHL32_ovflw(in[xp2], preShift)
+				yr := fixedmath.ADD32_ovflw(sMul(x2, trig[trigOff+i]), sMul(x1, trig[trigOff+N4+i]))
+				yi := fixedmath.SUB32_ovflw(sMul(x1, trig[trigOff+i]), sMul(x2, trig[trigOff+N4+i]))
+				// We swap real and imag because we use an FFT instead of an IFFT;
+				// storing the pre-rotation directly in the bitrev order.
+				f2[rev].i = yr
+				f2[rev].r = yi
+				xp1 += 2 * stride
+				xp2 -= 2 * stride
+			}
 		}
 	}
 
@@ -84,32 +113,34 @@ func cltMDCTBackward(l *mdctLookup, in, out []int32, window []int16, overlap, sh
 	// down; k1 is the descending complex index (matching yp1 in C).
 	{
 		o := overlap >> 1
-		for i := 0; i < (N4+1)>>1; i++ {
-			k0 := i
-			k1 := N4 - i - 1
+		if !imdctPostRotate(out[o:], f2, l.rotTw[shift], postShift) {
+			for i := 0; i < (N4+1)>>1; i++ {
+				k0 := i
+				k1 := N4 - i - 1
 
-			// We swap real and imag because we're using an FFT instead of an IFFT.
-			re := f2[k0].i
-			im := f2[k0].r
-			t0 := trig[trigOff+i]
-			t1 := trig[trigOff+N4+i]
-			// We'd scale up by 2 here, but it's done when mixing the windows.
-			yr0 := fixedmath.PSHR32_ovflw(fixedmath.ADD32_ovflw(sMul(re, t0), sMul(im, t1)), postShift)
-			yi0 := fixedmath.PSHR32_ovflw(fixedmath.SUB32_ovflw(sMul(re, t1), sMul(im, t0)), postShift)
+				// We swap real and imag because we're using an FFT instead of an IFFT.
+				re := f2[k0].i
+				im := f2[k0].r
+				t0 := trig[trigOff+i]
+				t1 := trig[trigOff+N4+i]
+				// We'd scale up by 2 here, but it's done when mixing the windows.
+				yr0 := fixedmath.PSHR32_ovflw(fixedmath.ADD32_ovflw(sMul(re, t0), sMul(im, t1)), postShift)
+				yi0 := fixedmath.PSHR32_ovflw(fixedmath.SUB32_ovflw(sMul(re, t1), sMul(im, t0)), postShift)
 
-			re = f2[k1].i
-			im = f2[k1].r
-			// out[o+2*k0] and out[o+N2-1-2*k0] correspond to yp0[0] and yp1[1].
-			out[o+2*k0] = yr0
-			out[o+N2-1-2*k0] = yi0
+				re = f2[k1].i
+				im = f2[k1].r
+				// out[o+2*k0] and out[o+N2-1-2*k0] correspond to yp0[0] and yp1[1].
+				out[o+2*k0] = yr0
+				out[o+N2-1-2*k0] = yi0
 
-			t0 = trig[trigOff+(N4-i-1)]
-			t1 = trig[trigOff+(N2-i-1)]
-			yr1 := fixedmath.PSHR32_ovflw(fixedmath.ADD32_ovflw(sMul(re, t0), sMul(im, t1)), postShift)
-			yi1 := fixedmath.PSHR32_ovflw(fixedmath.SUB32_ovflw(sMul(re, t1), sMul(im, t0)), postShift)
-			// out[o+N2-2-2*k0] and out[o+2*k0+1] correspond to yp1[0] and yp0[1].
-			out[o+N2-2-2*k0] = yr1
-			out[o+2*k0+1] = yi1
+				t0 = trig[trigOff+(N4-i-1)]
+				t1 = trig[trigOff+(N2-i-1)]
+				yr1 := fixedmath.PSHR32_ovflw(fixedmath.ADD32_ovflw(sMul(re, t0), sMul(im, t1)), postShift)
+				yi1 := fixedmath.PSHR32_ovflw(fixedmath.SUB32_ovflw(sMul(re, t1), sMul(im, t0)), postShift)
+				// out[o+N2-2-2*k0] and out[o+2*k0+1] correspond to yp1[0] and yp0[1].
+				out[o+N2-2-2*k0] = yr1
+				out[o+2*k0+1] = yi1
+			}
 		}
 	}
 
@@ -228,20 +259,25 @@ func cltMDCTForward(l *mdctLookup, in, out []int32, window []int16, overlap, shi
 	{
 		yp := 0
 		maxval := int32(1)
-		for i := 0; i < N4; i++ {
-			t0 := trig[trigOff+i]
-			t1 := trig[trigOff+N4+i]
-			re := f[yp]
-			yp++
-			im := f[yp]
-			yp++
-			yr := sMul(re, t0) - sMul(im, t1)
-			yi := sMul(im, t0) + sMul(re, t1)
-			var yc kissFFTCpx
-			yc.r = sMul2(yr, scale)
-			yc.i = sMul2(yi, scale)
-			maxval = fixedmath.MAX32(maxval, fixedmath.MAX32(fixedmath.ABS32(yc.r), fixedmath.ABS32(yc.i)))
-			f2[st.bitrev[i]] = yc
+		if peak, ok := mdctPreRotate(f2, f, l.rotTw[shift], st.bitrev, scale); ok {
+			// The kernel's peak starts at 0; libopus starts maxval at 1.
+			maxval = fixedmath.MAX32(maxval, peak)
+		} else {
+			for i := 0; i < N4; i++ {
+				t0 := trig[trigOff+i]
+				t1 := trig[trigOff+N4+i]
+				re := f[yp]
+				yp++
+				im := f[yp]
+				yp++
+				yr := sMul(re, t0) - sMul(im, t1)
+				yi := sMul(im, t0) + sMul(re, t1)
+				var yc kissFFTCpx
+				yc.r = sMul2(yr, scale)
+				yc.i = sMul2(yi, scale)
+				maxval = fixedmath.MAX32(maxval, fixedmath.MAX32(fixedmath.ABS32(yc.r), fixedmath.ABS32(yc.i)))
+				f2[st.bitrev[i]] = yc
+			}
 		}
 		headroom = fixedmath.IMAX(0, fixedmath.IMIN(scaleShift, 28-fixedmath.Celt_ilog2(maxval)))
 	}
@@ -256,18 +292,98 @@ func cltMDCTForward(l *mdctLookup, in, out []int32, window []int16, overlap, shi
 		fp := 0
 		yp1 := 0
 		yp2 := stride * (N2 - 1)
-		for i := 0; i < N4; i++ {
-			t0 := trig[trigOff+i]
-			t1 := trig[trigOff+N4+i]
-			yr := fixedmath.PSHR32(sMul(f2[fp].i, t1)-sMul(f2[fp].r, t0), headroom)
-			yi := fixedmath.PSHR32(sMul(f2[fp].r, t1)+sMul(f2[fp].i, t0), headroom)
-			out[yp1] = yr
-			out[yp2] = yi
-			fp++
-			yp1 += 2 * stride
-			yp2 -= 2 * stride
+		if !mdctPostRotate(out, f2, l.rotTw[shift], stride, headroom) {
+			for i := 0; i < N4; i++ {
+				t0 := trig[trigOff+i]
+				t1 := trig[trigOff+N4+i]
+				yr := fixedmath.PSHR32(sMul(f2[fp].i, t1)-sMul(f2[fp].r, t0), headroom)
+				yi := fixedmath.PSHR32(sMul(f2[fp].r, t1)+sMul(f2[fp].i, t0), headroom)
+				out[yp1] = yr
+				out[yp2] = yi
+				fp++
+				yp1 += 2 * stride
+				yp2 -= 2 * stride
+			}
 		}
 	}
+}
+
+// The rotation wrappers below run one rotation loop of cltMDCTForward or
+// cltMDCTBackward through its kernel (the ...Kernel functions of
+// mdct_kernels_<arch>.go) and report whether it ran; when it did not, the caller runs
+// its loop. tw is the shift's rotTw table, bitrev its FFT's bit reversal, f2 the FFT
+// buffer, and N4 = len(bitrev) or len(tw)/2 its length. tw holds no -32768: the NEON
+// kernels multiply with SQDMULH, which saturates where S_MUL wraps when that twiddle
+// meets MinInt32, so their output would differ from the other paths. Every rotTw table
+// meets this (TestMDCTRotationTwiddlesPrecomputed), and nothing here scans for it.
+//
+// The arguments are checked here, on every target and before any flag test, by
+// comparing lengths: a reslice would only check capacity, and the kernels index from
+// the base pointer without bounds checks. The kernels then get slices of the exact
+// length they work on, as the ARMv6 ones take pointers to both ends of the strided
+// span. Every shape comes from the static mode tables, and stride (at most 8) and the
+// shifts (at most 29) from the codec, never from stream bytes, so a failed check is a
+// programming error and panics. The kernels' pre-rotations stop before a bitrev index
+// out of range; the wrappers panic then too, rather than leave f2 partly unwritten.
+
+// mdctPreRotate runs the forward pre-rotation and returns the largest absolute value
+// it stored, 0 when all are 0.
+func mdctPreRotate(f2 []kissFFTCpx, f []int32, tw, bitrev []int16, scale int16) (peak int32, ok bool) {
+	n4 := len(bitrev)
+	if n4 == 0 || len(tw) != 2*n4 || len(f) < 2*n4 || len(f2) < n4 {
+		panic("celt: MDCT pre-rotation arguments do not match the shape")
+	}
+	done, peak, ok := mdctPreRotateKernel(cpxAsInt32(f2[:n4]), f[:2*n4], tw, bitrev, scale)
+	if ok && done != n4 {
+		panic("celt: MDCT pre-rotation index out of range")
+	}
+	return peak, ok
+}
+
+// mdctPostRotate runs the forward post-rotation into out, stride values apart.
+func mdctPostRotate(out []int32, f2 []kissFFTCpx, tw []int16, stride, shift int) bool {
+	n4 := len(tw) / 2
+	if n4 == 0 || len(tw)&1 != 0 || len(f2) < n4 || stride < 1 || shift < 0 || shift > 31 ||
+		!holdsStrided(out, 2*n4, stride) {
+		panic("celt: MDCT post-rotation arguments do not match the shape")
+	}
+	return mdctPostRotateKernel(out[:(2*n4-1)*stride+1], cpxAsInt32(f2[:n4]), tw, stride, shift)
+}
+
+// imdctPreRotate runs the inverse pre-rotation from in, stride values apart.
+func imdctPreRotate(f2 []kissFFTCpx, in []int32, tw, bitrev []int16, stride, shift int) bool {
+	n4 := len(bitrev)
+	if n4 == 0 || len(tw) != 2*n4 || len(f2) < n4 || stride < 1 || shift < 0 || shift > 31 ||
+		!holdsStrided(in, 2*n4, stride) {
+		panic("celt: inverse MDCT pre-rotation arguments do not match the shape")
+	}
+	done, ok := imdctPreRotateKernel(cpxAsInt32(f2[:n4]), in[:(2*n4-1)*stride+1], tw, bitrev, stride, shift)
+	if ok && done != n4 {
+		panic("celt: inverse MDCT pre-rotation index out of range")
+	}
+	return ok
+}
+
+// imdctPostRotate runs the inverse post-rotation into out, which starts at
+// overlap/2 of the overlap-add buffer.
+func imdctPostRotate(out []int32, f2 []kissFFTCpx, tw []int16, shift int) bool {
+	n4 := len(tw) / 2
+	if n4 == 0 || len(tw)&1 != 0 || len(f2) < n4 || len(out) < 2*n4 || shift < 0 || shift > 31 {
+		panic("celt: inverse MDCT post-rotation arguments do not match the shape")
+	}
+	return imdctPostRotateKernel(out[:2*n4], cpxAsInt32(f2[:n4]), tw, shift)
+}
+
+// holdsStrided reports whether x has room for n values stride apart: (n-1)*stride+1
+// elements, not n*stride, as the last sub-block of an interleaved buffer is exactly that
+// long. A count or stride below 1 never fits. bits.Mul keeps the product from wrapping
+// on 32-bit targets.
+func holdsStrided(x []int32, n, stride int) bool {
+	if n < 1 || stride < 1 {
+		return false
+	}
+	hi, last := bits.Mul(uint(n-1), uint(stride))
+	return hi == 0 && last < uint(len(x))
 }
 
 // InverseMDCT drives clt_mdct_backward on mode48000_960 for LM in 0..3 (mono,
