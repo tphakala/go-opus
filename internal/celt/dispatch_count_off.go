@@ -21,11 +21,14 @@ package celt
 // the branch-free wrappers (band-gain, pitch, maxabs) the counter proves only that
 // the dispatcher is exercised; see the header of dispatch_count_test.go for exactly
 // what each kind of counter does and does not guarantee.
-func observeCombDispatch()          {}
-func observeBandGainDispatch()      {}
-func observeInnerProdDispatch()     {}
-func observeXcorrDispatch()         {}
-func observeMaxabs32Dispatch()      {}
-func observeMaxabs16Dispatch()      {}
-func observePvqArgmaxDispatch()     {}
+func observeCombDispatch()      {}
+func observeBandGainDispatch()  {}
+func observeInnerProdDispatch() {}
+func observeXcorrDispatch()     {}
+func observeMaxabs32Dispatch()  {}
+func observeMaxabs16Dispatch()  {}
+func observePvqArgmaxDispatch() {}
+
+// observeSpreadingHistDispatch marks the in-tree spreading histogram kernel
+// (spreading_hist_{amd64,arm64}.go).
 func observeSpreadingHistDispatch() {}
