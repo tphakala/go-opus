@@ -64,11 +64,13 @@ func TestHaar1SIMDExtremes(t *testing.T) {
 }
 
 // TestHaar1ShortSlicePanics checks that haar1 and haar1Generic bound the touched
-// region by len(X), not cap(X): an X one element short must panic, not write into
-// spare capacity, and an exact fit must not panic. Each stride takes its own loop in
-// haar1, and the odd N0 makes the bound (N0>>1)*stride*2 differ from N0*stride.
+// region by len(X), not cap(X): an X one element short must panic before writing
+// anything, and an exact fit must not panic or write into spare capacity. Each
+// stride takes its own loop in haar1, and the odd N0 makes the bound
+// (N0>>1)*stride*2 differ from N0*stride. The sentinel is nonzero, so any write of
+// the transform changes it.
 func TestHaar1ShortSlicePanics(t *testing.T) {
-	const N0 = 17
+	const N0, sentinel = 17, 1 << 20
 	fns := []struct {
 		name string
 		fn   func([]int32, int, int)
@@ -79,6 +81,9 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 			backing := make([]int32, need+8)
 			for _, n := range []int{need - 1, need} {
 				wantPanic := n < need
+				for i := range backing {
+					backing[i] = sentinel
+				}
 				panicked := func() (p bool) {
 					defer func() { p = recover() != nil }()
 					f.fn(backing[:n], N0, stride)
@@ -86,6 +91,17 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 				}()
 				if panicked != wantPanic {
 					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, n, cap(backing), panicked, wantPanic)
+				}
+				// A panic must come before any write; an exact fit writes only X.
+				untouched := n
+				if wantPanic {
+					untouched = 0
+				}
+				for i := untouched; i < len(backing); i++ {
+					if backing[i] != sentinel {
+						t.Errorf("%s stride=%d len=%d: backing[%d] written (%d)", f.name, stride, n, i, backing[i])
+						break
+					}
 				}
 			}
 		}
