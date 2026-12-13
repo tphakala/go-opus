@@ -117,36 +117,48 @@ func FuzzContainerReader(f *testing.F) {
 	f.Add(pageGapSeed(f))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		cr, err := newContainerReader(bufio.NewReader(bytes.NewReader(data)), nil)
-		if err != nil {
-			// OpusHead and OpusTags are cut for their size and fail only when one
-			// spans more than maxHeaderSpan, which a shorter input cannot.
-			if errors.Is(err, ErrPacketTooLarge) && len(data) <= maxHeaderSpan {
-				t.Fatalf("newContainerReader: %v", err)
+		fuzzContainer(t, data)
+		if signed := resignPages(data); !bytes.Equal(signed, data) {
+			fuzzContainer(t, signed)
+		}
+	})
+}
+
+// fuzzContainer is the body of FuzzContainerReader for one stream. Each input runs
+// a second time with its page checksums recomputed (resignPages), so a mutation
+// inside a page reaches the reader's sequence, flag and lacing handling instead of
+// failing the page check.
+func fuzzContainer(t *testing.T, data []byte) {
+	t.Helper()
+	cr, err := newContainerReader(bufio.NewReader(bytes.NewReader(data)), nil)
+	if err != nil {
+		// OpusHead and OpusTags are cut for their size and fail only when one
+		// spans more than maxHeaderSpan, which a shorter input cannot.
+		if errors.Is(err, ErrPacketTooLarge) && len(data) <= maxHeaderSpan {
+			t.Fatalf("newContainerReader: %v", err)
+		}
+		return
+	}
+	ref := refPackets(data)
+	for i := range 4096 {
+		p, err := cr.nextPacket()
+		if errors.Is(err, io.EOF) {
+			if i+2 != len(ref) {
+				t.Fatalf("stream ended after %d audio packets, the reference has %d", i, len(ref)-2)
 			}
 			return
 		}
-		ref := refPackets(data)
-		for i := range 4096 {
-			p, err := cr.nextPacket()
-			if errors.Is(err, io.EOF) {
-				if i+2 != len(ref) {
-					t.Fatalf("stream ended after %d audio packets, the reference has %d", i, len(ref)-2)
-				}
-				return
-			}
-			if err != nil {
-				return
-			}
-			// Whatever the bytes, no packet the reader assembles is over its limit.
-			if len(p) > cr.limit {
-				t.Fatalf("packet of %d bytes, limit %d", len(p), cr.limit)
-			}
-			if i+2 >= len(ref) || !bytes.Equal(p, ref[i+2]) {
-				t.Fatalf("packet %d (%d bytes) differs from the reference reassembly", i, len(p))
-			}
+		if err != nil {
+			return
 		}
-	})
+		// Whatever the bytes, no packet the reader assembles is over its limit.
+		if len(p) > cr.limit {
+			t.Fatalf("packet of %d bytes, limit %d", len(p), cr.limit)
+		}
+		if i+2 >= len(ref) || !bytes.Equal(p, ref[i+2]) {
+			t.Fatalf("packet %d (%d bytes) differs from the reference reassembly", i, len(p))
+		}
+	}
 }
 
 // refPackets reassembles the packets of the logical stream in data, OpusHead and
@@ -217,10 +229,8 @@ func oversizedPacketSeed(f *testing.F) []byte {
 
 // pageGapSeed returns a stream with the page that ends the first audio packet and
 // starts the second removed, so the page after it continues a packet whose start
-// is gone. The CRC covers a page's sequence number and the reader checks it
-// (page.go:171-174), so a mutation cannot renumber a page; a gap opens only when a
-// whole page is removed, repeated or moved. This seed removes one, so the fuzzer
-// starts on the gap path.
+// is gone. The target re-signs pages, so a mutated sequence number also reaches
+// the gap check; this seed starts the fuzzer with a whole page removed.
 func pageGapSeed(f *testing.F) []byte {
 	f.Helper()
 	pk := filled(600) // lacing values 255, 255, 90

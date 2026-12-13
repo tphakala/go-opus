@@ -254,8 +254,8 @@ func TestContainerReleasesOversizedPacketBuffers(t *testing.T) {
 		t.Errorf("partial capacity %d after the large packet, want at most %d", c, maxReusedBuf)
 	}
 
-	// A packet left dangling (its next page does not continue it) is dropped by a
-	// page that starts a packet of its own, which must release the buffer too.
+	// A packet left dangling (its next page does not continue it) is dropped, not
+	// joined to the packet that page starts, and its buffer is released too.
 	buf.Reset()
 	writeContainer(t, &buf, testStreamsHead(2, preSkip), opusTags{vendor: "v"}, nil, dur, 0)
 	cr, err := newContainerReader(bufio.NewReader(bytes.NewReader(buf.Bytes())), nil)
@@ -279,6 +279,13 @@ func TestContainerReleasesOversizedPacketBuffers(t *testing.T) {
 	pg := page{serial: cr.serial, sequence: 3, granule: dur, segTable: []byte{17}, body: make([]byte, 17)}
 	if err := cr.processPage(&pg); err != nil {
 		t.Fatalf("processPage: %v", err)
+	}
+	if len(cr.queue) != 1 || len(cr.queue[0]) != 17 {
+		sizes := make([]int, len(cr.queue))
+		for i, q := range cr.queue {
+			sizes[i] = len(q)
+		}
+		t.Errorf("queue after the dangling packet holds packets of %v bytes, want one of 17", sizes)
 	}
 	if c := cap(cr.partial); c > maxReusedBuf {
 		t.Errorf("partial capacity %d after the dangling packet was dropped, want at most %d", c, maxReusedBuf)

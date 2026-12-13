@@ -2,7 +2,9 @@ package oggopus
 
 import (
 	"bytes"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -198,5 +200,122 @@ func TestReaderDropsPacketsAcrossMissingPage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReaderHeaderPagesExemptFromGapRules pins that the rules for audio pages
+// after a sequence gap or a continued flag with nothing pending do not apply to
+// header pages: a header packet is joined across a missing page, and the bytes of
+// a header page with a stray continued flag are kept. The joined OpusTags is then
+// parsed as usual, so its length decides the outcome: one shorter than 61,440
+// bytes fails on its comment lengths, a longer one is cut and passes on its magic
+// (RFC 7845 section 5.2). refPackets must agree with the reader on each.
+func TestReaderHeaderPagesExemptFromGapRules(t *testing.T) {
+	stream := func(tags []byte, contTags bool) []byte {
+		p := &pager{t: t, serial: 0x1234, max: maxPageSegments}
+		p.add(testHead(1, 312).marshal(), 0)
+		p.flush(false)
+		p.max = 100 // OpusTags pages of 100 lacing values, 25,500 bytes
+		p.cont = contTags
+		p.add(tags, 0)
+		p.flush(false)
+		p.max = maxPageSegments
+		for i := range 5 {
+			p.add(filled(17), int64((i+1)*960))
+		}
+		p.flush(true)
+		return p.out.Bytes()
+	}
+	sameAudio := func(t *testing.T, s []byte, wantN int) {
+		t.Helper()
+		_, got := readContainer(t, bytes.NewReader(s))
+		ref := refPackets(s)
+		if len(got) != wantN || len(ref) != wantN+2 {
+			t.Fatalf("reader yields %d audio packets, refPackets %d; want %d", len(got), len(ref)-2, wantN)
+		}
+		for i := range got {
+			if !bytes.Equal(got[i], ref[i+2]) {
+				t.Fatalf("audio packet %d differs from refPackets", i)
+			}
+		}
+	}
+
+	rows := []struct {
+		name    string
+		comment int  // length of the one comment
+		cut     bool // the joined OpusTags reaches 61,440 bytes, so NewDecoder checks only its magic
+	}{
+		{"joined OpusTags fails its parse", 60000, false},
+		{"joined OpusTags is cut", 100000, true},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			tags := opusTags{vendor: "v", comments: []string{strings.Repeat("x", row.comment)}}.marshal()
+			whole := stream(tags, false)
+			offs, _, _ := pageMetaOf(t, whole)
+			damaged := slices.Concat(whole[:offs[2]], whole[offs[3]:]) // without the second OpusTags page
+			joined := slices.Concat(tags[:25500], tags[2*25500:])
+			joined = joined[:min(len(joined), maxHeaderPacketLen)]
+			if ref := refPackets(damaged); len(ref) < 2 || !bytes.Equal(ref[1], joined) {
+				t.Fatalf("refPackets does not join OpusTags across the missing page")
+			}
+			_, err := NewDecoder(bytes.NewReader(damaged))
+			if !row.cut {
+				if err == nil || errors.Is(err, ErrPacketTooLarge) || errors.Is(err, ErrNotOpus) {
+					t.Fatalf("NewDecoder: %v; want a plain OpusTags error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("NewDecoder: %v", err)
+			}
+			sameAudio(t, damaged, 5)
+		})
+	}
+
+	t.Run("continued flag on the OpusTags page", func(t *testing.T) {
+		s := stream(opusTags{vendor: "v"}.marshal(), true)
+		if _, err := NewDecoder(bytes.NewReader(s)); err != nil {
+			t.Fatalf("NewDecoder: %v", err)
+		}
+		sameAudio(t, s, 5)
+	})
+}
+
+// TestReaderRepeatedPage pins that a page sent twice counts as a sequence gap.
+// The packet left pending when the first copy ends is dropped rather than fused
+// with the tail the second copy repeats, that tail is skipped, and the packets
+// that complete on the second copy are queued again. refPackets must agree.
+func TestReaderRepeatedPage(t *testing.T) {
+	pkts := make([][]byte, 12)
+	for i := range pkts {
+		pkts[i] = filled(600) // lacing [255 255 90]
+		pkts[i][1] = byte(i)
+	}
+	stream := limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), pkts, 5, true)
+	offs, _, _ := pageMetaOf(t, stream)
+	// Audio page 1 completes packet 1, holds packet 2 and starts packet 3.
+	pg, _, err := parsePage(stream[offs[3]:])
+	if err != nil || !bytes.Equal(pg.segTable, []byte{90, 255, 255, 90, 255}) {
+		t.Fatalf("audio page 1 lacing %v, %v; want [90 255 255 90 255]", pg.segTable, err)
+	}
+	damaged := slices.Concat(stream[:offs[4]], stream[offs[3]:offs[4]], stream[offs[4]:])
+
+	ids := func(pkts [][]byte) []int {
+		out := make([]int, len(pkts))
+		for i, p := range pkts {
+			out[i] = -len(p) // a packet of another length shows as its negated length
+			if len(p) == 600 {
+				out[i] = int(p[1])
+			}
+		}
+		return out
+	}
+	want := []int{0, 1, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}
+	if _, got := readContainer(t, bytes.NewReader(damaged)); !slices.Equal(ids(got), want) {
+		t.Errorf("reader yields packets %v, want %v", ids(got), want)
+	}
+	if ref := refPackets(damaged); len(ref) < 2 || !slices.Equal(ids(ref[2:]), want) {
+		t.Errorf("refPackets yields audio packets %v, want %v", ids(ref[min(2, len(ref)):]), want)
 	}
 }
