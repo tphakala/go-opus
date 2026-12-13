@@ -3,7 +3,6 @@ package celt
 import (
 	"math"
 	"math/rand"
-	"runtime"
 	"testing"
 )
 
@@ -89,14 +88,13 @@ func spreadingHistPatterns(r *rand.Rand, n int) [][]int32 {
 
 // TestSpreadingHistMatchesGeneric pins the dispatched spreadingHist (the NEON or
 // SSE2 kernel on arm64/amd64) to the pure-Go spreadingHistGeneric across every N
-// tail remainder and the adversarial patterns above. On architectures without a
-// kernel the two are the same function, so this is a no-op there; the value is on
-// arm64/amd64. spreadingHistGeneric itself is pinned to libopus by
+// tail remainder and the adversarial patterns above. It skips where the kernel is
+// off: other GOARCHes, and SIMD_DISABLE=all. spreadingHistGeneric itself is pinned to libopus by
 // TestSpreadingDecisionMatchesC, so a green kernel here is transitively bit-exact
 // against C.
 func TestSpreadingHistMatchesGeneric(t *testing.T) {
-	if runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64" {
-		t.Skip("no SIMD kernel on this GOARCH: spreadingHist == spreadingHistGeneric, so the comparison is a tautology")
+	if !hasSpreadingHistAsm {
+		t.Skip("spreading histogram kernel is off (no kernel on this GOARCH, or SIMD_DISABLE): spreadingHist == spreadingHistGeneric, so the comparison is a tautology")
 	}
 	r := rand.New(rand.NewSource(0x533D))
 	for _, n := range spreadingHistNs {
@@ -126,8 +124,9 @@ func TestSpreadingHistMatchesGeneric(t *testing.T) {
 // FuzzSpreadingHist pins the dispatched kernel to the pure-Go reference over
 // coverage-guided int32 inputs, the convention pitch_simd_test.go establishes for
 // every SIMD kernel in this package (FuzzCeltInnerProd / FuzzXcorrKernel). It is a
-// no-op self-comparison on architectures without a kernel; the value is on
-// arm64/amd64, where it explores the int32^N domain far past the fixed patterns.
+// self-comparison where the kernel is off (other GOARCHes, or SIMD_DISABLE: all,
+// and on arm64 also neon); the value is on arm64/amd64, where it explores the
+// int32^N domain far past the fixed patterns.
 func FuzzSpreadingHist(f *testing.F) {
 	f.Add([]byte{0x00, 0x00, 0x00, 0x00}, 1)
 	f.Add([]byte{0xff, 0xff, 0xff, 0x7f}, 1) // MaxInt32: x>>10 overflows int16

@@ -26,9 +26,10 @@ import (
 //     both a shape above the branch (counter MUST move) and one below it (counter
 //     must NOT move), so the counter is proven to track the branch, not merely the
 //     call. This is the case issue #72 was filed for and it is fully closed here.
-//     The PVQ position search branches on the CPU instead of on a shape: its counter
-//     must move once per pulse when simd reports the ARMv6 kernels, and never on any
-//     other CPU or with SIMD_DISABLE=all.
+//     The in-tree kernels branch on the CPU instead of on a shape: the PVQ counter
+//     must move once per pulse when simd reports the ARMv6 kernels, and the spreading
+//     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
+//     arm64; neither moves on any other CPU or with SIMD_DISABLE=all.
 //
 //   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
 //     fallback: they delegate to the library unconditionally (past an empty-input
@@ -191,5 +192,24 @@ func TestPvqArgmaxDispatchObserved(t *testing.T) {
 	opPvqSearch(X, make([]int32, N), K, N, &scratch{})
 	if got := pvqArgmaxDispatches.Load() - before; got != want {
 		t.Fatalf("pvqArgmaxAsm ran for %d of %d pulses, want %d (cpu.Info() = %q)", got, K, want, cpu.Info())
+	}
+}
+
+// TestSpreadingHistDispatchObserved checks that the spreading histogram kernel runs once
+// per call where simd reports SSE2 (amd64) or NEON (arm64), and never on other GOARCHes or
+// with SIMD_DISABLE=all. cpu.X86 is filled only on amd64 and cpu.ARM64 only on arm64,
+// exactly the two GOARCHes with a kernel. The expected count comes from simd's flags, not
+// from hasSpreadingHistAsm, so a flag that is stuck, or that ignores SIMD_DISABLE, fails.
+// TestSIMDFallbackForced checks that SIMD_DISABLE=all clears the flags.
+func TestSpreadingHistDispatchObserved(t *testing.T) {
+	want := uint64(0)
+	if cpu.X86.SSE2 || cpu.ARM64.NEON {
+		want = 1
+	}
+	x := make([]int32, 16)
+	before := spreadingHistDispatches.Load()
+	spreadingHist(x, len(x))
+	if got := spreadingHistDispatches.Load() - before; got != want {
+		t.Fatalf("spreading histogram kernel ran %d times, want %d (cpu.Info() = %q)", got, want, cpu.Info())
 	}
 }
