@@ -6,8 +6,8 @@ package celt
 // make (comb_simd.go, bandgain_simd.go, pitch_simd.go, maxabs_simd.go,
 // spreading_hist_{amd64,arm64}.go, fft_kernels_{amd64,arm64,arm}.go, and the PVQ
 // search in vq.go) compile to these empty functions, which the compiler inlines to
-// nothing, so a normal build carries no counter and no cost (the comb zero-alloc guarantee and the tuned hot-path
-// codegen are unaffected). The counting twins in dispatch_count.go take over under
+// nothing, so a normal build carries no counter and no cost (the comb zero-alloc
+// guarantee and the tuned hot-path codegen are unaffected). The counting twins in dispatch_count.go take over under
 // -tags dispatchcount, where dispatch_count_test.go asserts each dispatcher actually
 // reached its vector kernel.
 //

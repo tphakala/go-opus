@@ -5,8 +5,8 @@ import "testing"
 // TestStageTwiddlesPrecomputed independently re-walks the opusFFTImpl fstride/m
 // factorization and, for every twiddled stage (m > 1, radix 3, 4 or 5), asserts that
 // st.stageTw[stage] is the radix-1 strided twiddle gathers r*j*fstride (r = 1 to
-// radix-1) laid end to end, computed inline here (not through the production
-// packTwiddleRun, so an r/i swap or layout bug in that helper is caught too). Radix-2
+// radix-1) laid end to end, computed inline here from the factor table, so an r/i
+// swap, a wrong stride or a stage index off by one in buildStageTwiddles fails. Radix-2
 // stages and the m == 1 stage take no table and must stay nil. No value may be -32768:
 // the NEON kernels multiply with SQDMULH, which saturates where S_MUL wraps for that
 // twiddle, and nothing scans for it at run time. The kernels and kfBfly3/4/5 read

@@ -98,24 +98,15 @@ func (st *kissFFTState) buildStageTwiddles() {
 			bf := fstride[i] << shift
 			tw := make([]int16, 0, 2*(p-1)*m)
 			for r := 1; r < p; r++ {
-				tw = append(tw, packTwiddleRun(st.twiddles, r*bf, m)...)
+				for j := 0; j < m; j++ {
+					c := st.twiddles[j*r*bf]
+					tw = append(tw, c.r, c.i)
+				}
 			}
 			st.stageTw[i] = tw
 		}
 		m = m2
 	}
-}
-
-// packTwiddleRun gathers the strided twiddles tw[j*stride] for j in 0..count-1 into
-// the contiguous Q15 [tr,ti,tr,ti,...] int16 layout the stage kernels take.
-func packTwiddleRun(tw []kissTwiddleCpx, stride, count int) []int16 {
-	p := make([]int16, 2*count)
-	for j := 0; j < count; j++ {
-		c := tw[j*stride]
-		p[2*j] = c.r
-		p[2*j+1] = c.i
-	}
-	return p
 }
 
 // kissFFTCpx mirrors celt/kiss_fft.h kiss_fft_cpx in the FIXED_POINT build: r
@@ -319,24 +310,17 @@ func kfBfly3(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
 	}
 }
 
-// bfly5Consts returns the fifth-root-of-unity twiddle constants ya, yb of the radix-5
-// butterfly.
-func bfly5Consts() (ya, yb kissTwiddleCpx) {
-	ya = kissTwiddleCpx{
-		r: int16(fixedmath.QCONST32(0.30901699, coefShift-1)),
-		i: int16(-fixedmath.QCONST32(0.95105652, coefShift-1)),
-	}
-	yb = kissTwiddleCpx{
-		r: int16(-fixedmath.QCONST32(0.80901699, coefShift-1)),
-		i: int16(-fixedmath.QCONST32(0.58778525, coefShift-1)),
-	}
-	return ya, yb
-}
-
 // kf_bfly5 is the radix-5 butterfly. ya and yb are the fixed constants derived
 // from the fifth roots of unity. (celt/kiss_fft.c:239)
 func kfBfly5(fout []kissFFTCpx, fstride int, st *kissFFTState, m, N, mm int) {
-	ya, yb := bfly5Consts()
+	ya := kissTwiddleCpx{
+		r: int16(fixedmath.QCONST32(0.30901699, coefShift-1)),
+		i: int16(-fixedmath.QCONST32(0.95105652, coefShift-1)),
+	}
+	yb := kissTwiddleCpx{
+		r: int16(-fixedmath.QCONST32(0.80901699, coefShift-1)),
+		i: int16(-fixedmath.QCONST32(0.58778525, coefShift-1)),
+	}
 	tw := st.twiddles
 	for i := 0; i < N; i++ {
 		b0 := i * mm
