@@ -25,9 +25,7 @@ is licensed under the same 3-clause BSD license (see LICENSE).
 
 - github.com/tphakala/simd (MIT, same author) is a runtime dependency. It backs
   the two hot pitch kernels (celt_inner_prod and xcorr_kernel) through
-  i16.DotProduct and i16.XCorr, the radix-3/radix-5 FFT butterflies
-  (kiss_fft.go) through the cint fixed-point complex ops (cint.Mul / Add / Sub /
-  MulByScalar), the in-place Q31 scale of the haar1 transform through
+  i16.DotProduct and i16.XCorr, the in-place Q31 scale of the haar1 transform through
   i32.ScaleQ31, the band-gain requant on both paths (normaliseBands /
   denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst) through
   i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
@@ -39,12 +37,16 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   kernel keeps a scalar reference (internal/celt/pitch_ref.go for pitch,
   internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32 kernels,
   internal/celt/comb_ref.go for the comb filter, internal/celt/maxabs_ref.go for
-  the peak scans, the frozen *Scalar butterflies for the FFT) that the library
+  the peak scans) that the library
   results are asserted bit-exact against
   (internal/celt/pitch_simd_test.go, internal/celt/haar1_simd_test.go,
   internal/celt/bandgain_simd_test.go,
-  internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go,
-  internal/celt/fft_cint_oracle_test.go).
+  internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go).
+- The FFT stage kernels in internal/celt (fft_kernels_amd64.s, fft_kernels_arm64.s,
+  fft_kernels_arm.s) are ported from github.com/tphakala/simd 45b9bce (package
+  cint) by the same author and are covered by this module's license. They are
+  checked bit-exact against the C-shaped kfBfly2 to kfBfly5 and the frozen
+  reference in internal/celt/fft_oracle_test.go.
 - The asmcheck package of github.com/tphakala/simd checks the hand-written
   assembly in internal/celt (internal/celt/asm_check_test.go). It pulls
   golang.org/x/arch (BSD 3-clause, indirect) for its ARM disassemblers. Only
