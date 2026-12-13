@@ -244,8 +244,15 @@ var mdctShapes = []struct{ shift, B int }{
 // mdctSentinel fills the slots no transform call may write.
 const mdctSentinel = int32(0x5EED5EED)
 
-// mdctInputs returns the data sets of TestMDCTMatchesFrozenRef for a buffer of n values.
-func mdctInputs(n int, r *rand.Rand) map[string][]int32 {
+// mdctInput is one named data set of mdctInputs.
+type mdctInput struct {
+	name string
+	data []int32
+}
+
+// mdctInputs returns the data sets of TestMDCTMatchesFrozenRef for a buffer of n values,
+// in a fixed order, so every draw from r happens in the same order on every run.
+func mdctInputs(n int, r *rand.Rand) []mdctInput {
 	fill := func(f func(i int) int32) []int32 {
 		x := make([]int32, n)
 		for i := range x {
@@ -253,28 +260,28 @@ func mdctInputs(n int, r *rand.Rand) map[string][]int32 {
 		}
 		return x
 	}
-	sets := map[string][]int32{
-		"zeros": make([]int32, n),
-		"impulse": fill(func(i int) int32 {
+	sets := []mdctInput{
+		{"zeros", make([]int32, n)},
+		{"impulse", fill(func(i int) int32 {
 			if i == n/3 {
 				return 1 << 28
 			}
 			return 0
-		}),
-		"maxint": fill(func(int) int32 { return math.MaxInt32 }),
-		"minint": fill(func(int) int32 { return math.MinInt32 }),
-		"alternating": fill(func(i int) int32 {
+		})},
+		{"maxint", fill(func(int) int32 { return math.MaxInt32 })},
+		{"minint", fill(func(int) int32 { return math.MinInt32 })},
+		{"alternating", fill(func(i int) int32 {
 			if i&1 == 0 {
 				return math.MaxInt32
 			}
 			return math.MinInt32
-		}),
-		"full": fill(func(int) int32 { return int32(r.Uint32()) }),
+		})},
+		{"full", fill(func(int) int32 { return int32(r.Uint32()) })},
 	}
 	for _, bits := range []int{4, 12, 20, 28} {
 		for trial := 0; trial < 3; trial++ {
 			lim := int64(1) << bits
-			sets[fmt.Sprintf("random 2^%d #%d", bits, trial)] = fill(func(int) int32 { return int32(r.Int64N(2*lim+1) - lim) })
+			sets = append(sets, mdctInput{fmt.Sprintf("random 2^%d #%d", bits, trial), fill(func(int) int32 { return int32(r.Int64N(2*lim+1) - lim) })})
 		}
 	}
 	return sets
@@ -297,7 +304,8 @@ func TestMDCTMatchesFrozenRef(t *testing.T) {
 		N2 := m.mdct.n >> s.shift >> 1
 		B := s.B
 
-		for name, in := range mdctInputs(B*N2+overlap, r) {
+		for _, set := range mdctInputs(B*N2+overlap, r) {
+			name, in := set.name, set.data
 			got := slices.Repeat([]int32{mdctSentinel}, N2*B)
 			want := slices.Clone(got)
 			for b := 0; b < B; b++ {
@@ -311,7 +319,8 @@ func TestMDCTMatchesFrozenRef(t *testing.T) {
 		}
 
 		const pad = 16
-		for name, in := range mdctInputs(B*N2, r) {
+		for _, set := range mdctInputs(B*N2, r) {
+			name, in := set.name, set.data
 			got := make([]int32, N2*B+overlap/2+pad)
 			for i := range got {
 				got[i] = int32(r.Uint32())
@@ -477,7 +486,8 @@ func TestMDCTRotationKernels(t *testing.T) {
 		if sh.static {
 			strides = append(strides, 3)
 		}
-		for name, data := range mdctInputs(n2*3+pad, r) {
+		for _, set := range mdctInputs(n2*3+pad, r) {
+			name, data := set.name, set.data
 			// Forward pre-rotation: f is 2*N4 values, f2 gets every entry.
 			for _, scale := range []int16{17476, -32768} {
 				got := slices.Repeat([]kissFFTCpx{{mdctSentinel, mdctSentinel}}, n4+pad)

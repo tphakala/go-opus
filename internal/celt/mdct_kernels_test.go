@@ -3,6 +3,7 @@ package celt
 import (
 	"math"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -32,14 +33,14 @@ func TestMDCTRotationArgumentPanics(t *testing.T) {
 		{"forward pre f short", func() bool { _, ok := mdctPreRotate(f2[:n4], buf[:2*n4-1], tw[:2*n4], bitrev[:n4], 1); return ok }},
 		{"forward pre tw short", func() bool { _, ok := mdctPreRotate(f2[:n4], buf[:2*n4], tw[:2*n4-1], bitrev[:n4], 1); return ok }},
 		{"forward pre tw long", func() bool { _, ok := mdctPreRotate(f2[:n4], buf[:2*n4], tw[:2*n4+2], bitrev[:n4], 1); return ok }},
-		{"forward pre bitrev empty", func() bool { _, ok := mdctPreRotate(f2[:n4], buf[:2*n4], tw[:2*n4], bitrev[:0], 1); return ok }},
+		{"forward pre bitrev empty", func() bool { _, ok := mdctPreRotate(f2[:n4], buf[:2*n4], tw[:0], bitrev[:0], 1); return ok }},
 
 		// mdctPostRotate(out, f2, tw, stride, shift)
 		{"forward post out short", func() bool { return mdctPostRotate(buf[:span3-1], f2[:n4], tw[:2*n4], 3, 0) }},
 		{"forward post out short stride 1", func() bool { return mdctPostRotate(buf[:span1-1], f2[:n4], tw[:2*n4], 1, 0) }},
 		{"forward post f2 short", func() bool { return mdctPostRotate(buf[:span1], f2[:n4-1], tw[:2*n4], 1, 0) }},
 		{"forward post tw odd", func() bool { return mdctPostRotate(buf[:span1], f2[:n4], tw[:2*n4-1], 1, 0) }},
-		{"forward post tw empty", func() bool { return mdctPostRotate(buf[:span1], f2[:n4], tw[:0], 1, 0) }},
+		{"forward post empty shape", func() bool { return mdctPostRotate(buf[:span1], f2[:n4], tw[:0], 1, 0) }},
 		{"forward post stride 0", func() bool { return mdctPostRotate(buf[:span1], f2[:n4], tw[:2*n4], 0, 0) }},
 		{"forward post stride -1", func() bool { return mdctPostRotate(buf[:span1], f2[:n4], tw[:2*n4], -1, 0) }},
 		{"forward post stride int overflow", func() bool { return mdctPostRotate(buf[:span1], f2[:n4], tw[:2*n4], overflowInt, 0) }},
@@ -52,7 +53,7 @@ func TestMDCTRotationArgumentPanics(t *testing.T) {
 		{"inverse pre in short", func() bool { return imdctPreRotate(f2[:n4], buf[:span3-1], tw[:2*n4], bitrev[:n4], 3, 0) }},
 		{"inverse pre tw short", func() bool { return imdctPreRotate(f2[:n4], buf[:span1], tw[:2*n4-1], bitrev[:n4], 1, 0) }},
 		{"inverse pre tw long", func() bool { return imdctPreRotate(f2[:n4], buf[:span1], tw[:2*n4+2], bitrev[:n4], 1, 0) }},
-		{"inverse pre bitrev empty", func() bool { return imdctPreRotate(f2[:n4], buf[:span1], tw[:2*n4], bitrev[:0], 1, 0) }},
+		{"inverse pre empty shape", func() bool { return imdctPreRotate(f2[:n4], buf[:span1], tw[:0], bitrev[:0], 1, 0) }},
 		{"inverse pre stride 0", func() bool { return imdctPreRotate(f2[:n4], buf[:span1], tw[:2*n4], bitrev[:n4], 0, 0) }},
 		{"inverse pre stride -1", func() bool { return imdctPreRotate(f2[:n4], buf[:span1], tw[:2*n4], bitrev[:n4], -1, 0) }},
 		{"inverse pre stride int overflow", func() bool {
@@ -75,8 +76,8 @@ func TestMDCTRotationArgumentPanics(t *testing.T) {
 	for _, c := range cases {
 		func() {
 			defer func() {
-				if recover() == nil {
-					t.Errorf("%s: did not panic (kernels %v)", c.name, hasMDCTKernels)
+				if p := recover(); !isWrapperPanic(p) {
+					t.Errorf("%s: panic %v, want a celt: argument panic (kernels %v)", c.name, p, hasMDCTKernels)
 				}
 			}()
 			c.call()
@@ -100,8 +101,8 @@ func TestMDCTRotationArgumentPanics(t *testing.T) {
 		} {
 			func() {
 				defer func() {
-					if p := recover(); (p != nil) != hasMDCTKernels {
-						t.Errorf("%s with bitrev entry %d: panicked %v, want %v", c.name, bad, p != nil, hasMDCTKernels)
+					if p := recover(); (p != nil) != hasMDCTKernels || (p != nil && !isWrapperPanic(p)) {
+						t.Errorf("%s with bitrev entry %d: panic %v, want a celt: panic %v", c.name, bad, p, hasMDCTKernels)
 					}
 				}()
 				if c.call() {
@@ -110,6 +111,13 @@ func TestMDCTRotationArgumentPanics(t *testing.T) {
 			}()
 		}
 	}
+}
+
+// isWrapperPanic reports whether a recovered value is one of the wrappers' own panics,
+// not a runtime error such as a slice bounds failure.
+func isWrapperPanic(p any) bool {
+	s, ok := p.(string)
+	return ok && strings.HasPrefix(s, "celt:")
 }
 
 // TestMDCTRotationTwiddlesPrecomputed checks the rotation twiddles built at init against
