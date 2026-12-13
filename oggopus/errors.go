@@ -20,10 +20,11 @@ var (
 	// Decoder.SeekToSampleExact cannot work on this stream: the source given to NewDecoder or Reset is not a working
 	// io.Seeker, it cannot seek relative to its end, or the stream has a layout the
 	// granule arithmetic cannot describe (audio data on the OpusTags page, a final
-	// granule position below the initial granule position plus the pre-skip, or,
-	// without an end-of-stream page, granule positions that fall below the initial
-	// one or overflow the sample count), or a packet that Length has to measure has
-	// no readable duration (see Decoder.Length).
+	// granule position below the initial granule position plus the pre-skip, no
+	// audio page with a granule position of zero or more although the first audio
+	// page passes its check, or, without an end-of-stream page, granule positions
+	// that fall below the initial one or overflow the sample count), or a packet
+	// that Length has to measure has no readable duration (see Decoder.Length).
 	// The Decoder stays usable for sequential decoding.
 	ErrSeekUnsupported = errors.New("oggopus: seek unsupported")
 	// ErrInvalidSeek reports a SeekToSample or SeekToSampleExact call with a negative

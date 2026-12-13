@@ -35,8 +35,9 @@
 // recorded in OpusHead.
 //
 // When the source is an io.ReadSeeker, Decoder.Length reports the exact number of
-// per-channel samples the stream decodes to and Decoder.SeekToSample repositions
-// the decoder at a sample index. SeekToSample has the same signature as in
+// per-channel samples a well-formed stream decodes to (oggopus.Decoder.Length
+// describes malformed ones) and Decoder.SeekToSample repositions the decoder at
+// a sample index. SeekToSample has the same signature as in
 // go-flac's and go-mp3's pcm decoders. It lands on the exact sample and is fast,
 // but the audio after it can differ slightly from sequential decoding;
 // Decoder.SeekToSampleExact gives output identical to sequential decoding, at a

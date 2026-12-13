@@ -300,3 +300,71 @@ func TestSeekToSampleExactRestartsOnlyWhenNeeded(t *testing.T) {
 		}
 	})
 }
+
+// TestSeekStopsAtEarlierEndOfStream pins that a seek on a same-serial chain whose
+// first link ends with an end-of-stream page returns the end of what sequential
+// decoding yields, not a position past it. The first page trims the stream to
+// 2816-312 = 2504 samples, and the later pages claim more, so Length is larger
+// than what Read yields. Before the fix the pre-roll drop ran before the end trim and counted
+// samples past the trim as delivered, so the seek returned the target (or a
+// position past 2504) and Read then returned io.EOF at once.
+func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
+	const end = 2816 - 312 // samples sequential decoding yields
+	_, base := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 3*48000, 64000)))
+	pkts := make([][]byte, 3+3+115)
+	for i := range pkts {
+		pkts[i] = base[i%len(base)]
+	}
+	stream := hostileChain(t, pkts, earlyEndChain, 312, 0, 2)
+	if got := len(streamingDecode(t, stream)) / 2; got != end {
+		t.Fatalf("sequential decoding yields %d samples, want %d", got, end)
+	}
+
+	seekToEnd := func(t *testing.T, d *Decoder, target int64, when string) {
+		t.Helper()
+		if got, err := d.SeekToSampleExact(target); err != nil || got != end {
+			t.Fatalf("%s: SeekToSampleExact(%d) = %d, %v; want %d", when, target, got, err, end)
+		}
+	}
+	rows := []struct {
+		name   string
+		target int64
+	}{
+		{"at the end trim", end},
+		{"inside the trimmed packet", 2540},
+		{"near the largest int64", math.MaxInt64 - 313},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			d := seekDecoder(t, stream)
+			seekToEnd(t, d, row.target, "fresh decoder")
+			// Again on the same decoder: a fix that only clamped the returned index
+			// would leave the decoder past the end, and this call would return the
+			// target from the samples already decoded.
+			seekToEnd(t, d, row.target, "repeated")
+			if n, err := d.Read(make([]byte, 64)); n != 0 || !errors.Is(err, io.EOF) {
+				t.Fatalf("Read after the seek = %d, %v; want io.EOF", n, err)
+			}
+
+			// Forward from an earlier exact seek, without a restart.
+			d = seekDecoder(t, stream)
+			if got, err := d.SeekToSampleExact(1000); err != nil || got != 1000 {
+				t.Fatalf("SeekToSampleExact(1000) = %d, %v", got, err)
+			}
+			seekToEnd(t, d, row.target, "after SeekToSampleExact(1000)")
+		})
+	}
+
+	// SeekToSample on the same first link followed by pages without the flag:
+	// Length is counted past the first link, so the seek sets no limit and
+	// learns the first link's end trim only when it decodes that page.
+	t.Run("SeekToSample without a final end-of-stream page", func(t *testing.T) {
+		d := seekDecoder(t, hostileChain(t, pkts, []hostilePage{{3, 2816}, {3, 5000}, {3, 7880}}, 312, 0))
+		if got, err := d.SeekToSample(2540); err != nil || got != end {
+			t.Fatalf("SeekToSample(2540) = %d, %v; want %d", got, err, end)
+		}
+		if n, err := d.Read(make([]byte, 64)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("Read after the seek = %d, %v; want io.EOF", n, err)
+		}
+	})
+}

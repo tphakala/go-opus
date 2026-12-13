@@ -54,8 +54,9 @@ type Info struct {
 //
 // When the reader given to NewDecoder or Reset is an io.ReadSeeker whose Seek
 // works (the position is queried when the Decoder is bound to the source),
-// Length reports the exact sample count, and SeekToSample and SeekToSampleExact
-// reposition the decoder at a sample index. All three cover the first logical
+// Length reports the exact sample count of a well-formed stream (Length describes
+// malformed ones), and SeekToSample and SeekToSampleExact reposition the decoder
+// at a sample index. All three cover the first logical
 // stream only, matching sequential decoding, which stops at the first end-of-stream
 // page; links are told apart by serial number, as described for Length. For any
 // other source they return ErrSeekUnsupported and the Decoder decodes sequentially
@@ -74,7 +75,7 @@ type Decoder struct {
 	pcm         []byte        // view of pcmBuf awaiting delivery
 	br          *bufio.Reader // source read buffer, kept across Reset and re-pointed at each source
 	preSkipLeft int           // pre-skip samples per channel still to drop
-	delivered   int64         // per-channel index of the next sample: the samples produced so far, counted from where a seek landed; saturates at the largest int64
+	delivered   int64         // per-channel index of the next sample: the samples produced so far, counted from where a seek landed; saturates at the largest int64, and once limit is known never passes it unless it was already past it
 	limit       int64         // total output samples per channel, or -1 until known
 
 	// Seeking state. rs is nil unless the source is a working io.ReadSeeker. idx is
@@ -388,9 +389,10 @@ func (d *Decoder) WriteTo(w io.Writer) (int64, error) {
 
 // fill decodes the next packet into d.pcm, applying the pre-skip drop at the
 // start and the granule end-trim at the end. After a seek it also discards the
-// pre-roll samples before the target index (skipTo). It reports done when the
-// stream is fully consumed or a seek positioned the decoder at its end. It latches
-// an ErrPacketTooLarge in d.err.
+// pre-roll samples before the target index (skipTo); the end trim runs first, so
+// samples past the limit are neither dropped as pre-roll nor counted in
+// d.delivered. It reports done when the stream is fully consumed or a seek
+// positioned the decoder at its end. It latches an ErrPacketTooLarge in d.err.
 func (d *Decoder) fill() (done bool, err error) {
 	if d.atEnd {
 		return true, nil
@@ -429,6 +431,19 @@ func (d *Decoder) fill() (done bool, err error) {
 		perChan -= drop
 		d.preSkipLeft -= drop
 	}
+	// End-trim so the total delivered equals finalGranule minus the initial granule
+	// and the pre-skip. It runs before the pre-roll drop, so a sample past the limit
+	// is neither dropped as pre-roll nor counted in delivered. The floor is taken in
+	// int64 before converting: a limit learned only at the EOS page can sit further
+	// below delivered than a 32-bit int holds. The test compares the room left under
+	// the limit, not delivered plus the packet: after a seek delivered starts at a
+	// position taken from a granule, which the stream chooses, so that sum can pass
+	// the largest int64.
+	if d.limit >= 0 && int64(perChan) > d.limit-d.delivered {
+		keep := int(max(d.limit-d.delivered, 0))
+		samples = samples[:keep*d.info.Channels]
+		perChan = keep
+	}
 	// Discard the pre-roll after a seek: decoded samples before the target index
 	// only warm the codec up. The minimum is taken in int64 before converting.
 	if d.delivered < d.skipTo {
@@ -437,19 +452,9 @@ func (d *Decoder) fill() (done bool, err error) {
 		perChan -= drop
 		d.delivered += int64(drop)
 	}
-	// End-trim so the total delivered equals finalGranule minus the initial granule
-	// and the pre-skip. The floor is taken in int64 before converting: a limit
-	// learned only at the EOS page can sit further below delivered than a 32-bit int
-	// holds. The test compares the room left under the limit, not delivered plus the
-	// packet: after a seek delivered starts at a position taken from a granule, which
-	// the stream chooses, so that sum can pass the largest int64.
-	if d.limit >= 0 && int64(perChan) > d.limit-d.delivered {
-		keep := int(max(d.limit-d.delivered, 0))
-		samples = samples[:keep*d.info.Channels]
-		perChan = keep
-	}
-	// Saturate for the same reason: a stream with no end-of-stream page is never
-	// trimmed, and a count that wrapped negative would sit below skipTo again.
+	// Saturate: delivered can start at a granule position near the largest int64,
+	// a stream with no end-of-stream page is never trimmed, and a count that wrapped
+	// negative would sit below skipTo again.
 	d.delivered += min(int64(perChan), math.MaxInt64-d.delivered)
 
 	// Build the bytes from the start of pcmBuf, not of d.pcm: Read and WriteTo
