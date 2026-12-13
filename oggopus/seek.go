@@ -239,9 +239,9 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // in which a packet that Length has to measure has no readable duration
 // (opus.PacketDuration fails on it): a packet on the first audio page that
 // completes one, or, with no end-of-stream page, a packet counted as described
-// below. A stream that starts at a
-// nonzero granule position (cropped or joined, RFC 7845 section 4.5) is supported:
-// sample indexes count from the first sample after the pre-skip. A first audio
+// below. A stream that starts at a nonzero granule position (cropped or joined,
+// RFC 7845 section 4.5) is supported: sample indexes count from the first sample
+// after the pre-skip. A first audio
 // page that section 4.5 forbids (a packet completes on it but it has no granule
 // position, or its granule position is below its samples without the
 // end-of-stream flag) returns an error that does not wrap ErrSeekUnsupported; the
@@ -298,10 +298,10 @@ func (d *Decoder) Length() (int64, error) {
 // on the last page that ends at least 1.28 s (61440 samples) before the target,
 // resets the codec and decodes and discards up to the target, all before
 // returning. The next Read starts at exactly sampleIndex, unless decoding ends
-// before it as described below. For a target too close
-// to the start for such a page to exist, the decoder restarts at the first audio
-// page and the output is bit-identical to sequential decoding. A restart does not
-// read the header pages again: they were read when the source was bound.
+// before it as described below. For a target too close to the start for such a
+// page to exist, the decoder restarts at the first audio page and the output is
+// bit-identical to sequential decoding. A restart does not read the header pages
+// again: they were read when the source was bound.
 //
 // Otherwise the codec state is rebuilt from the pre-roll alone. The output usually
 // equals sequential decoding exactly, but this is not guaranteed: on some
