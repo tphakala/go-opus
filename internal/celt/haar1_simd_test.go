@@ -77,17 +77,15 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 		for _, stride := range []int{1, 2, 4, 8} {
 			need := haar1TouchLen(N0, stride)
 			backing := make([]int32, need+8)
-			for _, c := range []struct {
-				n         int
-				wantPanic bool
-			}{{need - 1, true}, {need, false}} {
+			for _, n := range []int{need - 1, need} {
+				wantPanic := n < need
 				panicked := func() (p bool) {
 					defer func() { p = recover() != nil }()
-					f.fn(backing[:c.n], N0, stride)
+					f.fn(backing[:n], N0, stride)
 					return false
 				}()
-				if panicked != c.wantPanic {
-					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, c.n, cap(backing), panicked, c.wantPanic)
+				if panicked != wantPanic {
+					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, n, cap(backing), panicked, wantPanic)
 				}
 			}
 		}

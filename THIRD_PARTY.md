@@ -28,8 +28,8 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   i16.DotProduct and i16.XCorr, the radix-3/radix-5 FFT butterflies
   (kiss_fft.go) through the cint fixed-point complex ops (cint.Mul / Add / Sub /
   MulByScalar), the in-place Q31 scale of the haar1 transform through
-  i32.ScaleQ31, the band-gain requant on both paths (normaliseBands / denormaliseBands) through
-  i32.GainQ31, the post-filter comb (combFilterConst) through
+  i32.ScaleQ31, the band-gain requant on both paths (normaliseBands /
+  denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst) through
   i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
   i16.MaxAbs and i32.MaxAbs, mirroring the go-flac scalar-reference-plus-SIMD
   structure. The library is pure Go plus its own per-arch assembly
