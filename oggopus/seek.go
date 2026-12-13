@@ -274,11 +274,8 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // position, an unreadable packet, or a position below its samples without the
 // end-of-stream flag), or, when that page carries a negative position and the
 // end-of-stream flag, an error wrapping ErrSeekUnsupported. When no packet
-// completes on the audio pages up to the last whole one (a fragment the reader
-// drops does not count), Length returns 0 and no error. Length does not read past
-// the last whole audio page, so Read can still fail on a truncated or corrupt tail
-// after it; in this case an error Read meets before that page (a failed CRC
-// check, a packet over the size limit) is returned by Length too.
+// completes (a fragment the reader drops does not count), Length returns 0 and
+// Read yields nothing.
 func (d *Decoder) Length() (int64, error) {
 	if d.dec == nil {
 		return 0, errUninitialized
@@ -326,14 +323,11 @@ func (d *Decoder) Length() (int64, error) {
 // SeekToSample, SeekToSampleExact or Reset. Seeks trust the stream's granule
 // positions; a malformed stream can land on the wrong sample. When decoding ends
 // before sampleIndex although Length is larger (granule positions that claim more
-// audio than the stream holds, or, on a same-serial chain, an end-of-stream page
-// that decoding reaches before the target), the seek returns the index decoding
-// ended at, below sampleIndex, with a nil error, and the next Read returns io.EOF.
-// On such a chain a target far enough past the first link can land in a later
-// link instead, and when the chain's last page carries the end-of-stream flag the
-// first link's end trim is not applied, so the result can differ from sequential
-// decoding. Only the first logical stream is covered, and links are told apart by
-// serial as described for Length.
+// audio than the stream holds, or an end-of-stream page before the last page of a
+// same-serial chain), the seek returns the index decoding ended at, below
+// sampleIndex, with a nil error, and the next Read returns io.EOF. Only the first
+// logical stream is covered, and links are told apart by serial as described for
+// Length.
 func (d *Decoder) SeekToSample(sampleIndex int64) (int64, error) {
 	if err := d.seekCheck(sampleIndex); err != nil {
 		return 0, err
@@ -480,8 +474,7 @@ func (d *Decoder) seekCheck(sampleIndex int64) error {
 
 // decodeToTarget decodes and discards until the next sample is d.skipTo and
 // returns the index the next Read starts at: sampleIndex, or the decoded end when
-// the stream ends first: its granules over-claimed, or an end-of-stream page ends
-// it before a later page of the same serial.
+// the stream ends first because its granules over-claimed.
 func (d *Decoder) decodeToTarget(sampleIndex int64) (int64, error) {
 	for d.delivered < d.skipTo {
 		done, err := d.fill()
@@ -568,7 +561,7 @@ func (d *Decoder) ensureIndex() error {
 // OpusTags page, a final granule below the initial granule plus the pre-skip)
 // returns a cached error wrapping ErrSeekUnsupported. The first audio page is
 // checked (initialOffset) before the rest of the link is walked; a link in which
-// no packet completes up to its last whole page has length 0. In a link that ends with an end-of-stream
+// no packet completes has length 0. In a link that ends with an end-of-stream
 // page, a granule position below -1 on a page after the last granule-bearing one
 // is the final granule position, and so refused; a link whose first page passes
 // its check with a negative position and the end-of-stream flag, with no page
@@ -638,7 +631,7 @@ func (d *Decoder) buildIndex() (idx seekIndex, cache bool, err error) {
 		return idx, cache, err
 	}
 	if !found {
-		return idx, false, nil // no packet completes up to the last whole page: Length is 0
+		return idx, false, nil // no packet completes: Read yields nothing, Length is 0
 	}
 	idx.start = start
 
