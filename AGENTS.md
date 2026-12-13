@@ -108,7 +108,7 @@ task check         # build, vet, lint, race tests
 task release VERSION=x.y.z   # bump opus.Version, verify, commit and tag (pushes nothing)
 ```
 
-Run `task check` before pushing, and `task reftest` and `task test:poison` for anything under `internal/`. CI additionally runs the cross-build matrix (linux, darwin, windows on amd64 and arm64), the forced-Go-fallback job, a 386 test job and an emulated ARMv6 one (the only legs with a 32-bit int, so the only ones that run the 32-bit branch of the `internal/fixedmath` multiplies), a dispatch-count step in the test job and the ARMv6 one, the fuzz smoke job, govulncheck and OpenSSF Scorecard.
+Run `task check` before pushing, and `task reftest` and `task test:poison` for anything under `internal/`. CI additionally runs the cross-build matrix (linux, darwin, windows on amd64 and arm64), the forced-Go-fallback job, a 386 test job and an emulated ARMv6 one (the only legs with a 32-bit int, so the only ones that run the 32-bit branch of the `internal/fixedmath` multiplies), a dispatch-count step in the test job and the ARMv6 one, qemu x86 legs below AVX2 (`test-x86-tiers`), the fuzz smoke job, govulncheck and OpenSSF Scorecard.
 
 ## Conventions
 
