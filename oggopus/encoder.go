@@ -50,10 +50,12 @@ type Encoder struct {
 }
 
 // NewEncoder validates cfg, builds the codec, and returns an Encoder writing to
-// w, having already emitted the OpusHead and OpusTags header pages. It does not
-// require an io.WriteSeeker. A config error (bad sample rate, channel count,
-// bitrate or complexity) returns ErrInvalidConfig, immediately, before a byte is
-// written.
+// w, having already emitted the OpusHead page and any full OpusTags pages. The
+// last OpusTags page stays pending until the container places the first audio
+// packet or Close ends the stream, so an error writing it is returned, wrapped,
+// by that Write or by Close, not by NewEncoder. It does not require an
+// io.WriteSeeker. A config error (bad sample rate, channel count, bitrate or
+// complexity) returns ErrInvalidConfig, immediately, before a byte is written.
 func NewEncoder(w io.Writer, cfg Config) (*Encoder, error) { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
 	e := &Encoder{}
 	if err := e.reset(w, &cfg); err != nil {
@@ -65,8 +67,9 @@ func NewEncoder(w io.Writer, cfg Config) (*Encoder, error) { //nolint:gocritic /
 // Reset rebinds the Encoder to a new sink w and reconfigures it with cfg so one
 // Encoder can encode many independent streams without re-allocating, the pooling
 // path for the BirdNET-Go "many short clips" workload. It re-validates cfg,
-// discards buffered input, resets per-stream state, and re-emits the OpusHead and
-// OpusTags header pages to w.
+// discards buffered input, resets per-stream state, and re-emits the OpusHead page
+// and any full OpusTags pages to w. As with NewEncoder, the last OpusTags page
+// reaches w only with the first audio packet or at Close.
 func (e *Encoder) Reset(w io.Writer, cfg Config) error { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
 	return e.reset(w, &cfg)
 }

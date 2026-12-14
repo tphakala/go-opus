@@ -139,9 +139,10 @@ type containerWriter struct {
 	audioCount int
 }
 
-// newContainerWriter writes the OpusHead and OpusTags header pages to w and
-// returns a writer ready to accept audio packets. serial is the logical
-// bitstream serial number.
+// newContainerWriter writes the OpusHead page and any full OpusTags pages to w,
+// leaves the last OpusTags page pending until the first audio packet or close
+// commits it, and returns a writer ready to accept audio packets. serial is the
+// logical bitstream serial number.
 func newContainerWriter(w io.Writer, serial uint32, head opusHead, tags opusTags) (*containerWriter, error) {
 	sw := newStreamWriter(w, serial)
 	if err := sw.writeHeaders(head, tags); err != nil {
