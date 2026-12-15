@@ -126,8 +126,14 @@ func TestSpreadingHistMatchesGeneric(t *testing.T) {
 // with and without SIMD_DISABLE, and an exact fit must not. CI also runs it with the
 // kernel off (the forcego leg on amd64, the dispatch step's SIMD_DISABLE run on both
 // arches) and on the 386 and ARMv6 legs, where spreadingHistGeneric alone would read
-// the spare capacity.
+// the spare capacity. N = 0 must return zeros without indexing x, nil or empty.
 func TestSpreadingHistShortSlicePanics(t *testing.T) {
+	for _, x := range [][]int32{nil, make([]int32, 0, 4)} {
+		var t0, t1, t2 int
+		if panics(func() { t0, t1, t2 = spreadingHist(x, 0) }) || t0 != 0 || t1 != 0 || t2 != 0 {
+			t.Errorf("N=0 cap=%d: got (%d,%d,%d) or a panic, want (0,0,0)", cap(x), t0, t1, t2)
+		}
+	}
 	for _, n := range []int{1, 16, 17} {
 		backing := make([]int32, n+4)
 		for _, l := range []int{n - 1, n} {
