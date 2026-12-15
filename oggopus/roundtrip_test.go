@@ -362,6 +362,98 @@ func TestEncoderResetOntoFailingSink(t *testing.T) {
 	}
 }
 
+// TestEncoderLatchesSinkError pins that a sink error ends the stream: once a page
+// fails to reach the sink, every later Write and Close returns that error and
+// writes nothing more, even to a sink that accepts writes again, until a Reset
+// clears it. The rows fail the deferred OpusTags page, the first audio page and
+// the end-of-stream page written by Close. A failed Reset from the latched state
+// must report errUninitialized, not the old stream's error, and a good Reset must
+// encode the same packets as a fresh Encoder.
+func TestEncoderLatchesSinkError(t *testing.T) {
+	cfg := Config{SampleRate: 48000, Channels: 1, FrameDurationMS: 20}
+	pcm := int16sToBytes(tone(300*960, 1, 440, 48000))
+	const frameBytes = 960 * 2
+
+	var want bytes.Buffer
+	if err := EncodeInterleaved(&want, cfg, pcm); err != nil {
+		t.Fatalf("EncodeInterleaved: %v", err)
+	}
+	_, wantPkts := readContainer(t, bytes.NewReader(want.Bytes()))
+	// Page start offsets in the reference stream. Page lengths do not depend on
+	// the random serial, so they hold for every encode of pcm.
+	offs, _, _ := pageMetaOf(t, want.Bytes())
+	if len(offs) < 4 {
+		t.Fatalf("reference stream has %d pages, want at least 4 (OpusHead, OpusTags, two audio)", len(offs))
+	}
+
+	for _, tc := range []struct {
+		name  string
+		limit int
+	}{
+		{"OpusTags page", offs[1]},
+		{"first audio page", offs[2]},
+		{"end-of-stream page", offs[len(offs)-1]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := &failingSink{limit: tc.limit, recovers: true}
+			e, err := NewEncoder(sink, cfg)
+			if err != nil {
+				t.Fatalf("NewEncoder: %v", err)
+			}
+			for off := 0; off < len(pcm) && err == nil; off += frameBytes {
+				_, err = e.Write(pcm[off : off+frameBytes])
+			}
+			if err == nil {
+				err = e.Close()
+			}
+			if !errors.Is(err, errSinkFull) {
+				t.Fatalf("encoding to the failing sink: err = %v, want it to wrap the sink error", err)
+			}
+			if sink.n != tc.limit {
+				t.Fatalf("sink accepted %d bytes before failing, want %d", sink.n, tc.limit)
+			}
+
+			for range 2 {
+				// One sample, less than a frame: it must not reach the carry.
+				if n, err := e.Write(pcm[:2]); n != 0 || !errors.Is(err, errSinkFull) {
+					t.Fatalf("Write after the sink failed: n=%d err=%v, want 0 and the sink error", n, err)
+				}
+				if err := e.Close(); !errors.Is(err, errSinkFull) {
+					t.Fatalf("Close after the sink failed: err = %v, want the sink error", err)
+				}
+			}
+			if sink.n != tc.limit {
+				t.Fatalf("sink took %d bytes after it failed, want none", sink.n-tc.limit)
+			}
+
+			if err := e.Reset(sink, Config{SampleRate: 44100, Channels: 1}); !errors.Is(err, ErrInvalidConfig) {
+				t.Fatalf("Reset with a bad config: err = %v, want ErrInvalidConfig", err)
+			}
+			if _, err := e.Write(pcm[:2]); !errors.Is(err, errUninitialized) {
+				t.Fatalf("Write after a failed Reset: err = %v, want errUninitialized", err)
+			}
+			if err := e.Close(); !errors.Is(err, errUninitialized) {
+				t.Fatalf("Close after a failed Reset: err = %v, want errUninitialized", err)
+			}
+
+			var got bytes.Buffer
+			if err := e.Reset(&got, cfg); err != nil {
+				t.Fatalf("Reset onto a working sink: %v", err)
+			}
+			if _, err := e.Write(pcm); err != nil {
+				t.Fatalf("Write after Reset: %v", err)
+			}
+			if err := e.Close(); err != nil {
+				t.Fatalf("Close after Reset: %v", err)
+			}
+			_, gotPkts := readContainer(t, bytes.NewReader(got.Bytes()))
+			if !packetsEqual(gotPkts, wantPkts) {
+				t.Fatalf("Encoder after Reset did not reproduce a fresh Encoder's packets")
+			}
+		})
+	}
+}
+
 // TestEncoderEmptyInput: zero samples is a valid, if degenerate, stream. It must
 // close cleanly and produce a parseable header-only file rather than inventing
 // audio or claiming a granule it has no packets for.
