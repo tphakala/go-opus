@@ -30,8 +30,8 @@ const sampleRate48k = OutputSampleRate
 // go-flac non-seekable zero-duration bug and requires no io.WriteSeeker (see
 // docs/api-design.md "Non-seekable sinks are correct by construction").
 //
-// A sink write error ends the stream: Write and Close return it from then on,
-// until Reset (see Write).
+// A sink write error in Write or Close ends the stream: every later Write and
+// Close returns it, until Reset (see Write).
 //
 // The PCM<->packet conversion goes through the codec seam (codec.go), which
 // wraps the public opus.Encoder. An Encoder is not safe for concurrent use.
@@ -62,10 +62,10 @@ type Encoder struct {
 // happens when the stream's second frame is encoded (the container holds one
 // packet back), or until Close ends the stream. An error writing that page is
 // returned by the Write that encodes the second frame or by Close, not by
-// NewEncoder, and like any sink error it is then returned by every later Write
-// and Close (see Write). It does not require an io.WriteSeeker. A config error
-// (bad sample rate, channel count, bitrate or complexity) returns
-// ErrInvalidConfig, immediately, before a byte is written.
+// NewEncoder, and like any sink error in Write or Close it is then returned by
+// every later Write and Close (see Write). It does not require an
+// io.WriteSeeker. A config error (bad sample rate, channel count, bitrate or
+// complexity) returns ErrInvalidConfig, immediately, before a byte is written.
 func NewEncoder(w io.Writer, cfg Config) (*Encoder, error) { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
 	e := &Encoder{}
 	if err := e.reset(w, &cfg); err != nil {
@@ -258,9 +258,10 @@ func (e *Encoder) encodeSilenceFrame() error {
 // silent frames RFC 7845 requires behind it, writes the last page with an
 // end-trimmed granule position, and flushes. The stream duration is then exact.
 // A second Close after a successful one returns nil. If writing to the sink
-// failed, in Close or in an earlier Write, Close returns that error every time
-// it is called and writes nothing (see Write). It errors if buffered trailing
-// bytes are not a whole number of samples.
+// failed in an earlier Write, Close returns that error and writes nothing; if
+// it fails in Close, Close returns it, and so does every later Close, which
+// writes nothing (see Write). It errors if buffered trailing bytes are not a
+// whole number of samples.
 func (e *Encoder) Close() error {
 	if e.err != nil {
 		return e.err
