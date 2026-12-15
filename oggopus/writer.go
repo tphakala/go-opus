@@ -55,8 +55,8 @@ func (sw *streamWriter) writeAudioPacket(data []byte, granuleAfter int64) error 
 	return sw.writePacket(data, granuleAfter, forceNewPage)
 }
 
-// close commits the final pending page with the end-of-stream flag. It is
-// idempotent.
+// close commits the final pending page with the end-of-stream flag. A second
+// call after a successful one returns nil.
 func (sw *streamWriter) close() error {
 	if sw.closed {
 		return nil
@@ -132,8 +132,8 @@ func (sw *streamWriter) commit(eos bool) error {
 // opus packets and their 48 kHz durations plus the stream parameters, it emits a
 // valid stream and keeps the granule accounting correct on a plain io.Writer.
 // It holds one packet back so the last page can be end-trimmed at close. Like
-// its streamWriter, it must not be used after a method returns an error: the
-// held packet and the failed page are left as they were.
+// its streamWriter, it must not be used after a method returns an error:
+// nothing the failed call changed is rolled back.
 type containerWriter struct {
 	sw      *streamWriter
 	preSkip int64
@@ -178,7 +178,7 @@ func (cw *containerWriter) writePacket(pkt []byte, samples48k int) error {
 // close flushes the final held packet with an end-trimmed granule position so
 // that finalGranule - preSkip equals sourceSamples (the exact source sample
 // count per channel at 48 kHz), then commits the last page with the
-// end-of-stream flag. close is idempotent.
+// end-of-stream flag. A second call after a successful one returns nil.
 func (cw *containerWriter) close(sourceSamples int64) error {
 	if cw.hasHeld {
 		// Guard monotonicity: the final granule must not regress below the
