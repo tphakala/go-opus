@@ -127,8 +127,9 @@ func combFilterConst(y []int32, yb int, x []int32, xb int, T, N int, g10, g11, g
 		i32.FIRSymValidQ15(acc, win, g10, pairs[:])
 		// Reslice the tail's three views to exactly w so the loop carries no
 		// bounds checks; xs is read before ys is written at the same index,
-		// which keeps the in-place (y aliases x) case exact.
-		ys := y[yb+base : yb+base+w : yb+base+w]
+		// which keeps the in-place (y aliases x) case exact. ys is bounded by
+		// len(y), so a short y panics instead of being written into spare capacity.
+		ys := y[yb+base : yb+base+w : len(y)]
 		xs := x[s : s+w : s+w][:len(ys)]
 		acc = acc[:len(ys)]
 		for j := range ys {

@@ -1,6 +1,10 @@
 package celt
 
-import "github.com/tphakala/go-opus/internal/fixedmath"
+import (
+	"math/bits"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
+)
 
 // haar1Generic is haar1 (bands.c:haar1), the scalar reference and source of
 // truth for the SIMD-backed haar1 in haar1_simd.go. It is the CELT Hadamard /
@@ -26,13 +30,19 @@ import "github.com/tphakala/go-opus/internal/fixedmath"
 // original double loop touches with the same values, just grouped by comb
 // instead of by i; the two halves of a comb never depend on any other comb, so
 // comb order cannot change the result. The exact-bound reslice to m*stride*2 is
-// what lets bounds-check elimination prove the per-comb windows in range.
+// what lets bounds-check elimination prove the per-comb windows in range. The
+// region is checked against len(X) on the double-width product first, so an X
+// too short for m combs panics before any write, even when m*stride*2 overflows
+// int.
 func haar1Generic(X []int32, N0, stride int) {
 	m := N0 >> 1
 	// stride<=0 makes the original outer loop (i<stride) empty, and m<=0 makes
 	// the original inner loop (j<N0>>1) empty; either way nothing is touched.
 	if stride <= 0 || m <= 0 {
 		return
+	}
+	if hi, lo := bits.Mul(uint(m), uint(stride)); hi != 0 || lo > uint(len(X))/2 {
+		panic("celt: haar1Generic region exceeds len(X)")
 	}
 	rest := X[: m*stride*2 : len(X)]
 	for len(rest) >= 2*stride {

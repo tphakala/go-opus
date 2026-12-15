@@ -3,6 +3,7 @@ package celt
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"math/rand"
 	"slices"
 	"testing"
@@ -68,7 +69,7 @@ func TestHaar1SIMDExtremes(t *testing.T) {
 // anything, and an exact fit must not panic or write into spare capacity. Each
 // stride takes its own loop in haar1, and the odd N0 makes the bound
 // (N0>>1)*stride*2 differ from N0*stride. The sentinel is nonzero, so any write of
-// the transform changes it.
+// the transform changes it. Shapes whose region overflows int must panic too.
 func TestHaar1ShortSlicePanics(t *testing.T) {
 	const N0, sentinel = 17, 1 << 20
 	fns := []struct {
@@ -84,11 +85,7 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 				for i := range backing {
 					backing[i] = sentinel
 				}
-				panicked := func() (p bool) {
-					defer func() { p = recover() != nil }()
-					f.fn(backing[:n], N0, stride)
-					return false
-				}()
+				panicked := panics(func() { f.fn(backing[:n], N0, stride) })
 				if panicked != wantPanic {
 					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, n, cap(backing), panicked, wantPanic)
 				}
@@ -102,6 +99,29 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 						t.Errorf("%s stride=%d len=%d: backing[%d] written (%d)", f.name, stride, n, i, backing[i])
 						break
 					}
+				}
+			}
+		}
+		// Shapes whose region m*stride*2 overflows int and wraps into range: the
+		// first wraps to 4 with the product below 2^W (the low word check), the
+		// second has a product of exactly 2^W (the high word check) and wraps to 0.
+		// Both must panic before writing anything.
+		for _, sh := range []struct{ N0, stride int }{
+			{4, 1<<(bits.UintSize-2) + 1},
+			{1 << (bits.UintSize/2 + 1), 1 << (bits.UintSize / 2)},
+		} {
+			backing := make([]int32, 16)
+			for i := range backing {
+				backing[i] = sentinel
+			}
+			panicked := panics(func() { f.fn(backing[:8], sh.N0, sh.stride) })
+			if !panicked {
+				t.Errorf("%s N0=%d stride=%d: no panic for an overflowing region", f.name, sh.N0, sh.stride)
+			}
+			for i, v := range backing {
+				if v != sentinel {
+					t.Errorf("%s N0=%d stride=%d: backing[%d] written (%d)", f.name, sh.N0, sh.stride, i, v)
+					break
 				}
 			}
 		}

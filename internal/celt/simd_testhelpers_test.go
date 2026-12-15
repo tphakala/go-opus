@@ -22,6 +22,14 @@ func sentinelBuf(n int) []int32 {
 	return b
 }
 
+// panics reports whether f panics. The short-slice tests use it to tell a bound
+// that held from a call that wrote into spare capacity and returned.
+func panics(f func()) (p bool) {
+	defer func() { p = recover() != nil }()
+	f()
+	return false
+}
+
 // edgeFill returns an n-element buffer that cycles through edges, the every-edge
 // input the Extremes tests drive so the pair-adds overflow, the Q-format
 // truncations hit their corners and the saturate/round boundaries are exercised.

@@ -412,7 +412,7 @@ func celtSynthesis(m *celtMode, X []int32, outSyn [][]int32, oldBandE []int32, s
 		denormaliseBands(m, X, freq, oldBandE, start, effEnd, M, downsample, silence)
 		freq2Off := overlap / 2
 		freq2 := outSyn[1]
-		copy(freq2[freq2Off:freq2Off+N], freq[:N])
+		copy(freq2[freq2Off:freq2Off+N:len(freq2)], freq[:N])
 		for b := 0; b < B; b++ {
 			cltMDCTBackward(&m.mdct, freq2[freq2Off+b:], outSyn[0][NB*b:], m.window, overlap, shift, B, sc)
 		}
@@ -444,7 +444,7 @@ func celtSynthesis(m *celtMode, X []int32, outSyn [][]int32, oldBandE []int32, s
 	}
 	// Saturate IMDCT output so the post-filter and de-emphasis can't overflow.
 	for c := 0; c < CC; c++ {
-		oc := outSyn[c][:N]
+		oc := outSyn[c][:N:len(outSyn[c])]
 		for i := range oc {
 			oc[i] = fixedmath.SATURATE(oc[i], sigSat)
 		}

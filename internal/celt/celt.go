@@ -146,7 +146,7 @@ func combFilter(y []int32, yb int, x []int32, xb int, T0, T1, N int, g0, g1 int1
 		// and with separate buffers (the encoder prefilter and the decoder PLC fold).
 		// This copy is load-bearing, not a self-copy no-op: for separate buffers it
 		// is an actual OPUS_MOVE of the input passthrough. Do not drop it.
-		copy(y[yb:yb+N], x[xb:xb+N])
+		copy(y[yb:yb+N:len(y)], x[xb:xb+N])
 		return
 	}
 	if T0 < combfilterMinperiod {
@@ -189,7 +189,7 @@ func combFilter(y []int32, yb int, x []int32, xb int, T0, T1, N int, g0, g1 int1
 		x1 = x0
 	}
 	if g1 == 0 {
-		copy(y[yb+overlap:yb+N], x[xb+overlap:xb+N])
+		copy(y[yb+overlap:yb+N:len(y)], x[xb+overlap:xb+N])
 		return
 	}
 	combFilterConst(y, yb+overlap, x, xb+overlap, T1, N-overlap, g10, g11, g12)

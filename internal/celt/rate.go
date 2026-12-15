@@ -155,7 +155,7 @@ func interpBits2pulses(m *celtMode, start, end, skip_start int,
 	b2 := bits2[:end]
 	th := thresh[:end]
 	cp := cap[:end]
-	bo := bits[:end]
+	bo := bits[:end:len(bits)]
 	for i = 0; i < allocSteps; i++ {
 		mid := (lo + hi) >> 1
 		psum = 0

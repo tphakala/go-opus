@@ -93,7 +93,7 @@ func tfAnalysis(m *celtMode, length, isTransient int, tfRes []int, lambda int,
 		if (int(m.eBands[i+1]) - int(m.eBands[i])) == 1 {
 			narrow = 1
 		}
-		copy(tmp[:N], X[tfChan*N0+(int(m.eBands[i])<<LM):])
+		copy(tmp[:N:len(tmp)], X[tfChan*N0+(int(m.eBands[i])<<LM):])
 		// (The C's commented-out "just add the right channel if we're in stereo"
 		// block at :700-702 is not code.)
 		if isTransient != 0 {
@@ -104,7 +104,7 @@ func tfAnalysis(m *celtMode, length, isTransient int, tfRes []int, lambda int,
 		bestL1 = L1
 		// Check the -1 case for transients.
 		if isTransient != 0 && narrow == 0 {
-			copy(tmp1[:N], tmp[:N])
+			copy(tmp1[:N:len(tmp1)], tmp[:N])
 			haar1(tmp1, N>>LM, 1<<LM)
 			L1 = l1Metric(tmp1, N, LM+1, bias)
 			if L1 < bestL1 {
