@@ -175,7 +175,7 @@ func normaliseBands(m *celtMode, freq, X, bandE []int32, end, C, M int) {
 			// int64 product is commutative.
 			lo := c*N + M*int(eBands[i])
 			hi := c*N + M*int(eBands[i+1])
-			xb := X[lo:hi]
+			xb := X[lo:hi:len(X)]
 			fb := freq[lo:hi]
 			bandGainRequant(xb, fb, g, shift, 30-normShift)
 			i++
@@ -241,7 +241,7 @@ func denormaliseBands(m *celtMode, X, freq, bandLogE []int32, start, end, M, dow
 		// src=xb, g, preShift=30-normShift, postShift=shift); preShift is the
 		// constant 6 and shift is clamped to [0,30] above, so both stay inside
 		// i32.GainQ31's [0,31] domain.
-		fb := freq[fi:bandEnd]
+		fb := freq[fi:bandEnd:len(freq)]
 		xb := X[fi:bandEnd]
 		bandGainRequant(fb, xb, g, 30-normShift, shift)
 		fi = bandEnd
