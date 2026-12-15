@@ -4,6 +4,9 @@ package celt
 
 import (
 	"math"
+	"os"
+	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -51,6 +54,49 @@ import (
 // assertions run in serial (non-parallel) tests, before the package's parallel
 // pitch differential tests resume, so no concurrent increment lands between the
 // two reads.
+//
+// The expected counts come from simd's CPU flags, so a run with those flags cleared
+// passes without checking a kernel. TestSIMDDispatchEnabled guards the normal run
+// against that, and TestSIMDFallbackForced the forced run (SIMD_DISABLE=all).
+
+// TestSIMDDispatchEnabled is the positive counterpart of TestSIMDFallbackForced: it
+// fails the normal dispatch run when SIMD is turned off for it. SIMD_DISABLE is
+// checked directly, on every GOARCH, because a token that clears only AVX2 (avx2,
+// say) leaves SSE2 set but zeroes the FFT and MDCT expectations below. On amd64 and
+// arm64 the baseline flag (SSE2 or NEON) must be set, and no GODEBUG field may turn
+// a CPU feature off (cpu.avx2=off clears AVX2 through golang.org/x/sys/cpu, which
+// simd reads, with the same effect as SIMD_DISABLE=avx2). AVX2 is not required,
+// because the qemu tiers in CI run this on CPUs without it. Set
+// GOOPUS_ASSERT_SIMD_DISABLED to force the fallback on purpose.
+func TestSIMDDispatchEnabled(t *testing.T) {
+	if os.Getenv("GOOPUS_ASSERT_SIMD_DISABLED") != "" {
+		t.Skip("the fallback is forced on purpose; TestSIMDFallbackForced checks that run")
+	}
+	if v := os.Getenv("SIMD_DISABLE"); v != "" {
+		t.Fatalf("SIMD_DISABLE=%q is set: the dispatch tests take their expected counts from "+
+			"simd's flags and would pass without checking a kernel; set "+
+			"GOOPUS_ASSERT_SIMD_DISABLED=1 to force the fallback on purpose", v)
+	}
+	var baseline bool
+	switch runtime.GOARCH {
+	case "amd64":
+		baseline = cpu.X86.SSE2
+	case "arm64":
+		baseline = cpu.ARM64.NEON
+	default:
+		t.Skipf("no baseline SIMD flag to check on %s", runtime.GOARCH)
+	}
+	if !baseline {
+		t.Fatalf("the baseline SIMD flag (SSE2 on amd64, NEON on arm64) is clear, so the "+
+			"dispatch tests expect no kernel (cpu.Info() = %q)", cpu.Info())
+	}
+	for f := range strings.SplitSeq(os.Getenv("GODEBUG"), ",") {
+		if strings.HasPrefix(f, "cpu.") && strings.HasSuffix(f, "=off") {
+			t.Fatalf("GODEBUG field %q turns a CPU feature off, so the dispatch tests "+
+				"expect fewer kernels than this CPU has", f)
+		}
+	}
+}
 
 func TestCombDispatchObserved(t *testing.T) {
 	g10, g11, g12 := int16(10048), int16(7112), int16(4248)

@@ -36,7 +36,8 @@ import (
 // test binary starts; os.Setenv here would be too late. The leg therefore also
 // sets GOOPUS_ASSERT_SIMD_DISABLED so this assertion only fires when the fallback
 // is meant to be forced, and stays a no-op in the normal (SIMD-enabled) test
-// runs on developer machines and the main CI matrix.
+// runs on developer machines and the main CI matrix. TestSIMDDispatchEnabled
+// (dispatch_count_test.go) is the opposite check for the normal dispatch run.
 func TestSIMDFallbackForced(t *testing.T) {
 	if os.Getenv("GOOPUS_ASSERT_SIMD_DISABLED") == "" {
 		t.Skip("only asserted in the CI runs that force the Go fallback (SIMD_DISABLE=all)")

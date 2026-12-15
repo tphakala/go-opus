@@ -106,9 +106,10 @@ jobs:
       # SIMD_DISABLE=all turns the in-tree spreading histogram, FFT stage and MDCT
       # rotation kernels off. The
       # dispatch tests expect what simd's CPU flags say, so TestSIMDFallbackForced
-      # has to check that the flags are clear. TestSpreadingHistShortSlicePanics runs
-      # there too, so the kernel-off path is checked on arm64 as well (forcego runs
-      # on amd64 only).
+      # has to check that the flags are clear, and TestSIMDDispatchEnabled that the
+      # first run has SIMD_DISABLE unset and SSE2 or NEON set.
+      # TestSpreadingHistShortSlicePanics runs there too, so the kernel-off path is
+      # checked on arm64 as well (forcego runs on amd64 only).
       - name: Verify the SIMD dispatchers reach their vector kernels
         run: |
           go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/
