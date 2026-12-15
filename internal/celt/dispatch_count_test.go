@@ -55,9 +55,8 @@ import (
 // pitch differential tests resume, so no concurrent increment lands between the
 // two reads.
 //
-// The expected counts come from simd's CPU flags, so a run with those flags cleared
-// passes without checking a kernel. TestSIMDDispatchEnabled guards the normal run
-// against that, and TestSIMDFallbackForced the forced run (SIMD_DISABLE=all).
+// TestSIMDDispatchEnabled guards the normal run and TestSIMDFallbackForced the
+// forced run (SIMD_DISABLE=all).
 
 // TestSIMDDispatchEnabled is the positive counterpart of TestSIMDFallbackForced: it
 // fails the normal dispatch run when SIMD is turned off for it. SIMD_DISABLE is

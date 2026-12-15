@@ -30,9 +30,10 @@ import (
 // original double loop touches with the same values, just grouped by comb
 // instead of by i; the two halves of a comb never depend on any other comb, so
 // comb order cannot change the result. The exact-bound reslice to m*stride*2 is
-// what lets bounds-check elimination prove the per-comb windows in range. Its
-// third index and the double-width product check before it make an X too short
-// for m combs panic before any write, even when m*stride*2 overflows int.
+// what lets bounds-check elimination prove the per-comb windows in range. The
+// region is checked against len(X) on the double-width product first, so an X
+// too short for m combs panics before any write, even when m*stride*2 overflows
+// int.
 func haar1Generic(X []int32, N0, stride int) {
 	m := N0 >> 1
 	// stride<=0 makes the original outer loop (i<stride) empty, and m<=0 makes

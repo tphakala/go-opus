@@ -23,7 +23,7 @@ func TestShortSlicePanics(t *testing.T) {
 	for i := range pcm {
 		pcm[i] = 1000
 	}
-	coef := mode48000_960.preemph[:]
+	coef := m.preemph[:]
 
 	// stereoMerge reads Y through celtInnerProdNormShift, which does not bound
 	// by len, so a short Y is read into its spare capacity before the branch is
@@ -93,11 +93,7 @@ func TestShortSlicePanics(t *testing.T) {
 			for i := range backing {
 				backing[i] = r.sentinel
 			}
-			panicked := func() (p bool) {
-				defer func() { p = recover() != nil }()
-				r.call(backing[:l], r.n)
-				return false
-			}()
+			panicked := panics(func() { r.call(backing[:l], r.n) })
 			if panicked != wantPanic {
 				t.Errorf("%s len=%d cap=%d: panic=%v, want %v", r.name, l, cap(backing), panicked, wantPanic)
 			}

@@ -36,11 +36,10 @@ func haar1(X []int32, N0, stride int) {
 	}
 	// haar1 only ever reaches the first m*stride*2 elements of X (m combs, each
 	// 2*stride wide); the exact-bound reslice is also what ScaleQ31 scales. The
-	// third index bounds the region by len(X), so a short X panics here, before
-	// ScaleQ31 writes anything, instead of being written past its length.
-	// m*stride*2 can overflow int for an absurd N0 or stride and wrap into
-	// range, so the region is first checked on the double-width product, as
-	// holdsStrided (mdct.go) does.
+	// region is checked against len(X) first, on the double-width product so an
+	// m*stride*2 that overflows int cannot wrap back into range: a short X panics
+	// here, before ScaleQ31 writes anything, instead of being written past its
+	// length.
 	if hi, lo := bits.Mul(uint(m), uint(stride)); hi != 0 || lo > uint(len(X))/2 {
 		panic("celt: haar1 region exceeds len(X)")
 	}

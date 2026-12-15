@@ -132,11 +132,7 @@ func TestSpreadingHistShortSlicePanics(t *testing.T) {
 		backing := make([]int32, n+4)
 		for _, l := range []int{n - 1, n} {
 			wantPanic := l < n
-			panicked := func() (p bool) {
-				defer func() { p = recover() != nil }()
-				spreadingHist(backing[:l], n)
-				return false
-			}()
+			panicked := panics(func() { spreadingHist(backing[:l], n) })
 			if panicked != wantPanic {
 				t.Errorf("N=%d len=%d cap=%d kernel=%v: panic=%v, want %v", n, l, cap(backing), hasSpreadingHistAsm, panicked, wantPanic)
 			}

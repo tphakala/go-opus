@@ -96,11 +96,7 @@ func TestDeemphasisStereoShortPCMPanics(t *testing.T) {
 			backing[i] = sentinel
 		}
 		var mem [2]int32
-		panicked := func() (p bool) {
-			defer func() { p = recover() != nil }()
-			deemphasis(in, backing[:l], n, 2, 1, mode48000_960.preemph, &mem, 0, new(scratch))
-			return false
-		}()
+		panicked := panics(func() { deemphasis(in, backing[:l], n, 2, 1, mode48000_960.preemph, &mem, 0, new(scratch)) })
 		if panicked != wantPanic {
 			t.Errorf("len(pcm)=%d cap=%d: panic=%v, want %v", l, cap(backing), panicked, wantPanic)
 		}

@@ -85,11 +85,7 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 				for i := range backing {
 					backing[i] = sentinel
 				}
-				panicked := func() (p bool) {
-					defer func() { p = recover() != nil }()
-					f.fn(backing[:n], N0, stride)
-					return false
-				}()
+				panicked := panics(func() { f.fn(backing[:n], N0, stride) })
 				if panicked != wantPanic {
 					t.Errorf("%s stride=%d len=%d cap=%d: panic=%v, want %v", f.name, stride, n, cap(backing), panicked, wantPanic)
 				}
@@ -118,11 +114,7 @@ func TestHaar1ShortSlicePanics(t *testing.T) {
 			for i := range backing {
 				backing[i] = sentinel
 			}
-			panicked := func() (p bool) {
-				defer func() { p = recover() != nil }()
-				f.fn(backing[:8], sh.N0, sh.stride)
-				return false
-			}()
+			panicked := panics(func() { f.fn(backing[:8], sh.N0, sh.stride) })
 			if !panicked {
 				t.Errorf("%s N0=%d stride=%d: no panic for an overflowing region", f.name, sh.N0, sh.stride)
 			}
