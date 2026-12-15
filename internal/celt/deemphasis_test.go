@@ -82,18 +82,35 @@ func TestDeemphasisStereoMatchesPerChannel(t *testing.T) {
 
 // TestDeemphasisStereoShortPCMPanics checks that the stereo path bounds its
 // output by len(pcm), not cap(pcm): a pcm one sample short must panic like the
-// general loop's strided stores, not write into spare capacity.
+// general loop's strided stores without writing into the spare capacity, and an
+// exact fit must not panic or write past its length. The input and the sentinel
+// are nonzero, so any stray store changes a spare element.
 func TestDeemphasisStereoShortPCMPanics(t *testing.T) {
-	const n = 120
-	in := [][]int32{make([]int32, n), make([]int32, n)}
-	pcm := make([]int16, 2*n-1, 2*n+8)
-	var mem [2]int32
-	defer func() {
-		if recover() == nil {
-			t.Fatal("deemphasis with len(pcm) < 2*N did not panic")
+	const n, sentinel = 120, int16(0x5a5a)
+	r := rand.New(rand.NewPCG(1, 105))
+	in := [][]int32{deemphInput(r, "within-sigsat", n), deemphInput(r, "within-sigsat", n)}
+	backing := make([]int16, 2*n+8)
+	for _, l := range []int{2*n - 1, 2 * n} {
+		wantPanic := l < 2*n
+		for i := range backing {
+			backing[i] = sentinel
 		}
-	}()
-	deemphasis(in, pcm, n, 2, 1, mode48000_960.preemph, &mem, 0, new(scratch))
+		var mem [2]int32
+		panicked := func() (p bool) {
+			defer func() { p = recover() != nil }()
+			deemphasis(in, backing[:l], n, 2, 1, mode48000_960.preemph, &mem, 0, new(scratch))
+			return false
+		}()
+		if panicked != wantPanic {
+			t.Errorf("len(pcm)=%d cap=%d: panic=%v, want %v", l, cap(backing), panicked, wantPanic)
+		}
+		for i := l; i < len(backing); i++ {
+			if backing[i] != sentinel {
+				t.Errorf("len(pcm)=%d: spare pcm[%d] written (%d)", l, i, backing[i])
+				break
+			}
+		}
+	}
 }
 
 func BenchmarkDeemphasisStereo(b *testing.B) {

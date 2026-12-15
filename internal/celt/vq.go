@@ -92,9 +92,11 @@ func expRotation1(X []int32, length, stride int, c, s int16) {
 	if length > stride {
 		// Forward pass, i from 0 while i<length-stride. The overlapping windows
 		// a, b give a[i]==X[i] and b[i]==X[i+stride] for i in [0,length-stride),
-		// so walking a by range drops the per-iteration check entirely.
-		a := X[: length-stride : length]
-		b := X[stride:length]
+		// so walking a by range drops the per-iteration check entirely. Both are
+		// bounded by len(X), so a short X panics instead of being written into
+		// spare capacity; slicing b first lets the prover drop a's check.
+		b := X[stride:length:len(X)]
+		a := X[: length-stride : len(X)]
 		for i := range a {
 			x1 := a[i]
 			x2 := b[i]
@@ -142,9 +144,10 @@ func expRotation1Stride1(X []int32, length int, c, s int16) {
 
 	// Forward pass, i in [0, length-1). a[i]==X[i], b[i]==X[i+1]. x1 carries X[i]
 	// (the value expRotation1 reads as a[i] each iteration); the b[i] result is
-	// held in t and promoted to the next iteration's x1 rather than stored.
-	a := X[: length-1 : length]
-	b := X[1:length]
+	// held in t and promoted to the next iteration's x1 rather than stored. Both
+	// windows are bounded by len(X) as in expRotation1.
+	b := X[1:length:len(X)]
+	a := X[: length-1 : len(X)]
 	x1 := a[0]
 	for i := range a {
 		x2 := b[i]

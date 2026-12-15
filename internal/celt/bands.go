@@ -343,8 +343,10 @@ func intensityStereo(m *celtMode, X, Y, bandE []int32, bandID, N int) {
 	right = int16(fixedmath.MIN32(int32(right), int32(norm)-1))
 	a1 := div32_16(fixedmath.SHL32(fixedmath.EXTEND32(left), 15), norm)
 	a2 := div32_16(fixedmath.SHL32(fixedmath.EXTEND32(right), 15), norm)
-	// Slice to N with matching bounds so the loop needs no per-sample check.
-	xb := X[:N]
+	// Slice to N with matching bounds so the loop needs no per-sample check. xb
+	// is bounded by len(X), so a short X panics instead of being written into
+	// spare capacity.
+	xb := X[:N:len(X)]
 	yb := Y[:N]
 	for j := range xb {
 		xb[j] = fixedmath.ADD32(fixedmath.MULT16_32_Q15(a1, xb[j]), fixedmath.MULT16_32_Q15(a2, yb[j]))
@@ -356,8 +358,8 @@ func intensityStereo(m *celtMode, X, Y, bandE []int32, bandID, N int) {
 // rotation (a 45-degree Hadamard) applied when the coded theta is nonzero. It is
 // exercised through the encode differential test.
 func stereoSplit(X, Y []int32, N int) {
-	xb := X[:N]
-	yb := Y[:N]
+	xb := X[:N:len(X)]
+	yb := Y[:N:len(Y)]
 	for j := range xb {
 		l := fixedmath.MULT32_32_Q31(sqrt2Inv31, xb[j])
 		r := fixedmath.MULT32_32_Q31(sqrt2Inv31, yb[j])
@@ -393,7 +395,7 @@ func stereoMerge(X, Y []int32, mid int32, N int) {
 	El := fixedmath.SHR32(fixedmath.MULT32_32_Q31(mid, mid), 3) + side - 2*xp
 	Er := fixedmath.SHR32(fixedmath.MULT32_32_Q31(mid, mid), 3) + side + 2*xp
 	if Er < fixedmath.QCONST32(6e-4, 28) || El < fixedmath.QCONST32(6e-4, 28) {
-		copy(Y[:N], X[:N])
+		copy(Y[:N:len(Y)], X[:N])
 		return
 	}
 
@@ -411,8 +413,8 @@ func stereoMerge(X, Y []int32, mid int32, N int) {
 		kr = 7
 	}
 
-	xb := X[:N]
-	yb := Y[:N]
+	xb := X[:N:len(X)]
+	yb := Y[:N:len(Y)]
 	for j := range xb {
 		// Apply mid scaling (side is already scaled).
 		l := fixedmath.MULT32_32_Q31(mid, xb[j])
@@ -973,11 +975,11 @@ func quantPartition(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM in
 				cmMask := uint32(1<<B) - 1
 				fill &= int(cmMask)
 				if fill == 0 {
-					clear(X[:N])
+					clear(X[:N:len(X)])
 				} else {
 					if lowband == nil {
 						// Noise.
-						xs := X[:N]
+						xs := X[:N:len(X)]
 						for j := range xs {
 							ctx.seed = celtLcgRand(ctx.seed)
 							xs[j] = fixedmath.SHL32(int32(ctx.seed)>>20, normShift-14)
@@ -985,7 +987,7 @@ func quantPartition(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM in
 						cm = cmMask
 					} else {
 						// Folded spectrum.
-						xs := X[:N]
+						xs := X[:N:len(X)]
 						lb := lowband[:N]
 						for j := range xs {
 							ctx.seed = celtLcgRand(ctx.seed)
@@ -1036,7 +1038,7 @@ func quantBand(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM int, lo
 	}
 	// Band recombining to increase frequency resolution.
 	if lowbandScratch != nil && lowband != nil && (recombine != 0 || ((N_B&1) == 0 && tfChange < 0) || B0 > 1) {
-		copy(lowbandScratch[:N], lowband[:N])
+		copy(lowbandScratch[:N:len(lowbandScratch)], lowband[:N])
 		lowband = lowbandScratch
 	}
 
@@ -1145,9 +1147,9 @@ func quantBandStereo(ctx *bandCtx, X, Y []int32, N, b, B int, lowband []int32, L
 	if encode != 0 {
 		if ctx.bandE[ctx.i] < minStereoEnergy || ctx.bandE[ctx.m.nbEBands+ctx.i] < minStereoEnergy {
 			if ctx.bandE[ctx.i] > ctx.bandE[ctx.m.nbEBands+ctx.i] {
-				copy(Y[:N], X[:N])
+				copy(Y[:N:len(Y)], X[:N])
 			} else {
-				copy(X[:N], Y[:N])
+				copy(X[:N:len(X)], Y[:N])
 			}
 		}
 	}

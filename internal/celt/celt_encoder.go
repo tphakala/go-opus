@@ -376,7 +376,9 @@ func celtPreemphasis(pcmp []int16, pcmOff int, inp []int32, N, CC, upsample int,
 	if coef[1] == 0 && upsample == 1 && clip == 0 {
 		// Slice to N so the destination store drops its per-sample check; the
 		// strided pcmp[pcmOff+CC*i] read keeps its check (stride defeats BCE).
-		ib := inp[:N]
+		// Bounded by len(inp), so a short inp panics instead of being written into
+		// spare capacity.
+		ib := inp[:N:len(inp)]
 		for i := range ib {
 			// RES2SIG(pcmp[CC*i]) = SHL32(EXTEND32(a), SIG_SHIFT).
 			x := fixedmath.SHL32(fixedmath.EXTEND32(pcmp[pcmOff+CC*i]), sigShift)
@@ -388,7 +390,7 @@ func celtPreemphasis(pcmp []int16, pcmOff int, inp []int32, N, CC, upsample int,
 	}
 
 	Nu := N / upsample
-	ib := inp[:N]
+	ib := inp[:N:len(inp)]
 	if upsample != 1 {
 		for i := range ib {
 			ib[i] = 0
