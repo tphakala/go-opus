@@ -149,14 +149,17 @@ func TestEncodeInterleavedContextCanceledExported(t *testing.T) {
 // errSinkFull is the error failingSink returns once it is full.
 var errSinkFull = errors.New("sink full")
 
-// failingSink accepts limit bytes, then fails every Write.
+// failingSink accepts limit bytes, then fails every Write that would pass limit.
+// With recovers set it fails only the first such Write and accepts (and counts)
+// every Write after it, the sink a stream must not be continued on.
 type failingSink struct {
 	limit, n int
 	failed   bool
+	recovers bool
 }
 
 func (s *failingSink) Write(p []byte) (int, error) {
-	if s.n+len(p) > s.limit {
+	if s.n+len(p) > s.limit && (!s.failed || !s.recovers) {
 		s.failed = true
 		return 0, errSinkFull
 	}
@@ -183,7 +186,9 @@ func (c sinkCtx) Err() error {
 // in the frame loop. In the frame loop a context check follows each write, and
 // sinkCtx reports a cancel as soon as the sink fails, so that row also pins that
 // the write error is not replaced by a cancellation; reset has no check after
-// it, so there the context plays no part.
+// it, so there the context plays no part. Each row also pins that the Encoder
+// handed back to the pool keeps nothing from the failed call: no sink and no
+// latched sink error.
 func TestEncodeInterleavedContextSinkError(t *testing.T) {
 	cfg := Config{SampleRate: 48000, Channels: 1, FrameDurationMS: 20}
 	// reset writes only the OpusHead page; OpusTags goes out with the first audio
@@ -211,7 +216,11 @@ func TestEncodeInterleavedContextSinkError(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := &failingSink{limit: tc.limit}
-			err := EncodeInterleavedContext(sinkCtx{Context: t.Context(), sink: sink}, sink, cfg, pcm)
+			e := &Encoder{}
+			err := encodeInterleaved(sinkCtx{Context: t.Context(), sink: sink}, e, sink, &cfg, pcm)
+			if e.w != nil || e.cw != nil || e.err != nil {
+				t.Fatalf("Encoder keeps state from the failed call (w set: %t, container writer set: %t, error set: %t)", e.w != nil, e.cw != nil, e.err != nil)
+			}
 			if !errors.Is(err, errSinkFull) {
 				t.Fatalf("err = %v, want it to wrap the sink error", err)
 			}

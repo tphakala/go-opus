@@ -8,6 +8,10 @@ import "io"
 // final page can always be flagged end-of-stream without seeking. This is the
 // structural reason oggopus never needs an io.WriteSeeker: every field a page
 // carries (including its granule position) is known before the page is written.
+//
+// A failed commit leaves the pending page in place, so after any error the
+// writer must not be used again; the Encoder latches the error and stops
+// calling it.
 type streamWriter struct {
 	w      io.Writer
 	serial uint32
@@ -127,7 +131,9 @@ func (sw *streamWriter) commit(eos bool) error {
 // containerWriter is the codec-independent packet-level Ogg Opus writer. Given
 // opus packets and their 48 kHz durations plus the stream parameters, it emits a
 // valid stream and keeps the granule accounting correct on a plain io.Writer.
-// It holds one packet back so the last page can be end-trimmed at close.
+// It holds one packet back so the last page can be end-trimmed at close. Like
+// its streamWriter, it must not be used after a method returns an error: the
+// held packet and the failed page are left as they were.
 type containerWriter struct {
 	sw      *streamWriter
 	preSkip int64

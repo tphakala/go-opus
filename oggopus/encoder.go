@@ -30,6 +30,9 @@ const sampleRate48k = OutputSampleRate
 // go-flac non-seekable zero-duration bug and requires no io.WriteSeeker (see
 // docs/api-design.md "Non-seekable sinks are correct by construction").
 //
+// A sink write error ends the stream: Write and Close return it from then on,
+// until Reset (see Write).
+//
 // The PCM<->packet conversion goes through the codec seam (codec.go), which
 // wraps the public opus.Encoder. An Encoder is not safe for concurrent use.
 type Encoder struct {
@@ -47,6 +50,10 @@ type Encoder struct {
 	srcSamples int64 // real source samples per channel consumed (input rate)
 	coded48k   int64 // 48 kHz samples per channel actually coded into packets
 	closed     bool
+	// err is the sink error from a failed page commit, set by encodeFrame and
+	// Close (the only calls that reach the sink after the headers). Write and
+	// Close return it until reset clears it.
+	err error
 }
 
 // NewEncoder validates cfg, builds the codec, and returns an Encoder writing to
@@ -55,8 +62,10 @@ type Encoder struct {
 // happens when the stream's second frame is encoded (the container holds one
 // packet back), or until Close ends the stream. An error writing that page is
 // returned by the Write that encodes the second frame or by Close, not by
-// NewEncoder. It does not require an io.WriteSeeker. A config error (bad sample rate, channel count, bitrate or
-// complexity) returns ErrInvalidConfig, immediately, before a byte is written.
+// NewEncoder, and like any sink error it is then returned by every later Write
+// and Close (see Write). It does not require an io.WriteSeeker. A config error
+// (bad sample rate, channel count, bitrate or complexity) returns
+// ErrInvalidConfig, immediately, before a byte is written.
 func NewEncoder(w io.Writer, cfg Config) (*Encoder, error) { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
 	e := &Encoder{}
 	if err := e.reset(w, &cfg); err != nil {
@@ -68,10 +77,11 @@ func NewEncoder(w io.Writer, cfg Config) (*Encoder, error) { //nolint:gocritic /
 // Reset rebinds the Encoder to a new sink w and reconfigures it with cfg so one
 // Encoder can encode many independent streams without re-allocating, the pooling
 // path for the BirdNET-Go "many short clips" workload. It re-validates cfg,
-// discards buffered input, resets per-stream state, and re-emits the OpusHead page
-// and any full OpusTags pages to w. As with NewEncoder, the last OpusTags page
-// reaches w only when the new stream's second frame is encoded or at Close, and
-// an error writing it is returned there, not by Reset.
+// discards buffered input, resets per-stream state (including a sink error that
+// Write or Close latched), and re-emits the OpusHead page and any full OpusTags
+// pages to w. As with NewEncoder, the last OpusTags page reaches w only when the
+// new stream's second frame is encoded or at Close, and an error writing it is
+// returned there, not by Reset.
 func (e *Encoder) Reset(w io.Writer, cfg Config) error { //nolint:gocritic // Config passed by value to match the go-flac-aligned public API (docs/api-design.md)
 	return e.reset(w, &cfg)
 }
@@ -92,6 +102,7 @@ func (e *Encoder) reset(w io.Writer, cfg *Config) error {
 	e.srcSamples = 0
 	e.coded48k = 0
 	e.closed = false
+	e.err = nil
 	if err := cfg.validate(); err != nil {
 		return err
 	}
@@ -150,7 +161,17 @@ func (e *Encoder) initStream(enc frameEncoder) error {
 // complete a frame are buffered until the next Write or Close, exactly like
 // go-flac's block buffering; the carry stays bounded to a single frame. It
 // returns the number of bytes consumed from p (io.Writer contract).
+//
+// An error writing a page to the sink is returned as the sink returned it, so
+// errors.Is matches it, and it is sticky: every later Write and Close returns
+// the same error and writes nothing more to the sink, even after Close and even
+// if the sink would accept writes again. The stream on the sink is then
+// incomplete, with no end-of-stream page. Reset clears the error. After a
+// successful Close, Write returns ErrClosed.
 func (e *Encoder) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
 	if e.closed {
 		return 0, ErrClosed
 	}
@@ -211,7 +232,17 @@ func (e *Encoder) encodeFrame(realSamples int) error {
 	}
 	e.srcSamples += int64(realSamples)
 	e.coded48k += int64(samples48k)
-	return e.cw.writePacket(pkt, samples48k)
+	return e.latch(e.cw.writePacket(pkt, samples48k))
+}
+
+// latch records a sink error from the container writer so every later Write and
+// Close returns it: a failed commit leaves the page pending in the writer, which
+// must not be used again. It returns err unchanged.
+func (e *Encoder) latch(err error) error {
+	if err != nil {
+		e.err = err
+	}
+	return err
 }
 
 // encodeSilenceFrame codes one all-zero frame. It contributes coded samples but
@@ -226,9 +257,14 @@ func (e *Encoder) encodeSilenceFrame() error {
 // Close encodes the final partial frame (zero-padded), emits whatever additional
 // silent frames RFC 7845 requires behind it, writes the last page with an
 // end-trimmed granule position, and flushes. The stream duration is then exact.
-// Close is idempotent. It errors if buffered trailing bytes are not a whole
-// number of samples.
+// A second Close after a successful one returns nil. If writing to the sink
+// failed, in Close or in an earlier Write, Close returns that error every time
+// it is called and writes nothing (see Write). It errors if buffered trailing
+// bytes are not a whole number of samples.
 func (e *Encoder) Close() error {
+	if e.err != nil {
+		return e.err
+	}
 	if e.closed {
 		return nil
 	}
@@ -299,7 +335,7 @@ func (e *Encoder) Close() error {
 
 	e.closed = true
 	e.enc.close()
-	return e.cw.close(src48k)
+	return e.latch(e.cw.close(src48k))
 }
 
 // encoderPool backs EncodeInterleaved and EncodeInterleavedContext so repeated
@@ -369,11 +405,13 @@ func encodeCanceled(err error) error {
 //
 // Whatever the outcome, e no longer references w on return, because the one-shot
 // hands e back to encoderPool: both e.w and its container writer hold w, and
-// reset rebinds them.
+// reset rebinds them. For the same reason it drops a latched sink error, which
+// can carry the caller's values into the pool.
 func encodeInterleaved(ctx context.Context, e *Encoder, w io.Writer, cfg *Config, pcm []byte) error {
 	defer func() {
 		e.w = nil
 		e.cw = nil
+		e.err = nil
 	}()
 	if err := ctx.Err(); err != nil {
 		return encodeCanceled(err)
