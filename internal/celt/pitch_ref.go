@@ -5,16 +5,16 @@
 // xcorrKernel in pitch_simd.go (github.com/tphakala/simd/i16, i16.DotProduct,
 // i16.DotProductShifted and i16.XCorr) are verified against them, sample for
 // sample, by TestCeltInnerProdSIMDMatchesScalar /
-// TestCeltInnerProdShiftedMatchesScalar / TestXcorrKernelSIMDMatchesScalar and
-// FuzzCeltInnerProd in pitch_simd_test.go.
+// TestCeltInnerProdShiftedMatchesScalar / TestXcorrKernelSIMDMatchesScalar,
+// FuzzCeltInnerProd and FuzzXcorrKernel in pitch_simd_test.go.
 //
 // This file carries no build tag on purpose. It compiles into *every* build, so
 // the differential test always has the reference to compare the library-backed
 // kernels against.
 //
 // Why reordering the accumulation is legal here, and why that is the whole basis
-// for vectorizing these two kernels at all: both accumulate via MAC16_16, i.e.
-// int16 x int16 widened to an exact int32 product (|product| <= 2^30, so the
+// for vectorizing celt_inner_prod and xcorr_kernel at all: both accumulate via
+// MAC16_16, i.e. int16 x int16 widened to an exact int32 product (|product| <= 2^30, so the
 // multiply itself never overflows) accumulated into a *wrapping* int32. Go
 // defines signed integer overflow as two's-complement wraparound, and
 // wraparound addition over int32 is associative and commutative -- it is the
