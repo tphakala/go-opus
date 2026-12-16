@@ -39,7 +39,7 @@ type containerReader struct {
 	// rewritten for every page.
 	arena []byte
 
-	lastGranule  int64 // granule of the most recent page that completed a packet
+	lastGranule  int64 // granule position the end trim uses, kept by noteGranule
 	finalGranule int64 // granule of the EOS page, or -1 if not yet seen
 	sawEOS       bool
 
@@ -470,14 +470,24 @@ func (cr *containerReader) processPage(pg *page) error {
 			}
 		}
 	}
-	if pg.granule != granuleNone {
-		cr.lastGranule = pg.granule
-	}
+	cr.noteGranule(pg)
 	if pg.flags&flagEOS != 0 {
 		cr.sawEOS = true
 		cr.finalGranule = cr.lastGranule
 	}
 	return nil
+}
+
+// noteGranule records pg's granule position in lastGranule when it is one the
+// end trim may use. RFC 7845 section 4.4 end-trims to the most recent page with
+// completed packets, so a position of zero or more on a page where no packet
+// ends is ignored, as the seek index ignores it. A position below -1 is kept on
+// any page, as buildIndex takes it for the final one: such a stream decodes
+// untrimmed and Length refuses it.
+func (cr *containerReader) noteGranule(pg *page) {
+	if pg.hasGranule() || pg.granule < granuleNone {
+		cr.lastGranule = pg.granule
+	}
 }
 
 // auxReader returns a reader over br for the same logical stream as cr, for a pass

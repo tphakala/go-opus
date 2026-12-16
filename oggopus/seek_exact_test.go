@@ -355,16 +355,34 @@ func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
 		})
 	}
 
-	// SeekToSample on the same first link followed by pages without the flag:
-	// Length is counted past the first link, so the seek sets no limit and
-	// learns the first link's end trim only when it decodes that page.
-	t.Run("SeekToSample without a final end-of-stream page", func(t *testing.T) {
-		d := seekDecoder(t, hostileChain(t, pkts, []hostilePage{{3, 2816}, {3, 5000}, {3, 7880}}, 312, 0))
-		if got, err := d.SeekToSample(2540); err != nil || got != end {
-			t.Fatalf("SeekToSample(2540) = %d, %v; want %d", got, err, end)
-		}
-		if n, err := d.Read(make([]byte, 64)); n != 0 || !errors.Is(err, io.EOF) {
-			t.Fatalf("Read after the seek = %d, %v; want io.EOF", n, err)
-		}
-	})
+	// SeekToSample on the same first link. Without a final end-of-stream page
+	// Length is counted past the first link, so the seek sets no limit and learns
+	// the first link's end trim at that page. With one, the seek presets the
+	// limit to Length and lowers it there, also when Read reaches that page after
+	// the seek returned (the last row: page 1 ends the first link at
+	// 4816-312 = 4504 samples, 3504 of them past the target).
+	early := []hostilePage{{3, 2816}, {3, 5000}, {3, 7880}}
+	for _, row := range []struct {
+		name   string
+		pages  []hostilePage
+		eosAt  []int
+		target int64
+		want   int64 // index SeekToSample returns
+		after  int64 // samples per channel the following reads yield
+	}{
+		{"without a final end-of-stream page", early, []int{0}, 2540, end, 0},
+		{"inside the trimmed packet, with a final end-of-stream page", early, []int{0, 2}, 2540, end, 0},
+		{"past the first link, with a final end-of-stream page", early, []int{0, 2}, 2600, end, 0},
+		{"before the first link's end, with a final end-of-stream page", []hostilePage{{3, 2880}, {3, 4816}, {3, 7880}}, []int{1, 2}, 1000, 1000, 4816 - 312 - 1000},
+	} {
+		t.Run("SeekToSample "+row.name, func(t *testing.T) {
+			d := seekDecoder(t, hostileChain(t, pkts, row.pages, 312, row.eosAt...))
+			if got, err := d.SeekToSample(row.target); err != nil || got != row.want {
+				t.Fatalf("SeekToSample(%d) = %d, %v; want %d", row.target, got, err, row.want)
+			}
+			if got := int64(len(readAll(t, d)) / 2); got != row.after {
+				t.Fatalf("Read after the seek yields %d samples, want %d", got, row.after)
+			}
+		})
+	}
 }
