@@ -5,17 +5,19 @@
 // on arm64, PMADDWD/AVX2 on amd64, SMLAD on linux/arm from GOARM=6) and a
 // pure-Go fallback elsewhere, so there is no in-tree assembly and no cgo.
 //
-// Both library functions accumulate each result in a *wrapping* int32, exactly
-// as MAC16_16 does, and document that property as a guarantee: wrapping addition
-// is associative and commutative modulo 2^32, so every SIMD lane grouping and
-// horizontal reduction is bit-identical to the scalar loop for all inputs,
-// including operands engineered to overflow (INT16_MIN products, accumulator
-// wrap). That is the same reasoning pitch_ref.go relies on, so the library
-// results are bit-identical to celtInnerProdGeneric / xcorrKernelGeneric. The
-// differential proof is TestCeltInnerProdSIMDMatchesScalar /
+// All three library functions accumulate each result in a *wrapping* int32,
+// exactly as MAC16_16 does (i16.DotProductShifted shifts each exact product
+// before it adds it, as the fine search does), and document that property as a
+// guarantee: wrapping addition is associative and commutative modulo 2^32, so
+// every SIMD lane grouping and horizontal reduction is bit-identical to the
+// scalar loop for all inputs, including operands engineered to overflow
+// (INT16_MIN products, accumulator wrap). That is the same reasoning pitch_ref.go
+// relies on, so the library results are bit-identical to celtInnerProdGeneric /
+// celtInnerProdShiftedGeneric / xcorrKernelGeneric. The differential proof is
+// TestCeltInnerProdSIMDMatchesScalar / TestCeltInnerProdShiftedMatchesScalar /
 // TestXcorrKernelSIMDMatchesScalar / FuzzCeltInnerProd / FuzzXcorrKernel in
-// pitch_simd_test.go, which now compare the library-backed kernels against the
-// scalar reference on every length 0..600 plus adversarial and fuzz inputs.
+// pitch_simd_test.go, which compare the library-backed kernels against the
+// scalar references on every length 0..600 plus adversarial and fuzz inputs.
 
 package celt
 

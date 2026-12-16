@@ -1,9 +1,11 @@
-// Scalar reference implementations of the two pitch kernels that are backed by
-// SIMD (celt_inner_prod and xcorr_kernel). These are the transliteration of the
-// C generic path and they are the source of truth: the library-backed
-// celtInnerProd / xcorrKernel in pitch_simd.go (github.com/tphakala/simd/i16,
-// i16.DotProduct and i16.XCorr) are verified against them, sample for sample, by
-// TestCeltInnerProdSIMDMatchesScalar / TestXcorrKernelSIMDMatchesScalar and
+// Scalar reference implementations of the pitch sums that are backed by SIMD
+// (celt_inner_prod, the fine-search sum of pitch_search, and xcorr_kernel).
+// These are the transliteration of the C generic path and they are the source
+// of truth: the library-backed celtInnerProd / celtInnerProdShifted /
+// xcorrKernel in pitch_simd.go (github.com/tphakala/simd/i16, i16.DotProduct,
+// i16.DotProductShifted and i16.XCorr) are verified against them, sample for
+// sample, by TestCeltInnerProdSIMDMatchesScalar /
+// TestCeltInnerProdShiftedMatchesScalar / TestXcorrKernelSIMDMatchesScalar and
 // FuzzCeltInnerProd in pitch_simd_test.go.
 //
 // This file carries no build tag on purpose. It compiles into *every* build, so
@@ -20,7 +22,9 @@
 // horizontal-reduction order yields the bit-identical int32, including in the
 // cases that overflow. libopus relies on exactly this property for its own SIMD
 // (celt/x86/pitch_sse2.c, celt/arm/pitch_neon_intr.c both reassociate freely and
-// assert bit-exactness against the C under OPUS_CHECK_ASM).
+// assert bit-exactness against the C under OPUS_CHECK_ASM). The fine-search sum
+// shifts each exact product before the same wrapping addition, so the argument
+// holds for it unchanged.
 
 package celt
 
