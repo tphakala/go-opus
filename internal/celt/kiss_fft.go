@@ -23,6 +23,8 @@ package celt
 import (
 	"unsafe"
 
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
@@ -152,19 +154,28 @@ func cMulByScalar(c kissFFTCpx, s int16) kissFFTCpx {
 // fft_downshift scales the working buffer down by up to `step` bits, spending
 // from the remaining `total` budget, so the fixed-point FFT does not overflow.
 // (celt/kiss_fft.c:539)
+//
+// The C loops apply x = SHR32(x,1) to every real and imaginary part at a shift of 1,
+// and x = PSHR32(x,shift) above it. Each element is shifted on its own, with no
+// accumulation, so simd's elementwise shifts over the int32 view are bit-exact:
+// i32.ShiftRight is SHR32, and i32.ShiftRightRound adds the bias (1<<shift)>>1 with a
+// wrapping int32 add, which is PSHR32. A shift of 1 must stay on ShiftRight, which does
+// not round; ShiftRightRound at 1 would. simd allows dst to alias the source exactly.
+// The shift is at most 29 from every production caller and at most 31 from the tests,
+// inside simd's [0, 31]. fftDownshiftRef in fft_oracle_test.go is the frozen C loop.
 func fftDownshift(x []kissFFTCpx, N int, total *int, step int) {
 	shift := fixedmath.IMIN(step, *total)
 	*total -= shift
+	if shift <= 0 || N <= 0 {
+		return
+	}
+	// Bounded by len, so a short x panics here, before anything is written.
+	v := cpxAsInt32(x[:N:len(x)])
+	observeFFTDownshiftDispatch()
 	if shift == 1 {
-		for i := 0; i < N; i++ {
-			x[i].r = fixedmath.SHR32(x[i].r, 1)
-			x[i].i = fixedmath.SHR32(x[i].i, 1)
-		}
-	} else if shift > 0 {
-		for i := 0; i < N; i++ {
-			x[i].r = fixedmath.PSHR32(x[i].r, shift)
-			x[i].i = fixedmath.PSHR32(x[i].i, shift)
-		}
+		i32.ShiftRight(v, v, 1)
+	} else {
+		i32.ShiftRightRound(v, v, shift)
 	}
 }
 

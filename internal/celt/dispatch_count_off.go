@@ -41,6 +41,9 @@ func observeFFTBfly3Dispatch()   {}
 func observeFFTBfly4Dispatch()   {}
 func observeFFTBfly5Dispatch()   {}
 
+// observeFFTDownshiftDispatch marks the simd shift in fftDownshift (kiss_fft.go).
+func observeFFTDownshiftDispatch() {}
+
 // The MDCT rotation counters mark the in-tree rotation kernels, one per rotation
 // (the ...Kernel functions in mdct_kernels_{amd64,arm64,arm}.go).
 func observeMDCTPreRotateDispatch()   {}

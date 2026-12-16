@@ -295,6 +295,32 @@ func TestFFTStageDispatchObserved(t *testing.T) {
 	}
 }
 
+// TestFFTDownshiftDispatchObserved checks that fftDownshift reaches its simd shift when
+// it has a shift to apply, and that a budget of zero or less, a step of zero or an
+// empty buffer leave the counter alone. A shift of 0 must not reach simd, where it
+// would copy the buffer onto itself: the differential cannot see that.
+func TestFFTDownshiftDispatchObserved(t *testing.T) {
+	buf := make([]kissFFTCpx, 16)
+	for _, c := range []struct {
+		n, total, step int
+		want           uint64
+	}{
+		{16, 1, 1, 1},
+		{16, 5, 3, 1},
+		{16, 0, 2, 0},
+		{16, -1, 2, 0},
+		{16, 4, 0, 0},
+		{0, 4, 2, 0},
+	} {
+		before := fftDownshiftDispatches.Load()
+		total := c.total
+		fftDownshift(buf, c.n, &total, c.step)
+		if got := fftDownshiftDispatches.Load() - before; got != c.want {
+			t.Errorf("n %d total %d step %d: simd shift ran %d times, want %d", c.n, c.total, c.step, got, c.want)
+		}
+	}
+}
+
 // TestMDCTRotationDispatchObserved checks that each forward and inverse MDCT at the
 // codec's shapes reaches the rotation kernels where simd reports AVX2 (amd64), NEON
 // (arm64) or the ARMv6 kernels (32-bit ARM), and none of them on other targets or with
