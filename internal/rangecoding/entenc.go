@@ -300,9 +300,14 @@ func (_this *Encoder) EncPatchInitialBits(_val, _nbits uint32) {
 // This moves up the raw bits at the end of the current buffer so they are at the
 // end of the new buffer size.
 // _size: The number of bytes in the new buffer.
+// This must be large enough to contain the bits already written, and must be no
+// larger than the existing size; a larger _size panics before any byte moves.
 func (_this *Encoder) EncShrink(_size uint32) {
 	/* celt_assert(_this->offs+_this->end_offs<=_size) */
-	copy(_this.buf[_size-_this.end_offs:_size],
+	// Bounded by storage, not len(buf): ec_enc_shrink must not grow the window
+	// (entenc.h), and a shrunk coder keeps len(buf) past storage. Init sets
+	// storage to len(buf), so this also bounds every write by len.
+	copy(_this.buf[_size-_this.end_offs:_size:_this.storage],
 		_this.buf[_this.storage-_this.end_offs:_this.storage])
 	_this.storage = _size
 }
@@ -346,7 +351,7 @@ func (_this *Encoder) EncDone() {
 	/*Clear any excess space and add any remaining extra bits to the last byte.*/
 	if _this.error == 0 {
 		if _this.buf != nil {
-			clear(_this.buf[_this.offs : _this.storage-_this.end_offs])
+			clear(_this.buf[_this.offs : _this.storage-_this.end_offs : len(_this.buf)])
 		}
 		if used > 0 {
 			/*If there's no range coder data at all, give up.*/
