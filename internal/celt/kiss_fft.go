@@ -162,8 +162,8 @@ func cMulByScalar(c kissFFTCpx, s int16) kissFFTCpx {
 // wrapping int32 add, which is PSHR32. A shift of 1 must stay on ShiftRight, which does
 // not round; ShiftRightRound at 1 would. simd allows dst to alias the source exactly.
 // The spent shift must be at most 31: simd panics above that, where the C shift is
-// undefined. Every caller in this package spends at most 29. fftDownshiftRef in
-// fft_oracle_test.go is the frozen C loop.
+// undefined. The codec spends at most 29; FFTImplWithDownshift passes its caller's
+// budget through. fftDownshiftRef in fft_oracle_test.go is the frozen C loop.
 func fftDownshift(x []kissFFTCpx, N int, total *int, step int) {
 	shift := fixedmath.IMIN(step, *total)
 	*total -= shift
@@ -593,7 +593,9 @@ func FFTStateNFFT(idx int) int { return mode48000_960.mdct.kfft[idx].nfft }
 // with an explicit downshift budget over the given complex buffer (already in
 // working order, not bit-reversed). It exists so the refc differential harness
 // can drive the per-stage fixed-point downshift path (docs/hard-parts.md section
-// 8) directly against libopus; it is not part of the decoder API.
+// 8) directly against libopus; it is not part of the decoder API. downshift must be
+// at most 31: a larger budget can leave a final shift above 31, which panics in
+// fftDownshift.
 func FFTImplWithDownshift(idx int, inR, inI []int32, downshift int) (outR, outI []int32) {
 	st := mode48000_960.mdct.kfft[idx]
 	buf := make([]kissFFTCpx, st.nfft)
