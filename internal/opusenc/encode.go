@@ -227,6 +227,9 @@ func (st *Encoder) Witness() Witness { return st.wit }
 //
 // data is the caller's output buffer and maxDataBytes is out_data_bytes, the
 // number of bytes of it the encoder may use; it must not exceed len(data).
+// EncodeRaw never writes past len(data): depending on the path and the rate and
+// size clamps, a call that breaks this panics, returns an error, or succeeds
+// within len(data).
 // analysisFrameSize is the caller's sample count per channel, which
 // frame_size_select (:827) turns into the frame size actually coded (or -1, which
 // :1224 rejects as OPUS_BAD_ARG).
@@ -471,7 +474,7 @@ func (st *Encoder) encodeFrameNative(pcm []int16, frameSize int, data []byte, or
 	// cbr_bytes > 1276 the coder's storage is therefore LARGER than the window it
 	// is about to be shrunk to at :2413; that is deliberate and harmless.
 	var enc rangecoding.Encoder
-	enc.Init(payload[:origMaxDataBytes-1])
+	enc.Init(payload[: origMaxDataBytes-1 : len(payload)])
 
 	// :1966-1967, :1969-1978, :2008.
 	pcmBuf := st.PCMFront(pcm, frameSize, totalBuffer)

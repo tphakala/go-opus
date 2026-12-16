@@ -382,8 +382,10 @@ func (st *OpusMSEncoder) surroundRateAllocation(rate []int32, frameSize int, Fs 
 // Encode is opus_multistream_encode (opus_multistream_encoder.c:1111): encode one
 // frame of interleaved int16 pcm (nbChannels samples per frame period, in channel
 // order) into data and return the packet length. analysisFrameSize is the caller's
-// per-channel frame length in samples; data must have room for maxDataBytes. On
-// success data[:n] is the multistream packet. Errors map to the opusenc sentinels
+// per-channel frame length in samples; data must have room for maxDataBytes. Encode
+// never writes past len(data): depending on the path and the CBR clamp, a call that
+// breaks this panics, returns an error, or succeeds within len(data). On success
+// data[:n] is the multistream packet. Errors map to the opusenc sentinels
 // (ErrBadArg / ErrBufferTooSmall / ErrInternal).
 func (st *OpusMSEncoder) Encode(pcm []int16, analysisFrameSize int, data []byte, maxDataBytes int) (int, error) {
 	ret := st.encodeNative(pcm, analysisFrameSize, data, maxDataBytes)
@@ -513,7 +515,7 @@ func (st *OpusMSEncoder) encodeNative(pcm []int16, analysisFrameSize int, data [
 		var werr error
 		if s != st.layout.nbStreams-1 {
 			// Self-delimited: maxlen is max_data_bytes-tot_size, no padding.
-			wlen, werr = st.rp.OutSelfDelimited(data[totSize:maxDataBytes])
+			wlen, werr = st.rp.OutSelfDelimited(data[totSize:maxDataBytes:len(data)])
 		} else {
 			// Last stream: plain framing, padded to the remaining budget under CBR.
 			wlen, werr = st.rp.OutRangePadded(0, st.rp.GetNbFrames(), data[totSize:], maxDataBytes-totSize, vbr == 0)

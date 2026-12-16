@@ -270,8 +270,8 @@ func Resampler(S *ResamplerState, out []int16, in []int16, inLen int32) int {
 		silkResamplerPrivateDownFIR(S, out, S.DelayBuf[:], int32(S.FsInKHz))
 		silkResamplerPrivateDownFIR(S, out[S.FsOutKHz:], in[nSamples:], inLen-int32(S.FsInKHz))
 	default:
-		copy(out[:S.FsInKHz], S.DelayBuf[:S.FsInKHz])
-		copy(out[S.FsOutKHz:S.FsOutKHz+secondLen], in[int(nSamples):int(nSamples)+secondLen])
+		copy(out[:S.FsInKHz:len(out)], S.DelayBuf[:S.FsInKHz])
+		copy(out[S.FsOutKHz:S.FsOutKHz+secondLen:len(out)], in[int(nSamples):int(nSamples)+secondLen])
 	}
 
 	/* Copy to delay buffer */

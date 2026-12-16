@@ -102,7 +102,7 @@ func DecodePulses(psRangeDec *rangecoding.Decoder, pulses []int16, signalType, q
 		if sumPulses[i] > 0 {
 			silkShellDecoder(pulses[off:], psRangeDec, sumPulses[i])
 		} else {
-			clear(pulses[off : off+shellCodecFrameLength])
+			clear(pulses[off : off+shellCodecFrameLength : len(pulses)])
 		}
 	}
 

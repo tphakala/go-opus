@@ -3,6 +3,7 @@ package celt
 import (
 	"testing"
 
+	"github.com/tphakala/go-opus/internal/opustest"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
 
@@ -185,14 +186,14 @@ func TestShortSlicePanics(t *testing.T) {
 		}},
 	}
 	for _, r := range rows {
-		probeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
+		opustest.ProbeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
 	}
 
 	// The overlap copy into in is reached before any other write past len(in)
 	// only when in is shorter than the overlap itself, so this row cuts inside
 	// the overlap span rather than one element short. N 120 is below maxPeriod
 	// and enabled 0 skips the pitch search.
-	probeShort(t, "runPrefilter in", 120+m.overlap, m.overlap-1, simdSentinel, func(s []int32, n int) {
+	opustest.ProbeShort(t, "runPrefilter in", 120+m.overlap, m.overlap-1, simdSentinel, func(s []int32, n int) {
 		st := NewEncoder(48000, 1)
 		var pitch, qgain int
 		var gain int16
@@ -256,34 +257,9 @@ func TestShortSlicePanics(t *testing.T) {
 	for i := range in {
 		in[i] = int16((i*97)%2000 - 1000)
 	}
-	probeShort(t, "Encode compressed", 40, 39, byte(0xA5), func(s []byte, n int) {
+	opustest.ProbeShort(t, "Encode compressed", 40, 39, byte(0xA5), func(s []byte, n int) {
 		if ret := NewEncoder(48000, 1).Encode(in, 960, s, n); ret != n {
 			t.Errorf("Encode len(compressed)=%d: returned %d, want %d", len(s), ret, n)
 		}
 	})
-}
-
-// probeShort calls call with a slice of length short and then of length n,
-// each over a backing array with spare capacity filled with sentinel. The
-// short call must panic and the exact one must not, and neither may write
-// past the length it was given.
-func probeShort[T comparable](t *testing.T, name string, n, short int, sentinel T, call func(s []T, n int)) {
-	t.Helper()
-	backing := make([]T, n+4)
-	for _, l := range []int{short, n} {
-		wantPanic := l < n
-		for i := range backing {
-			backing[i] = sentinel
-		}
-		panicked := panics(func() { call(backing[:l], n) })
-		if panicked != wantPanic {
-			t.Errorf("%s len=%d cap=%d: panic=%v, want %v", name, l, cap(backing), panicked, wantPanic)
-		}
-		for i := l; i < len(backing); i++ {
-			if backing[i] != sentinel {
-				t.Errorf("%s len=%d: spare backing[%d] written (%v)", name, l, i, backing[i])
-				break
-			}
-		}
-	}
 }

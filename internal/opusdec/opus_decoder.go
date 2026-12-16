@@ -517,7 +517,7 @@ func (st *OpusDecoder) opusDecodeFrame(data []byte, pcm []int16, frameSize, deco
 			}
 		}
 		if pcmTooSmall {
-			copy(pcm[:frameSize*st.channels], pcmSilk[:frameSize*st.channels])
+			copy(pcm[:frameSize*st.channels:len(pcm)], pcmSilk[:frameSize*st.channels])
 		}
 	}
 
@@ -870,8 +870,9 @@ func (st *OpusDecoder) decodeStream(data []byte, pcm []int16, frameSize, decodeF
 
 // Decode is opus_decode (opus_decoder.c:887-894, the FIXED_POINT non-RES24 path):
 // decode one packet into interleaved int16 pcm. frameSize is the caller's
-// per-channel buffer capacity; a nil/empty packet requests PLC. Returns the
-// per-channel sample count decoded, or an error.
+// per-channel buffer capacity, so pcm must hold frameSize*channels samples; a
+// nil/empty packet requests PLC. Returns the per-channel sample count decoded,
+// or an error.
 func (st *OpusDecoder) Decode(data []byte, pcm []int16, frameSize, decodeFec int) (int, error) {
 	if frameSize <= 0 {
 		return 0, codeErr(opusBadArg)
