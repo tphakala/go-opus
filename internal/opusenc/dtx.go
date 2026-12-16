@@ -70,14 +70,19 @@ func isDigitalSilence(pcm []int16, frameSize, channels int) bool {
 // as the input via a data-dependent shift that keeps the MAC from overflowing
 // opus_val32. opus_res is opus_int16 so RES2INT16 is the identity and the samples
 // enter the MAC directly.
+//
+// The MAC runs through i16.DotProductShifted, which is bit-exact with the C loop:
+// each square fits an int32 (at most 2^30), is shifted before it is added, as
+// SHR32(MULT16_16(v,v),shift), and the sum wraps in an int32 in any order. The shift
+// is 0 to 15 (15 for 120 ms of 48 kHz stereo at full scale), inside simd's [0, 31].
+// computeFrameEnergyGeneric in dtx_ref.go is the scalar reference.
 func computeFrameEnergy(pcm []int16, frameSize, channels int) int32 {
 	length := frameSize * channels
 
-	// Reslice to the exact frame window once, with a guard, so the per-sample pcm[i]
-	// check in the energy loop below is elided and a mis-sized caller still panics
+	// Reslice to the exact frame window once, with a guard, so the peak scan and the
+	// sum below cover exactly the frame and a mis-sized caller panics
 	// deterministically rather than letting the reslice widen into spare capacity
-	// (pcm[:length] bounds against cap, not len). Order and arithmetic are untouched,
-	// so the energy stays bit-identical.
+	// (pcm[:length] bounds against cap, not len).
 	if length < 0 || length > len(pcm) {
 		panic("opusenc: computeFrameEnergy: length out of range")
 	}
@@ -92,11 +97,8 @@ func computeFrameEnergy(pcm []int16, frameSize, channels int) int32 {
 	shift := fixedmath.IMAX(0, (fixedmath.Celt_ilog2(1+sampleMax)<<1)+maxShift-28)
 
 	// Energy, accumulated with each square pre-shifted so the sum stays in range.
-	// pcm is already resliced to length above, so range is check-free.
-	var energy int32
-	for _, v := range pcm {
-		energy += fixedmath.SHR32(fixedmath.MULT16_16(v, v), shift)
-	}
+	observeFrameEnergyDispatch()
+	energy := i16.DotProductShifted(pcm, pcm, shift)
 
 	// Normalize by the frame size, then left-shift back to the original position.
 	energy /= int32(length)
