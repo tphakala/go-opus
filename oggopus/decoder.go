@@ -94,7 +94,7 @@ type Decoder struct {
 	br          *bufio.Reader // source read buffer, kept across Reset and re-pointed at each source
 	preSkipLeft int           // pre-skip samples per channel still to drop
 	delivered   int64         // per-channel index of the next sample: the samples produced so far, counted from where a seek landed; saturates at the largest int64, and once limit is known never passes it unless it was already past it
-	limit       int64         // total output samples per channel, or -1 until known
+	limit       int64         // total output samples per channel, or -1 until known; SeekToSample presets it to Length when the stream ends with an end-of-stream page, and fill may lower it
 
 	// Seeking state. rs is nil unless the source is a working io.ReadSeeker. idx is
 	// built lazily by Length or the first seek and is valid only for the bound
@@ -469,10 +469,13 @@ func (d *Decoder) fill() (done bool, err error) {
 		d.inSequence = false
 		return false, err
 	}
-	if d.limit < 0 {
-		if total, ok := d.cr.totalSamples(); ok {
-			d.limit = total
-		}
+	// The limit is learned at the end-of-stream page. A SeekToSample preset
+	// (Length) is lowered to a smaller nonnegative total, the end trim of an
+	// earlier end-of-stream page of a same-serial chain, where sequential decoding
+	// stops. It is never raised, and never lowered to a negative total, which
+	// means no trim: SeekToSample still stops at Length.
+	if total, ok := d.cr.totalSamples(); ok && (d.limit < 0 || (total >= 0 && total < d.limit)) {
+		d.limit = total
 	}
 	perChan := len(samples) / d.info.Channels
 

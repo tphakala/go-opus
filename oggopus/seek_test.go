@@ -993,6 +993,13 @@ func FuzzDecoderSeek(f *testing.F) {
 	// holds: Length is 2000-312 = 1688, and sequential decoding has delivered the
 	// first page (3*960-312 = 2568 samples) before it reads that granule position.
 	f.Add(hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {2, 2000}}, 312, true), int64(0))
+	// Same-serial chains whose last end-of-stream page sets Length to
+	// 1000-312 = 688, below the 3*960-312 = 2568 samples the first link holds.
+	// The first link's own end-of-stream page claims less than the pre-skip (a
+	// negative total, which means no trim) or more than Length: SeekToSample must
+	// keep trimming at Length either way.
+	f.Add(hostileChain(f, pkts, []hostilePage{{3, 100}, {3, 1000}}, 312, 0, 1), int64(0))
+	f.Add(hostileChain(f, pkts, []hostilePage{{3, 3 * 960}, {3, 1000}}, 312, 0, 1), int64(0))
 	// An end-of-stream page before the last page of a same-serial chain
 	// (earlyEndChain): 1000 compares decoded bytes after an exact seek; 2540 and
 	// MaxInt64-313 lie past the end of what sequential decoding yields, where an
@@ -1104,10 +1111,13 @@ func checkExactSeek(d *Decoder, data []byte, target, got int64) {
 
 // TestLengthFinalGranuleOnPageWithoutPacket pins which page gives the final
 // granule position of a stream that ends with an end-of-stream page, when a page
-// on which no packet completes carries a position. One of zero or more there is
-// ignored, as on any page without a packet; one below -1 is taken as the final
-// position, which no length can describe, so Length and the seeks refuse the
-// stream while Read decodes it untrimmed.
+// on which no packet completes carries a position. Read, Length and the seeks
+// all ignore one of zero or more there, also when that page comes before the end
+// page; one below -1 is still taken as the final position, which no length can
+// describe, so Length and the seeks refuse the stream while Read decodes it
+// untrimmed. A page on which a packet completes keeps its position, judged by its
+// lacing, even when its last lacing value starts another packet or its only
+// completed packet is a skipped tail.
 func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	pkt := filled(600) // lacing [255 255 90]
 	type rawPage struct {
@@ -1117,6 +1127,9 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 		body  []byte
 	}
 	three := rawPage{gran: 3 * 960, segs: []byte{255, 255, 90, 255, 255, 90, 255, 255, 90}, body: slices.Concat(pkt, pkt, pkt)}
+	// rest continues the packet a page with lacing [255] starts, completes it and
+	// one more, and ends the stream with no granule position of its own.
+	rest := rawPage{flagContinued | flagEOS, granuleNone, []byte{255, 90, 255, 255, 90}, slices.Concat(pkt[255:], pkt)}
 	rows := []struct {
 		name        string
 		pages       []rawPage
@@ -1131,11 +1144,38 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			decoded: 3*960 - 312,
 		},
 		{
-			name: "negative position on a page that completes nothing, before the end page",
-			pages: []rawPage{three, {0, -5, []byte{255}, pkt[:255]},
-				{flagContinued | flagEOS, granuleNone, []byte{255, 90, 255, 255, 90}, slices.Concat(pkt[255:], pkt)}},
+			name:    "non-negative position on a page that completes nothing, before the end page",
+			pages:   []rawPage{three, {0, 4000, []byte{255}, pkt[:255]}, rest},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:        "negative position on a page that completes nothing, before the end page",
+			pages:       []rawPage{three, {0, -2, []byte{255}, pkt[:255]}, rest},
 			unsupported: true,
 			decoded:     5*960 - 312,
+		},
+		{
+			// 4000 lies past the end of the completed packet (3840), so the trim
+			// shows in Read. From 312 (the pre-skip) to 3840, the granule position
+			// of the last sample delivered before the end page, the trim cuts all
+			// of the end page's packets and Read yields 3528 whichever page's
+			// position the reader takes. A position from 0 to 311 gives a negative
+			// total, which trims nothing.
+			name:    "position on a page that completes a packet and starts another",
+			pages:   []rawPage{three, {0, 4000, []byte{255, 255, 90, 255}, slices.Concat(pkt, pkt[:255])}, rest},
+			length:  4000 - 312,
+			decoded: 4000 - 312,
+		},
+		{
+			// The page continues a packet when none is pending, so its bytes are a
+			// skipped tail and no packet is queued, yet a lacing value ends on it.
+			// rest is continued too, so only its last packet decodes: 3528 samples
+			// untrimmed, trimmed to 3500-312.
+			name:    "position on a continued page whose only lacing end closes a skipped tail",
+			pages:   []rawPage{three, {flagContinued, 3500, []byte{50}, filled(50)}, rest},
+			length:  3500 - 312,
+			decoded: 3500 - 312,
 		},
 	}
 	for _, row := range rows {

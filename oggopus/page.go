@@ -260,6 +260,14 @@ func (p *page) completesPacket() bool {
 	return false
 }
 
+// hasGranule reports whether the page carries a usable granule position: one
+// of zero or more on a page where a packet ends (RFC 7845 section 4). The seek
+// index (refOf) and the reader's end trim (noteGranule) both use it, so they
+// agree on which page gives a stream's final position.
+func (p *page) hasGranule() bool {
+	return p.granule >= 0 && p.completesPacket()
+}
+
 // unexpectedEOF maps a mid-structure io.EOF to io.ErrUnexpectedEOF so a
 // truncated page is distinguishable from a clean end of stream.
 func unexpectedEOF(err error) error {
