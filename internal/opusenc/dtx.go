@@ -74,8 +74,10 @@ func isDigitalSilence(pcm []int16, frameSize, channels int) bool {
 // The MAC runs through i16.DotProductShifted, which is bit-exact with the C loop:
 // each square fits an int32 (at most 2^30), is shifted before it is added, as
 // SHR32(MULT16_16(v,v),shift), and the sum wraps in an int32 in any order. The shift
-// is 0 to 15 (15 for 120 ms of 48 kHz stereo at full scale), inside simd's [0, 31].
-// computeFrameEnergyGeneric in dtx_ref.go is the scalar reference.
+// is 0 to 15 for the encoder's frames (15 for 120 ms of 48 kHz stereo at full scale).
+// frameSize*channels must be below 2^30, which keeps the shift at most 31: simd panics
+// above that, where the C shift is undefined. computeFrameEnergyGeneric in dtx_ref.go
+// is the scalar reference.
 func computeFrameEnergy(pcm []int16, frameSize, channels int) int32 {
 	length := frameSize * channels
 

@@ -43,7 +43,8 @@ func celtInnerProd(x []int16, xOff int, y []int16, yOff, N int) int32 {
 // int32. i16.DotProductShifted shifts each product before it adds it, exactly as
 // the C does, and sums in a wrapping int32, so the reasoning of celtInnerProd holds;
 // at shift 0 it is celtInnerProd. celtInnerProdShiftedGeneric in pitch_ref.go is the
-// C loop. pitch_search passes shift 0 or an even shift of at most 12.
+// C loop. For N > 0, shift must be in [0, 31]: simd panics outside it, where the C
+// shift is undefined. pitch_search passes shift 0 or an even shift of at most 12.
 //
 // The N <= 0 return comes before the index checks, which would read x[xOff-1], and
 // before simd, which checks the shift even for empty input. The index checks bound

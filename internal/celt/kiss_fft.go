@@ -161,7 +161,8 @@ func cMulByScalar(c kissFFTCpx, s int16) kissFFTCpx {
 // i32.ShiftRight is SHR32, and i32.ShiftRightRound adds the bias (1<<shift)>>1 with a
 // wrapping int32 add, which is PSHR32. A shift of 1 must stay on ShiftRight, which does
 // not round; ShiftRightRound at 1 would. simd allows dst to alias the source exactly.
-// The shift is at most 29 from every caller, inside simd's [0, 31]. fftDownshiftRef in
+// The spent shift must be at most 31: simd panics above that, where the C shift is
+// undefined. Every caller in this package spends at most 29. fftDownshiftRef in
 // fft_oracle_test.go is the frozen C loop.
 func fftDownshift(x []kissFFTCpx, N int, total *int, step int) {
 	shift := fixedmath.IMIN(step, *total)
