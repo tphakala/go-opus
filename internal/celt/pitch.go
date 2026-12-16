@@ -289,10 +289,8 @@ func pitchSearch(xLp []int16, y []int16, len_, maxPitch int, pitch *int, sc *scr
 		if pitchIabs(i-2*bestPitch[0]) > 2 && pitchIabs(i-2*bestPitch[1]) > 2 {
 			continue
 		}
-		sum := int32(0)
-		for j := 0; j < len_>>1; j++ {
-			sum += fixedmath.SHR32(fixedmath.MULT16_16(xLp[j], y[i+j]), shift)
-		}
+		// pitch.c:380-381: for (j=0;j<len>>1;j++) sum += SHR32(MULT16_16(x_lp[j],y[i+j]), shift);
+		sum := celtInnerProdShifted(xLp, 0, y, i, len_>>1, shift)
 		xcorr[i] = fixedmath.MAX32(-1, sum)
 		maxcorr = fixedmath.MAX32(maxcorr, sum)
 	}

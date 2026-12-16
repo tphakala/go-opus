@@ -1,18 +1,20 @@
-// Scalar reference implementations of the two pitch kernels that are backed by
-// SIMD (celt_inner_prod and xcorr_kernel). These are the transliteration of the
-// C generic path and they are the source of truth: the library-backed
-// celtInnerProd / xcorrKernel in pitch_simd.go (github.com/tphakala/simd/i16,
-// i16.DotProduct and i16.XCorr) are verified against them, sample for sample, by
-// TestCeltInnerProdSIMDMatchesScalar / TestXcorrKernelSIMDMatchesScalar and
-// FuzzCeltInnerProd in pitch_simd_test.go.
+// Scalar reference implementations of the pitch sums that are backed by SIMD
+// (celt_inner_prod, the fine-search sum of pitch_search, and xcorr_kernel).
+// These are the transliteration of the C generic path and they are the source
+// of truth: the library-backed celtInnerProd / celtInnerProdShifted /
+// xcorrKernel in pitch_simd.go (github.com/tphakala/simd/i16, i16.DotProduct,
+// i16.DotProductShifted and i16.XCorr) are verified against them, sample for
+// sample, by TestCeltInnerProdSIMDMatchesScalar /
+// TestCeltInnerProdShiftedMatchesScalar / TestXcorrKernelSIMDMatchesScalar,
+// FuzzCeltInnerProd and FuzzXcorrKernel in pitch_simd_test.go.
 //
 // This file carries no build tag on purpose. It compiles into *every* build, so
 // the differential test always has the reference to compare the library-backed
 // kernels against.
 //
 // Why reordering the accumulation is legal here, and why that is the whole basis
-// for vectorizing these two kernels at all: both accumulate via MAC16_16, i.e.
-// int16 x int16 widened to an exact int32 product (|product| <= 2^30, so the
+// for vectorizing celt_inner_prod and xcorr_kernel at all: both accumulate via
+// MAC16_16, i.e. int16 x int16 widened to an exact int32 product (|product| <= 2^30, so the
 // multiply itself never overflows) accumulated into a *wrapping* int32. Go
 // defines signed integer overflow as two's-complement wraparound, and
 // wraparound addition over int32 is associative and commutative -- it is the
@@ -20,7 +22,9 @@
 // horizontal-reduction order yields the bit-identical int32, including in the
 // cases that overflow. libopus relies on exactly this property for its own SIMD
 // (celt/x86/pitch_sse2.c, celt/arm/pitch_neon_intr.c both reassociate freely and
-// assert bit-exactness against the C under OPUS_CHECK_ASM).
+// assert bit-exactness against the C under OPUS_CHECK_ASM). The fine-search sum
+// shifts each exact product before the same wrapping addition, so the argument
+// holds for it unchanged.
 
 package celt
 
@@ -34,6 +38,17 @@ func celtInnerProdGeneric(x []int16, xOff int, y []int16, yOff, N int) int32 {
 		xy = fixedmath.MAC16_16(xy, x[xOff+i], y[yOff+i])
 	}
 	return xy
+}
+
+// celtInnerProdShiftedGeneric is the fine-search sum of pitch_search (pitch.c:379):
+// sum_j SHR32(MULT16_16(x[xOff+j], y[yOff+j]), shift), each product shifted before it
+// is added to a wrapping int32.
+func celtInnerProdShiftedGeneric(x []int16, xOff int, y []int16, yOff, N, shift int) int32 {
+	sum := int32(0)
+	for j := 0; j < N; j++ {
+		sum += fixedmath.SHR32(fixedmath.MULT16_16(x[xOff+j], y[yOff+j]), shift)
+	}
+	return sum
 }
 
 // xcorrKernelGeneric is xcorr_kernel_c (pitch.h:65), the kernel celt_pitch_xcorr

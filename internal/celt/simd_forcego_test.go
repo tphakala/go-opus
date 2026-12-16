@@ -9,13 +9,14 @@ import (
 
 // Forced-fallback guard for the simd Go path (#38).
 //
-// The pitch (i16) and haar1/band-gain/comb (i32) kernels are backed by
-// github.com/tphakala/simd, which selects NEON/SSE2/AVX2 assembly at compile time on
-// arm64/amd64, ARMv6 assembly for some of them on linux/arm from GOARM=6, and a
-// pure-Go fallback (dotGo/xcorrGo, scaleQ31Go, ...) everywhere else. go-opus's own
-// differential suites (pitch_simd_test.go, haar1_simd_test.go, bandgain_simd_test.go,
-// comb_simd_test.go) run on the amd64/arm64 CI hosts, so they normally exercise the
-// assembly, never that Go fallback.
+// The pitch and fine pitch search (i16) and haar1/band-gain/comb/FFT downshift (i32)
+// kernels are backed by github.com/tphakala/simd, which selects NEON/SSE2/AVX2
+// assembly at compile time on arm64/amd64, ARMv6 assembly for some of them on
+// linux/arm from GOARM=6, and a pure-Go fallback (dotGo/xcorrGo, scaleQ31Go, ...)
+// everywhere else. go-opus's own differential suites (pitch_simd_test.go,
+// haar1_simd_test.go, bandgain_simd_test.go, comb_simd_test.go, and
+// TestFFTDownshiftMatchesRef in fft_oracle_test.go) run on the amd64/arm64 CI hosts,
+// so they normally exercise the assembly, never that Go fallback.
 // On riscv64/ppc64le/s390x/loong64/wasm the fallback's bit-exactness would then rest
 // only on the simd library's own tests, not go-opus's gate.
 //

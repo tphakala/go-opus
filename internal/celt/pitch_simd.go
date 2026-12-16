@@ -1,20 +1,23 @@
-// The two hot pitch kernels (celt_inner_prod and xcorr_kernel) are backed by
-// github.com/tphakala/simd/i16 on every architecture: a single portable file
+// The two hot pitch kernels (celt_inner_prod and xcorr_kernel) and the fine pitch
+// search sum are backed by github.com/tphakala/simd/i16 (i16.DotProduct, i16.XCorr
+// and i16.DotProductShifted) on every architecture: a single portable file
 // with no build tags. The library carries the per-arch assembly (SMLAL/SMLAL2
 // on arm64, PMADDWD/AVX2 on amd64, SMLAD on linux/arm from GOARM=6) and a
 // pure-Go fallback elsewhere, so there is no in-tree assembly and no cgo.
 //
-// Both library functions accumulate each result in a *wrapping* int32, exactly
-// as MAC16_16 does, and document that property as a guarantee: wrapping addition
-// is associative and commutative modulo 2^32, so every SIMD lane grouping and
-// horizontal reduction is bit-identical to the scalar loop for all inputs,
-// including operands engineered to overflow (INT16_MIN products, accumulator
-// wrap). That is the same reasoning pitch_ref.go relies on, so the library
-// results are bit-identical to celtInnerProdGeneric / xcorrKernelGeneric. The
-// differential proof is TestCeltInnerProdSIMDMatchesScalar /
+// All three library functions accumulate each result in a *wrapping* int32,
+// exactly as MAC16_16 does (i16.DotProductShifted shifts each exact product
+// before it adds it, as the fine search does), and document that property as a
+// guarantee: wrapping addition is associative and commutative modulo 2^32, so
+// every SIMD lane grouping and horizontal reduction is bit-identical to the
+// scalar loop for all inputs, including operands engineered to overflow
+// (INT16_MIN products, accumulator wrap). That is the same reasoning pitch_ref.go
+// relies on, so the library results are bit-identical to celtInnerProdGeneric /
+// celtInnerProdShiftedGeneric / xcorrKernelGeneric. The differential proof is
+// TestCeltInnerProdSIMDMatchesScalar / TestCeltInnerProdShiftedMatchesScalar /
 // TestXcorrKernelSIMDMatchesScalar / FuzzCeltInnerProd / FuzzXcorrKernel in
-// pitch_simd_test.go, which now compare the library-backed kernels against the
-// scalar reference on every length 0..600 plus adversarial and fuzz inputs.
+// pitch_simd_test.go, which compare the library-backed kernels against the
+// scalar references on every length 0..600 plus adversarial and fuzz inputs.
 
 package celt
 
@@ -35,6 +38,27 @@ func celtInnerProd(x []int16, xOff int, y []int16, yOff, N int) int32 {
 	_ = y[yOff+N-1]
 	observeInnerProdDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
 	return i16.DotProduct(x[xOff:xOff+N], y[yOff:yOff+N])
+}
+
+// celtInnerProdShifted is the fine-search sum of pitch_search (pitch.c:379):
+// sum_j SHR32(MULT16_16(x[xOff+j], y[yOff+j]), shift), accumulated in a wrapping
+// int32. i16.DotProductShifted shifts each product before it adds it, exactly as
+// the C does, and sums in a wrapping int32, so the reasoning of celtInnerProd holds;
+// at shift 0 it is celtInnerProd. celtInnerProdShiftedGeneric in pitch_ref.go is the
+// C loop. For N > 0, shift must be in [0, 31]: simd panics outside it, where the C
+// shift is undefined. pitch_search passes shift 0 or an even shift of at most 12.
+//
+// The N <= 0 return comes before the index checks, which would read x[xOff-1], and
+// before simd, which checks the shift even for empty input. The index checks bound
+// both windows by len before the library runs, as in celtInnerProd.
+func celtInnerProdShifted(x []int16, xOff int, y []int16, yOff, N, shift int) int32 {
+	if N <= 0 {
+		return 0
+	}
+	_ = x[xOff+N-1]
+	_ = y[yOff+N-1]
+	observeInnerProdShiftDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
+	return i16.DotProductShifted(x[xOff:xOff+N], y[yOff:yOff+N], shift)
 }
 
 // xcorrKernel is xcorr_kernel_c (pitch.h:65): sum[k] += sum_j x[j]*y[k+j] for

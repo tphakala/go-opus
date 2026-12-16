@@ -38,9 +38,11 @@ import (
 //     same CPUs, except that the forward post-rotation and inverse pre-rotation
 //     kernels also branch on the stride: on AVX2 and NEON they take stride 1 only.
 //
-//   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
-//     fallback: they delegate to the library unconditionally (past an empty-input
-//     guard for the two pitch kernels). Their counter therefore proves only that
+//   - bandGainRequant, celtInnerProd, celtInnerProdShifted, xcorrKernel and
+//     fftDownshift have NO in-tree scalar fallback: they delegate to the library
+//     unconditionally (past an empty-input guard for the pitch kernels, and past
+//     the no-op guard on the shift and length for fftDownshift). Their counter
+//     therefore proves only that
 //     the differential suites actually EXERCISE the dispatcher (it is not dead
 //     code), and for pitch that non-empty input passes the empty-input guard. It
 //     canNOT prove the library kernel ran rather than a hypothetical scalar
@@ -190,6 +192,18 @@ func TestPitchDispatchObserved(t *testing.T) {
 		t.Fatal("celtInnerProd N=0 incremented past the empty-input guard")
 	}
 
+	// Same for celtInnerProdShifted, the fine pitch search sum.
+	beforeS := innerProdShiftDispatches.Load()
+	_ = celtInnerProdShifted(x, 0, y, 0, 480, 2)
+	if innerProdShiftDispatches.Load() == beforeS {
+		t.Fatal("celtInnerProdShifted did not reach the post-guard DotProductShifted call for N=480")
+	}
+	midS := innerProdShiftDispatches.Load()
+	_ = celtInnerProdShifted(x, 0, y, 0, 0, 2)
+	if innerProdShiftDispatches.Load() != midS {
+		t.Fatal("celtInnerProdShifted N=0 incremented past the empty-input guard")
+	}
+
 	// Same for xcorrKernel: non-empty input passes the len_<=0 guard.
 	var sum [4]int32
 	beforeX := xcorrDispatches.Load()
@@ -291,6 +305,32 @@ func TestFFTStageDispatchObserved(t *testing.T) {
 			if got := c.c.Load() - before[i]; got != want[c.name] {
 				t.Errorf("nfft %d: stage kernel %s ran %d times, want %d (cpu.Info() = %q)", st.nfft, c.name, got, want[c.name], cpu.Info())
 			}
+		}
+	}
+}
+
+// TestFFTDownshiftDispatchObserved checks that fftDownshift reaches its simd shift when
+// it has a shift to apply, and that a budget of zero or less, a step of zero or an
+// empty buffer leave the counter alone. A shift of 0 must not reach simd, where it
+// would copy the buffer onto itself: the differential cannot see that.
+func TestFFTDownshiftDispatchObserved(t *testing.T) {
+	buf := make([]kissFFTCpx, 16)
+	for _, c := range []struct {
+		n, total, step int
+		want           uint64
+	}{
+		{16, 1, 1, 1},
+		{16, 5, 3, 1},
+		{16, 0, 2, 0},
+		{16, -1, 2, 0},
+		{16, 4, 0, 0},
+		{0, 4, 2, 0},
+	} {
+		before := fftDownshiftDispatches.Load()
+		total := c.total
+		fftDownshift(buf, c.n, &total, c.step)
+		if got := fftDownshiftDispatches.Load() - before; got != c.want {
+			t.Errorf("n %d total %d step %d: simd shift ran %d times, want %d", c.n, c.total, c.step, got, c.want)
 		}
 	}
 }

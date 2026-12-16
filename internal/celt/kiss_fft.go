@@ -23,6 +23,8 @@ package celt
 import (
 	"unsafe"
 
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
@@ -152,19 +154,29 @@ func cMulByScalar(c kissFFTCpx, s int16) kissFFTCpx {
 // fft_downshift scales the working buffer down by up to `step` bits, spending
 // from the remaining `total` budget, so the fixed-point FFT does not overflow.
 // (celt/kiss_fft.c:539)
+//
+// The C loops apply x = SHR32(x,1) to every real and imaginary part at a shift of 1,
+// and x = PSHR32(x,shift) above it. Each element is shifted on its own, with no
+// accumulation, so simd's elementwise shifts over the int32 view are bit-exact:
+// i32.ShiftRight is SHR32, and i32.ShiftRightRound adds the bias (1<<shift)>>1 with a
+// wrapping int32 add, which is PSHR32. A shift of 1 must stay on ShiftRight, which does
+// not round; ShiftRightRound at 1 would. simd allows dst to alias the source exactly.
+// The spent shift must be at most 31: simd panics above that, where the C shift is
+// undefined. The codec spends at most 29; FFTImplWithDownshift passes its caller's
+// budget through. fftDownshiftRef in fft_oracle_test.go is the frozen C loop.
 func fftDownshift(x []kissFFTCpx, N int, total *int, step int) {
 	shift := fixedmath.IMIN(step, *total)
 	*total -= shift
+	if shift <= 0 || N <= 0 {
+		return
+	}
+	// Bounded by len, so a short x panics here, before anything is written.
+	v := cpxAsInt32(x[:N:len(x)])
+	observeFFTDownshiftDispatch()
 	if shift == 1 {
-		for i := 0; i < N; i++ {
-			x[i].r = fixedmath.SHR32(x[i].r, 1)
-			x[i].i = fixedmath.SHR32(x[i].i, 1)
-		}
-	} else if shift > 0 {
-		for i := 0; i < N; i++ {
-			x[i].r = fixedmath.PSHR32(x[i].r, shift)
-			x[i].i = fixedmath.PSHR32(x[i].i, shift)
-		}
+		i32.ShiftRight(v, v, 1)
+	} else {
+		i32.ShiftRightRound(v, v, shift)
 	}
 }
 
@@ -581,7 +593,9 @@ func FFTStateNFFT(idx int) int { return mode48000_960.mdct.kfft[idx].nfft }
 // with an explicit downshift budget over the given complex buffer (already in
 // working order, not bit-reversed). It exists so the refc differential harness
 // can drive the per-stage fixed-point downshift path (docs/hard-parts.md section
-// 8) directly against libopus; it is not part of the decoder API.
+// 8) directly against libopus; it is not part of the decoder API. downshift must be
+// at most 31: a larger budget can leave a final shift above 31, which panics in
+// fftDownshift.
 func FFTImplWithDownshift(idx int, inR, inI []int32, downshift int) (outR, outI []int32) {
 	st := mode48000_960.mdct.kfft[idx]
 	buf := make([]kissFFTCpx, st.nfft)

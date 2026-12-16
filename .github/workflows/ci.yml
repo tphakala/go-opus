@@ -101,7 +101,8 @@ jobs:
       # vector kernel from one that never ran (issue #72). The dispatchcount build
       # arms a per-kernel counter at the exact kernel call site; the Dispatch tests
       # then assert each dispatcher reaches its vector kernel (and, where an in-tree
-      # fallback exists, that the fallback shape does not). Runs on both arches;
+      # fallback exists, that the fallback shape does not). internal/opusenc holds the
+      # DTX frame energy's counter. Runs on both arches;
       # test-armv6 runs it for the 32-bit ARM kernels. The second run checks that
       # SIMD_DISABLE=all turns the in-tree spreading histogram, FFT stage and MDCT
       # rotation kernels off. The
@@ -112,8 +113,8 @@ jobs:
       # checked on arm64 as well (forcego runs on amd64 only).
       - name: Verify the SIMD dispatchers reach their vector kernels
         run: |
-          go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/
-          SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced|SpreadingHistShortSlicePanics' ./internal/celt/
+          go test -tags dispatchcount -count=1 -run Dispatch ./internal/celt/ ./internal/opusenc/
+          SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced|SpreadingHistShortSlicePanics' ./internal/celt/ ./internal/opusenc/
       # Coverage is informational (codecov, fail_ci_if_error: false), never a gate.
       # Only the amd64 leg sets `cover`, so it is the only leg of this job with a
       # coverage.out to upload; the arm leg skips this step.
@@ -124,8 +125,9 @@ jobs:
           files: coverage.out
           fail_ci_if_error: false
 
-  # Forced pure-Go SIMD fallback (#38). The pitch (i16) and haar1/band-gain/comb
-  # (i32) kernels are backed by tphakala/simd, which runs
+  # Forced pure-Go SIMD fallback (#38). The pitch, fine pitch search and DTX frame
+  # energy (i16) and haar1/band-gain/comb/FFT downshift (i32) kernels are backed by
+  # tphakala/simd, which runs
   # hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts and a pure-Go
   # fallback on the other 64-bit architectures (riscv64, ppc64le, s390x, loong64,
   # wasm). The `test` job therefore only ever exercises the assembly; the Go fallback's
@@ -133,7 +135,8 @@ jobs:
   # library's own suite, not go-opus's differential gate. SIMD_DISABLE=all makes
   # the simd cpu package clear every detected feature at init, so every dispatch
   # falls to the exact Go functions the exotic arches run, letting the existing
-  # differential suites (pitch/haar1/band-gain/comb) cover the fallback on a
+  # differential suites (pitch/haar1/band-gain/comb/downshift in internal/celt and
+  # the frame energy in internal/opusenc) cover the fallback on a
   # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages, MDCT rotations) read
   # the same simd flags, so this leg also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
   # the go test cache does not track, so a cached SIMD result would defeat the
@@ -160,9 +163,9 @@ jobs:
       # Full sweep (no -short): the exhaustive length 0..600 differential walk is
       # the only place the fallback's scalar tail epilogue is checked at every
       # remainder class, and it is the whole point of this leg, so it runs in full
-      # on every trigger. It is a single pure-Go package, so the cost is small.
-      - name: Run the celt differential suite against the forced Go fallback
-        run: go test -count=1 -timeout 20m ./internal/celt/...
+      # on every trigger. It covers two pure-Go packages, so the cost is small.
+      - name: Run the celt and opusenc differential suites against the forced Go fallback
+        run: go test -count=1 -timeout 20m ./internal/celt/... ./internal/opusenc/...
 
   # 32-bit int. Every test leg but this one and test-armv6 runs with a 64-bit int, so a
   # length or sample count that overflows int32 (a stream-supplied length added to an
@@ -235,8 +238,8 @@ jobs:
       # TestSIMDFallbackForced has to check that the flag is clear.
       - name: Verify the in-tree kernel dispatch on an emulated ARM1176
         run: |
-          go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/
-          SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced' -exec 'qemu-arm -cpu arm1176' ./internal/celt/
+          go test -tags dispatchcount -count=1 -run Dispatch -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./internal/opusenc/
+          SIMD_DISABLE=all GOOPUS_ASSERT_SIMD_DISABLED=1 go test -tags dispatchcount -count=1 -run 'Dispatch|SIMDFallbackForced' -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./internal/opusenc/
 
   # amd64 CPUs below AVX2. Every CI and dev host has AVX2, so without this job a kernel
   # reached on a CPU that lacks its feature would only fault on hardware nobody here
@@ -527,6 +530,8 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzSpreadingHist$' -fuzztime=15s ./internal/celt
       - name: Fuzz inner product SIMD differential
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s ./internal/celt
+      - name: Fuzz DTX frame energy SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzComputeFrameEnergy$' -fuzztime=15s ./internal/opusenc
       - name: Fuzz max-abs 32-bit SIMD differential
         run: go test -run='^$' -fuzz='^FuzzCeltMaxabs32$' -fuzztime=15s ./internal/celt
       - name: Fuzz max-abs 16-bit SIMD differential

@@ -212,6 +212,37 @@ func TestCeltInnerProdSIMDMatchesScalar(t *testing.T) {
 	}
 }
 
+// TestCeltInnerProdShiftedMatchesScalar compares celtInnerProdShifted with
+// celtInnerProdShiftedGeneric for every pattern, length and shift from 0 to 31, and
+// checks that an x or y window one element past the slice panics even with capacity
+// behind it.
+func TestCeltInnerProdShiftedMatchesScalar(t *testing.T) {
+	lengths := simdTestLengths(testing.Short())
+	for _, p := range simdPatterns {
+		t.Run(p.name, func(t *testing.T) {
+			t.Parallel()
+			for _, n := range lengths {
+				x, y := makeVecs(p, n, 0)
+				for shift := 0; shift <= 31; shift++ {
+					want := celtInnerProdShiftedGeneric(x, 0, y, 0, n, shift)
+					got := celtInnerProdShifted(x, 0, y, 0, n, shift)
+					if got != want {
+						t.Fatalf("n=%d shift=%d: celtInnerProdShifted = %d, scalar reference = %d", n, shift, got, want)
+					}
+				}
+			}
+		})
+	}
+
+	back := make([]int16, 20)
+	if !panics(func() { celtInnerProdShifted(back[:10], 5, back, 0, 6, 2) }) {
+		t.Error("x window past len (len 10 cap 20, xOff 5, N 6): no panic")
+	}
+	if !panics(func() { celtInnerProdShifted(back, 0, back[:10], 5, 6, 2) }) {
+		t.Error("y window past len (len 10 cap 20, yOff 5, N 6): no panic")
+	}
+}
+
 // TestCeltInnerProdSIMDOffsets exercises non-zero xOff/yOff, which is how every
 // real caller uses it (removeDoubling correlates x against x at a lag) and which
 // is where the assembly's base-pointer arithmetic could go wrong. Offsets are
@@ -232,6 +263,13 @@ func TestCeltInnerProdSIMDOffsets(t *testing.T) {
 						if got != want {
 							t.Fatalf("xOff=%d yOff=%d n=%d: celtInnerProd = %d, scalar reference = %d",
 								xOff, yOff, n, got, want)
+						}
+						shift := (xOff + 2*yOff + n) % 32
+						want = celtInnerProdShiftedGeneric(x, xOff, y, yOff, n, shift)
+						got = celtInnerProdShifted(x, xOff, y, yOff, n, shift)
+						if got != want {
+							t.Fatalf("xOff=%d yOff=%d n=%d shift=%d: celtInnerProdShifted = %d, scalar reference = %d",
+								xOff, yOff, n, shift, got, want)
 						}
 					}
 				}
@@ -387,6 +425,16 @@ func FuzzCeltInnerProd(f *testing.F) {
 		got := celtInnerProd(x, 0, y, 0, n)
 		if got != want {
 			t.Fatalf("n=%d: celtInnerProd = %d, scalar reference = %d\nx=%v\ny=%v", n, got, want, x, y)
+		}
+		if n > 0 {
+			// The shift mixes a byte of each operand, so the extreme samples do not
+			// each pin one shift.
+			shift := int(xb[0]^yb[len(yb)-1]) % 32
+			want = celtInnerProdShiftedGeneric(x, 0, y, 0, n, shift)
+			got = celtInnerProdShifted(x, 0, y, 0, n, shift)
+			if got != want {
+				t.Fatalf("n=%d shift=%d: celtInnerProdShifted = %d, scalar reference = %d\nx=%v\ny=%v", n, shift, got, want, x, y)
+			}
 		}
 	})
 }

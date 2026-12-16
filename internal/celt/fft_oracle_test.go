@@ -2,6 +2,7 @@ package celt
 
 import (
 	"encoding/binary"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -20,7 +21,27 @@ import (
 // otherwise; TestFFTMatchesFrozenRef and FuzzFFT assert the production opusFFTImpl
 // is byte-identical to this frozen scalar reference over every FFT size the codec
 // uses and over adversarial and fuzzed inputs. Reference == C (refc gate) and production ==
-// reference (this test) transitively proves production == C without cgo.
+// reference (this test) transitively proves production == C without cgo. Production
+// fftDownshift runs through simd's shifts, so the downshift has its own frozen copy,
+// fftDownshiftRef.
+
+// fftDownshiftRef is the frozen scalar fft_downshift (celt/kiss_fft.c:539): the C
+// loops, SHR32 at a shift of 1 and PSHR32 above it.
+func fftDownshiftRef(x []kissFFTCpx, N int, total *int, step int) {
+	shift := fixedmath.IMIN(step, *total)
+	*total -= shift
+	if shift == 1 {
+		for i := 0; i < N; i++ {
+			x[i].r = fixedmath.SHR32(x[i].r, 1)
+			x[i].i = fixedmath.SHR32(x[i].i, 1)
+		}
+	} else if shift > 0 {
+		for i := 0; i < N; i++ {
+			x[i].r = fixedmath.PSHR32(x[i].r, shift)
+			x[i].i = fixedmath.PSHR32(x[i].i, shift)
+		}
+	}
+}
 
 func kfBfly2Ref(fout []kissFFTCpx, m, N int) {
 	_ = m
@@ -220,21 +241,21 @@ func opusFFTImplRef(st *kissFFTState, fout []kissFFTCpx, downshift int) {
 		}
 		switch st.factors[2*i] {
 		case 2:
-			fftDownshift(fout, st.nfft, &downshift, 1)
+			fftDownshiftRef(fout, st.nfft, &downshift, 1)
 			kfBfly2Ref(fout, m, fstride[i])
 		case 4:
-			fftDownshift(fout, st.nfft, &downshift, 2)
+			fftDownshiftRef(fout, st.nfft, &downshift, 2)
 			kfBfly4Ref(fout, fstride[i]<<shift, st, m, fstride[i], m2)
 		case 3:
-			fftDownshift(fout, st.nfft, &downshift, 2)
+			fftDownshiftRef(fout, st.nfft, &downshift, 2)
 			kfBfly3Ref(fout, fstride[i]<<shift, st, m, fstride[i], m2)
 		case 5:
-			fftDownshift(fout, st.nfft, &downshift, 3)
+			fftDownshiftRef(fout, st.nfft, &downshift, 3)
 			kfBfly5Ref(fout, fstride[i]<<shift, st, m, fstride[i], m2)
 		}
 		m = m2
 	}
-	fftDownshift(fout, st.nfft, &downshift, downshift)
+	fftDownshiftRef(fout, st.nfft, &downshift, downshift)
 }
 
 // adversarialCpx returns named boundary complex vectors of length nfft that
@@ -334,6 +355,90 @@ func TestFFTMatchesFrozenRef(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestFFTDownshiftMatchesRef compares production fftDownshift with the frozen
+// fftDownshiftRef for every shift from -1 to 31 (through step and total pairs,
+// total 0 and negative included), lengths -1 to 33 and the four FFT sizes, over
+// boundary values, the values on each side of every shift's rounding wrap, and random
+// vectors. The buffer is longer than N and the whole of it is compared, so a write past
+// N fails. FuzzFFT reaches shifts 1, 2 and 3 per stage and one final shift, always at a
+// length that is a multiple of 8 int32 lanes; this covers the other shifts and the
+// kernels' tails. A buffer shorter than N must panic before any element changes.
+func TestFFTDownshiftMatchesRef(t *testing.T) {
+	type budget struct{ step, total int }
+	var budgets []budget
+	for s := -1; s <= 31; s++ {
+		budgets = append(budgets, budget{s, s + 2})
+	}
+	budgets = append(budgets, budget{3, 0}, budget{0, 3}, budget{3, -1})
+
+	lengths := []int{60, 120, 240, 480}
+	for n := -1; n <= 33; n++ {
+		lengths = append(lengths, n)
+	}
+
+	const tail = 3
+	r := rand.New(rand.NewPCG(0xd05, 0x9e3779b97f4a7c15))
+	type vector struct {
+		name string
+		v    []int32
+	}
+	vectors := func(n, shift int) []vector {
+		special := []int32{0, 1, -1, math.MinInt32, math.MaxInt32, 1 << 30, -(1 << 30), -(1 << 30) - 1}
+		if shift >= 2 && shift <= 30 {
+			bias := int32(1) << (shift - 1)
+			special = append(special, math.MaxInt32-bias, math.MaxInt32-bias+1, -bias, -bias-1)
+		}
+		rnd := make([]int32, 2*n)
+		for i := range rnd {
+			rnd[i] = int32(r.Uint32())
+		}
+		return []vector{{"special", edgeFill(special, 2*n)}, {"alternating", altMinMax(2 * n)}, {"random", rnd}}
+	}
+
+	for _, b := range budgets {
+		shift := min(b.step, b.total)
+		for _, n := range lengths {
+			for _, vec := range vectors(max(n, 0), shift) {
+				base := make([]kissFFTCpx, max(n, 0)+tail)
+				bv := cpxAsInt32(base)
+				copy(bv, vec.v)
+				for i := len(vec.v); i < len(bv); i++ {
+					bv[i] = simdSentinel
+				}
+				got, want := slices.Clone(base), slices.Clone(base)
+				gotTotal, wantTotal := b.total, b.total
+				fftDownshift(got, n, &gotTotal, b.step)
+				fftDownshiftRef(want, n, &wantTotal, b.step)
+				if gotTotal != wantTotal {
+					t.Fatalf("step %d total %d n %d: total got %d, want %d", b.step, b.total, n, gotTotal, wantTotal)
+				}
+				for i := range got {
+					if got[i] != want[i] {
+						t.Fatalf("step %d total %d n %d %s: x[%d] got=(%d,%d) want=(%d,%d)",
+							b.step, b.total, n, vec.name, i, got[i].r, got[i].i, want[i].r, want[i].i)
+					}
+				}
+			}
+		}
+	}
+
+	for _, shift := range []int{1, 3} {
+		const n = 9
+		buf := make([]kissFFTCpx, n)
+		for i := range buf {
+			buf[i] = kissFFTCpx{int32(1000 + i), int32(-1000 - i)}
+		}
+		orig := slices.Clone(buf)
+		total := shift
+		if !panics(func() { fftDownshift(buf[:n-1], n, &total, shift) }) {
+			t.Errorf("shift %d: fftDownshift(len %d cap %d, N %d) did not panic", shift, n-1, n, n)
+		}
+		if !slices.Equal(buf, orig) {
+			t.Errorf("shift %d: fftDownshift wrote the buffer before panicking on a short slice", shift)
 		}
 	}
 }
