@@ -30,7 +30,9 @@ func TestEncShrinkGrowthPanics(t *testing.T) {
 
 	// Grow within len: after a shrink to 8, growing back to 12 stays inside
 	// len(buf) but outside the window, and must still panic. The raw bits sit
-	// at b[13:16] and b[5:8], so b[8:12] is the region a grow would write.
+	// at b[13:16] and b[5:8]; a grow to 12 would move the bits at b[5:8] to
+	// b[9:12], so b[8:12], between the shrunk window and the grown one, must
+	// stay untouched.
 	b := make([]byte, 16)
 	for i := range b {
 		b[i] = 0xA5

@@ -7,8 +7,8 @@ import (
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
 
-// TestShortOutputPanics checks that the exported SILK entry points that write a
-// caller-supplied slice never write past its length: a slice shorter than the
+// TestShortOutputPanics checks that Resampler and DecodePulses, which write a
+// caller-supplied slice, never write past its length: a slice shorter than the
 // documented size must panic without writing its spare capacity.
 func TestShortOutputPanics(t *testing.T) {
 	in := make([]int16, 160)
