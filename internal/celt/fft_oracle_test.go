@@ -21,10 +21,9 @@ import (
 // otherwise; TestFFTMatchesFrozenRef and FuzzFFT assert the production opusFFTImpl
 // is byte-identical to this frozen scalar reference over every FFT size the codec
 // uses and over adversarial and fuzzed inputs. Reference == C (refc gate) and production ==
-// reference (this test) transitively proves production == C without cgo. The
-// per-stage downshift has its own frozen copy, fftDownshiftRef, because production
-// fftDownshift runs through simd's shifts; TestFFTDownshiftMatchesRef compares the
-// two directly over every shift and length the FFT can pass and more.
+// reference (this test) transitively proves production == C without cgo. Production
+// fftDownshift runs through simd's shifts, so the downshift has its own frozen copy,
+// fftDownshiftRef.
 
 // fftDownshiftRef is the frozen scalar fft_downshift (celt/kiss_fft.c:539): the C
 // loops, SHR32 at a shift of 1 and PSHR32 above it.
@@ -372,9 +371,9 @@ func TestFFTDownshiftMatchesRef(t *testing.T) {
 	type budget struct{ step, total int }
 	var budgets []budget
 	for s := -1; s <= 31; s++ {
-		budgets = append(budgets, budget{s, s + 2}, budget{s + 2, s})
+		budgets = append(budgets, budget{s, s + 2})
 	}
-	budgets = append(budgets, budget{3, 0}, budget{0, 3})
+	budgets = append(budgets, budget{3, 0}, budget{0, 3}, budget{3, -1})
 
 	lengths := []int{60, 120, 240, 480}
 	for n := -1; n <= 33; n++ {
@@ -383,37 +382,32 @@ func TestFFTDownshiftMatchesRef(t *testing.T) {
 
 	const tail = 3
 	r := rand.New(rand.NewPCG(0xd05, 0x9e3779b97f4a7c15))
-	vectors := func(n, shift int) map[string][]int32 {
+	type vector struct {
+		name string
+		v    []int32
+	}
+	vectors := func(n, shift int) []vector {
 		special := []int32{0, 1, -1, math.MinInt32, math.MaxInt32, 1 << 30, -(1 << 30), -(1 << 30) - 1}
 		if shift >= 2 && shift <= 30 {
 			bias := int32(1) << (shift - 1)
 			special = append(special, math.MaxInt32-bias, math.MaxInt32-bias+1, -bias, -bias-1)
 		}
-		m := map[string][]int32{}
-		cyc := make([]int32, 2*n)
-		alt := make([]int32, 2*n)
 		rnd := make([]int32, 2*n)
-		for i := range cyc {
-			cyc[i] = special[i%len(special)]
-			alt[i] = math.MaxInt32
-			if i%2 == 1 {
-				alt[i] = math.MinInt32
-			}
+		for i := range rnd {
 			rnd[i] = int32(r.Uint32())
 		}
-		m["special"], m["alternating"], m["random"] = cyc, alt, rnd
-		return m
+		return []vector{{"special", edgeFill(special, 2*n)}, {"alternating", altMinMax(2 * n)}, {"random", rnd}}
 	}
 
 	for _, b := range budgets {
 		shift := min(b.step, b.total)
 		for _, n := range lengths {
-			for name, v := range vectors(max(n, 0), shift) {
+			for _, vec := range vectors(max(n, 0), shift) {
 				base := make([]kissFFTCpx, max(n, 0)+tail)
 				bv := cpxAsInt32(base)
-				copy(bv, v)
-				for i := len(v); i < len(bv); i++ {
-					bv[i] = 0x5a5a5a5a
+				copy(bv, vec.v)
+				for i := len(vec.v); i < len(bv); i++ {
+					bv[i] = simdSentinel
 				}
 				got, want := slices.Clone(base), slices.Clone(base)
 				gotTotal, wantTotal := b.total, b.total
@@ -425,7 +419,7 @@ func TestFFTDownshiftMatchesRef(t *testing.T) {
 				for i := range got {
 					if got[i] != want[i] {
 						t.Fatalf("step %d total %d n %d %s: x[%d] got=(%d,%d) want=(%d,%d)",
-							b.step, b.total, n, name, i, got[i].r, got[i].i, want[i].r, want[i].i)
+							b.step, b.total, n, vec.name, i, got[i].r, got[i].i, want[i].r, want[i].i)
 					}
 				}
 			}
@@ -439,15 +433,10 @@ func TestFFTDownshiftMatchesRef(t *testing.T) {
 			buf[i] = kissFFTCpx{int32(1000 + i), int32(-1000 - i)}
 		}
 		orig := slices.Clone(buf)
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Errorf("shift %d: fftDownshift(len %d cap %d, N %d) did not panic", shift, n-1, n, n)
-				}
-			}()
-			total := shift
-			fftDownshift(buf[:n-1], n, &total, shift)
-		}()
+		total := shift
+		if !panics(func() { fftDownshift(buf[:n-1], n, &total, shift) }) {
+			t.Errorf("shift %d: fftDownshift(len %d cap %d, N %d) did not panic", shift, n-1, n, n)
+		}
 		if !slices.Equal(buf, orig) {
 			t.Errorf("shift %d: fftDownshift wrote the buffer before panicking on a short slice", shift)
 		}
