@@ -161,6 +161,14 @@ func TestShortSlicePanics(t *testing.T) {
 			var gain int16
 			st.runPrefilter(make([]int32, 120+m.overlap), s, 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
 		}},
+		{"runPrefilter prefilterMem N > maxPeriod", combfilterMaxperiod, simdSentinel, func(s []int32, n int) {
+			// An N above maxPeriod (no mode frame is that long) takes the
+			// direct copy branch of the memory update instead of the move.
+			st := NewEncoder(48000, 1)
+			var pitch, qgain int
+			var gain int16
+			st.runPrefilter(make([]int32, 1025+m.overlap), s, 1, 1025, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+		}},
 		{"quantCoarseEnergy intra error", m.nbEBands, simdSentinel, func(s []int32, n int) {
 			coarse(s, n, true, false)
 		}},
@@ -190,6 +198,31 @@ func TestShortSlicePanics(t *testing.T) {
 		var gain int16
 		st.runPrefilter(s, make([]int32, combfilterMaxperiod), 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
 	})
+
+	// The move branch shifts the tail of prefilterMem forward before it appends
+	// the new samples. With prefilterMem shorter than that tail, the shift must
+	// panic before it writes one element past len. That element would be copied
+	// from the spare capacity itself, so the spare holds distinct values to make
+	// the moved one visible.
+	mem := make([]int32, combfilterMaxperiod+4)
+	for i := range mem {
+		mem[i] = simdSentinel + int32(i)
+	}
+	const shiftLen = combfilterMaxperiod - 120 - 1
+	if !panics(func() {
+		st := NewEncoder(48000, 1)
+		var pitch, qgain int
+		var gain int16
+		st.runPrefilter(make([]int32, 120+m.overlap), mem[:shiftLen], 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+	}) {
+		t.Errorf("runPrefilter len(prefilterMem)=%d: no panic", shiftLen)
+	}
+	for i := shiftLen; i < len(mem); i++ {
+		if mem[i] != simdSentinel+int32(i) {
+			t.Errorf("runPrefilter len(prefilterMem)=%d: spare prefilterMem[%d] written (%d)", shiftLen, i, mem[i])
+			break
+		}
+	}
 
 	// denormaliseBands clears freq from the last band end up to N, so any freq
 	// shorter than N panics there. Its band windows must panic first, before a
