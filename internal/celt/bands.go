@@ -537,7 +537,7 @@ func deinterleaveHadamard(X []int32, N0, stride, hadamard int, sc *scratch) {
 			}
 		}
 	}
-	copy(X[:N], tmp)
+	copy(X[:N:len(X)], tmp)
 }
 
 // interleaveHadamard is interleave_hadamard (bands.c:600).
@@ -558,7 +558,7 @@ func interleaveHadamard(X []int32, N0, stride, hadamard int, sc *scratch) {
 			}
 		}
 	}
-	copy(X[:N], tmp)
+	copy(X[:N:len(X)], tmp)
 }
 
 // haar1 (the CELT Hadamard/Haar step, bands.c:623) lives in haar1_simd.go
@@ -1267,9 +1267,9 @@ func specialHybridFolding(m *celtMode, norm, norm2 []int32, start, M, dualStereo
 	n2 := M * (int(eBands[start+2]) - int(eBands[start+1]))
 	// OPUS_COPY(&norm[n1], &norm[2*n1 - n2], n2-n1); no-op when n2<=n1.
 	if n2 > n1 {
-		copy(norm[n1:n2], norm[2*n1-n2:n1])
+		copy(norm[n1:n2:len(norm)], norm[2*n1-n2:n1])
 		if dualStereo != 0 {
-			copy(norm2[n1:n2], norm2[2*n1-n2:n1])
+			copy(norm2[n1:n2:len(norm2)], norm2[2*n1-n2:n1])
 		}
 	}
 }
@@ -1304,7 +1304,7 @@ func quantAllBands(encode int, m *celtMode, start, end int, X_, Y_ []int32, coll
 	// in that band.
 	normLen := M*int(eBands[m.nbEBands-1]) - normOffset
 	_norm := alloc(&sc.norm, C*normLen) // VARDECL(celt_norm, _norm)
-	norm := _norm[:normLen]
+	norm := _norm[:normLen:len(_norm)]
 	norm2 := _norm[normLen:]
 
 	// For decoding, we can use the last band as scratch space because we don't
@@ -1477,8 +1477,8 @@ func quantAllBands(encode int, m *celtMode, start, end int, X_, Y_ []int32, coll
 					cm := int(xCm | yCm)
 					encSave := *enc
 					ctxSave := ctx
-					copy(XSave[:N], X[:N])
-					copy(YSave[:N], Y[:N])
+					copy(XSave[:N:len(XSave)], X[:N])
+					copy(YSave[:N:len(YSave)], Y[:N])
 					// Encode and round down.
 					ctx.theta_round = -1
 					xCm = quantBandStereo(&ctx, X, Y, N, b, B, lb, LM, lo, lowbandScratch, cm)
@@ -1488,22 +1488,22 @@ func quantAllBands(encode int, m *celtMode, start, end int, X_, Y_ []int32, coll
 					cm2 = xCm
 					encSave2 := *enc
 					ctxSave2 := ctx
-					copy(XSave2[:N], X[:N])
-					copy(YSave2[:N], Y[:N])
+					copy(XSave2[:N:len(XSave2)], X[:N])
+					copy(YSave2[:N:len(YSave2)], Y[:N])
 					if last == 0 {
 						loOff := M*int(eBands[i]) - normOffset
-						copy(normSave2[:N], norm[loOff:loOff+N])
+						copy(normSave2[:N:len(normSave2)], norm[loOff:loOff+N])
 					}
 					nstartBytes := encSave.RangeBytes()
 					nendBytes := encSave.Storage()
-					bytesBuf := encSave.Buffer()[nstartBytes:nendBytes]
+					bytesBuf := encSave.Buffer()[nstartBytes:nendBytes:len(encSave.Buffer())]
 					saveBytes := int(nendBytes - nstartBytes)
-					copy(bytesSave[:saveBytes], bytesBuf)
+					copy(bytesSave[:saveBytes:len(bytesSave)], bytesBuf)
 					// Restore.
 					*enc = encSave
 					ctx = ctxSave
-					copy(X[:N], XSave[:N])
-					copy(Y[:N], YSave[:N])
+					copy(X[:N:len(X)], XSave[:N])
+					copy(Y[:N:len(Y)], YSave[:N])
 					if i == start+1 {
 						specialHybridFolding(m, norm, norm2, start, M, dualStereo)
 					}
@@ -1515,11 +1515,11 @@ func quantAllBands(encode int, m *celtMode, start, end int, X_, Y_ []int32, coll
 						xCm = cm2
 						*enc = encSave2
 						ctx = ctxSave2
-						copy(X[:N], XSave2[:N])
-						copy(Y[:N], YSave2[:N])
+						copy(X[:N:len(X)], XSave2[:N])
+						copy(Y[:N:len(Y)], YSave2[:N])
 						if last == 0 {
 							loOff := M*int(eBands[i]) - normOffset
-							copy(norm[loOff:loOff+N], normSave2[:N])
+							copy(norm[loOff:loOff+N:len(norm)], normSave2[:N])
 						}
 						copy(bytesBuf, bytesSave[:saveBytes])
 					}

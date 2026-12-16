@@ -432,15 +432,15 @@ func quantCoarseEnergy(m *celtMode, start, end, effEnd int, eBands, oldEBands []
 			*enc = encIntraState
 			// Copy intra bits to bit-stream.
 			if nintraBytes > nstartBytes {
-				copy(enc.Buffer()[nstartBytes:nintraBytes], intraBits)
+				copy(enc.Buffer()[nstartBytes:nintraBytes:len(enc.Buffer())], intraBits)
 			}
-			copy(oldEBands[:C*m.nbEBands], oldEBandsIntra)
-			copy(error[:C*m.nbEBands], errorIntra)
+			copy(oldEBands[:C*m.nbEBands:len(oldEBands)], oldEBandsIntra)
+			copy(error[:C*m.nbEBands:len(error)], errorIntra)
 			intra = 1
 		}
 	} else {
-		copy(oldEBands[:C*m.nbEBands], oldEBandsIntra)
-		copy(error[:C*m.nbEBands], errorIntra)
+		copy(oldEBands[:C*m.nbEBands:len(oldEBands)], oldEBandsIntra)
+		copy(error[:C*m.nbEBands:len(error)], errorIntra)
 	}
 
 	if intra != 0 {

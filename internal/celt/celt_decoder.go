@@ -345,7 +345,7 @@ func deemphasis(outSyn [][]int32, pcm []int16, N, C, downsample int, coef [4]int
 		applyDown := false
 		switch {
 		case downsample > 1:
-			db := dScratch[:N]
+			db := dScratch[:N:len(dScratch)]
 			for j := range x {
 				tmp := fixedmath.SATURATE(x[j]+m, sigSat) // VERY_SMALL == 0
 				m = fixedmath.MULT16_32_Q15(coef0, tmp)
@@ -425,7 +425,7 @@ func celtSynthesis(m *celtMode, X []int32, outSyn [][]int32, oldBandE []int32, s
 		freq2 := outSyn[0]
 		denormaliseBands(m, X, freq, oldBandE, start, effEnd, M, downsample, silence)
 		denormaliseBands(m, X[N:], freq2[freq2Off:], oldBandE[nbEBands:], start, effEnd, M, downsample, silence)
-		fb := freq[:N]
+		fb := freq[:N:len(freq)]
 		f2 := freq2[freq2Off : freq2Off+N]
 		for i := range fb {
 			fb[i] = fixedmath.ADD32(fixedmath.HALF32(fb[i]), fixedmath.HALF32(f2[i]))
@@ -546,7 +546,7 @@ func (st *Decoder) celtDecodeLost(decMem [][]int32, N, LM int) {
 		// read bound holds here too and no clear is needed.
 		X := alloc(&st.sc.decX, C*N) // Interleaved normalised MDCTs.
 		for c := 0; c < C; c++ {
-			copy(decMem[c][:per-N], decMem[c][N:per])
+			copy(decMem[c][:per-N:len(decMem[c])], decMem[c][N:per])
 		}
 
 		if st.prefilterAndFold != 0 {
@@ -663,7 +663,7 @@ func (st *Decoder) celtDecodeLost(decMem [][]int32, N, LM int) {
 			// Compute the excitation for exc_length samples before the loss. We
 			// need the copy because celt_fir() cannot filter in-place.
 			celtFir(excBuf, celtLpcOrder+maxPeriodC-excLength, lpc[c*celtLpcOrder:], firTmp, excLength, celtLpcOrder)
-			copy(exc[maxPeriodC-excLength:maxPeriodC], firTmp[:excLength])
+			copy(exc[maxPeriodC-excLength:maxPeriodC:len(exc)], firTmp[:excLength])
 
 			// Check if the waveform is decaying, and if so how fast, to avoid
 			// adding energy when concealing in a segment with decaying energy.
@@ -684,7 +684,7 @@ func (st *Decoder) celtDecodeLost(decMem [][]int32, N, LM int) {
 
 			// Move the decoder memory one frame to the left to give room for the
 			// new frame. We ignore the overlap past the end of the buffer.
-			copy(buf[:decodeBufferSize-N], buf[N:decodeBufferSize])
+			copy(buf[:decodeBufferSize-N:len(buf)], buf[N:decodeBufferSize])
 
 			// Extrapolate from the end of the excitation with a period of
 			// "pitch_index", scaling down each period by a factor of "decay".
@@ -814,7 +814,7 @@ func (st *Decoder) DecodeWithEC(data []byte, pcm []int16, frameSize int, dec *ra
 	decMem := st.decMemSlices[:CC]
 	outSyn := st.outSynSlices[:CC]
 	for c := 0; c < CC; c++ {
-		decMem[c] = st.decodeMem[c*per : (c+1)*per]
+		decMem[c] = st.decodeMem[c*per : (c+1)*per : len(st.decodeMem)]
 		outSyn[c] = decMem[c][decodeBufferSize-N:]
 	}
 
@@ -995,7 +995,7 @@ func (st *Decoder) DecodeWithEC(data []byte, pcm []int16, frameSize int, dec *ra
 
 	// Move the decode memory one frame to the left to make room for this frame.
 	for c := 0; c < CC; c++ {
-		copy(decMem[c][:per-N], decMem[c][N:per])
+		copy(decMem[c][:per-N:len(decMem[c])], decMem[c][N:per])
 	}
 
 	// Decode the fixed codebook (PVQ bands + folding + LCG noise).
@@ -1075,7 +1075,7 @@ func (st *Decoder) DecodeWithEC(data []byte, pcm []int16, frameSize int, dec *ra
 	}
 
 	if C == 1 {
-		copy(oldBandE[nbEBands:2*nbEBands], oldBandE[:nbEBands])
+		copy(oldBandE[nbEBands:2*nbEBands:len(oldBandE)], oldBandE[:nbEBands])
 	}
 
 	// Update energy prediction history.

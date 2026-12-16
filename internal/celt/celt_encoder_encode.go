@@ -183,7 +183,11 @@ type EncodeWitness struct {
 // into compressed[0:nbCompressedBytes], and return the packet length in bytes or
 // a negative OPUS_* error.
 //
-// compressed must be at least nbCompressedBytes long. The range coder's own
+// compressed must be at least nbCompressedBytes long. Once the arguments pass the
+// checks that return OPUS_BAD_ARG, Encode panics instead of writing past the end
+// if compressed is shorter than nbCompressedBytes capped at 1275 and, at a
+// constant bitrate, clamped to that bitrate's frame budget (never below 2). A
+// later VBR or silence shrink does not lower this bound. The range coder's own
 // ec_enc_done zeroes every byte it did not write inside its (possibly shrunk)
 // storage window, so the caller does not have to pre-zero the buffer; bytes past
 // the returned length are not part of the packet.
@@ -384,7 +388,7 @@ func (st *Encoder) encodeObserved(pcm []int16, frameSize int, compressed []byte,
 	// external coder the caller already Init'ed it (and possibly shrank it), so it
 	// is used as-is.
 	if extEnc == nil {
-		enc.Init(compressed[:nbCompressedBytes])
+		enc.Init(compressed[:nbCompressedBytes:len(compressed)])
 	}
 
 	if vbrRate > 0 {
@@ -455,7 +459,7 @@ func (st *Encoder) encodeObserved(pcm []int16, frameSize int, compressed []byte,
 		needClip := 0
 		celtPreemphasis(pcm, c, in[c*(N+overlap)+overlap:], N, CC, st.upsample,
 			m.preemph[:], &st.preemphMemE[c], needClip)
-		copy(in[c*(N+overlap):c*(N+overlap)+overlap],
+		copy(in[c*(N+overlap):c*(N+overlap)+overlap:len(in)],
 			prefilterMem[(1+c)*combfilterMaxperiod-overlap:(1+c)*combfilterMaxperiod])
 		c++
 		if c >= CC {
@@ -735,8 +739,8 @@ func (st *Encoder) encodeObserved(pcm []int16, frameSize int, compressed []byte,
 	// / :1268), but tf_analysis reads [0,effEnd) (:755,:762,:772). When start>0 the
 	// read window exceeds the write window: C reads uninitialised stack there, and a
 	// pooled buffer would read the PREVIOUS FRAME's values, where make() read zeros.
-	// Today that divergence is unreachable — tf_analysis runs only under
-	// enableTfAnalysis, which requires hybrid==0, and hybrid==(start!=0) (:294-297) —
+	// Today that divergence is unreachable: tf_analysis runs only under
+	// enableTfAnalysis, which requires hybrid==0, and hybrid==(start!=0) (:294-297),
 	// but the invariant spans three files, so pin it here for 21 words rather than
 	// leave a future change to the start band silently observing stale data.
 	for i = 0; i < nbEBands; i++ {
@@ -1134,12 +1138,12 @@ func (st *Encoder) encodeObserved(pcm []int16, frameSize int, compressed []byte,
 	st.prefilterTapset = prefilterTapset
 
 	if CC == 2 && C == 1 {
-		copy(oldBandE[nbEBands:2*nbEBands], oldBandE[:nbEBands])
+		copy(oldBandE[nbEBands:2*nbEBands:len(oldBandE)], oldBandE[:nbEBands])
 	}
 
 	if isTransient == 0 {
-		copy(oldLogE2[:CC*nbEBands], oldLogE[:CC*nbEBands])
-		copy(oldLogE[:CC*nbEBands], oldBandE[:CC*nbEBands])
+		copy(oldLogE2[:CC*nbEBands:len(oldLogE2)], oldLogE[:CC*nbEBands])
+		copy(oldLogE[:CC*nbEBands:len(oldLogE)], oldBandE[:CC*nbEBands])
 	} else {
 		for i = 0; i < CC*nbEBands; i++ {
 			oldLogE[i] = fixedmath.MIN32(oldLogE[i], oldBandE[i])

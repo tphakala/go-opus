@@ -1,14 +1,18 @@
 package celt
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/tphakala/go-opus/internal/rangecoding"
+)
 
 // TestShortSlicePanics checks that the written reslices bound their slice by
-// len, not cap: a slice one element short of its count, with spare capacity
-// behind it, must panic without writing into that capacity, and an exact fit must
-// not panic or write past its length. Each row drives one bounded statement
-// through the branch that holds it. A two-index reslice checks only capacity, so
-// without the bound these calls write into the spare elements of a pooled buffer
-// and nothing else notices.
+// len, not cap: a short slice with spare capacity behind it must panic without
+// writing into that capacity, and an exact fit must not panic or write past its
+// length. Each row drives one bounded statement through the branch that holds
+// it. A two-index reslice checks only capacity, so without the bound these
+// calls write into the spare elements of a pooled buffer and nothing else
+// notices.
 func TestShortSlicePanics(t *testing.T) {
 	m := &mode48000_960
 	bandE := make([]int32, 2*m.nbEBands)
@@ -24,6 +28,51 @@ func TestShortSlicePanics(t *testing.T) {
 		pcm[i] = 1000
 	}
 	coef := m.preemph[:]
+
+	// coarse runs quantCoarseEnergy with s as oldEBands (asOld) or as error.
+	// The intra path (forceIntra) copies both back after an intra pass over
+	// every band; effEnd below nbEBands keeps the loss distortion off the last
+	// element. The two-pass path stops one band short so the inter pass does
+	// not index the last element first, and its inputs make the intra pass
+	// win, which the exact fit asserts so the row cannot stop reaching the copy
+	// back.
+	coarse := func(s []int32, n int, forceIntra, asOld bool) {
+		eBands, old, errS := make([]int32, n), make([]int32, n), make([]int32, n)
+		if asOld {
+			old = s
+		} else {
+			errS = s
+		}
+		for i := range old {
+			switch {
+			case forceIntra:
+				old[i] = int32(i) << 20
+			case i%2 == 0:
+				old[i] = 12 << 24
+			default:
+				old[i] = -(8 << 24)
+			}
+		}
+		for i := range eBands {
+			if forceIntra {
+				eBands[i] = int32(i) << 20
+			} else {
+				eBands[i] = 5 << 24
+			}
+		}
+		end, twoPass, force := n, 0, 1
+		if !forceIntra {
+			end, twoPass, force = n-1, 1, 0
+		}
+		var enc rangecoding.Encoder
+		enc.Init(make([]byte, 1275))
+		var delayedIntra int32
+		r := quantCoarseEnergy(m, 0, end, n-1, eBands, old, 1275*8, errS, &enc, 1, 3, 1275,
+			force, &delayedIntra, twoPass, 0, 0, &scratch{})
+		if !forceIntra && len(s) == n && r != 1 {
+			t.Errorf("quantCoarseEnergy two-pass: intra did not win, so the row no longer reaches the copy back")
+		}
+	}
 
 	// stereoMerge reads Y through celtInnerProdNormShift, which does not bound
 	// by len, so a short Y is read into its spare capacity before the branch is
@@ -94,24 +143,84 @@ func TestShortSlicePanics(t *testing.T) {
 			combFilter(s, 0, make([]int32, xb+n), xb, combfilterMinperiod, combfilterMinperiod, n,
 				16384, 0, 0, 0, len(window), window)
 		}},
+		{"specialHybridFolding norm", 12, simdSentinel, func(s []int32, n int) {
+			// start 17 with M 1 gives n1 8 and n2 12 (eBands 40, 48, 60), so the
+			// copy runs; clear makes the copied value differ from the sentinel.
+			clear(s)
+			specialHybridFolding(m, s, make([]int32, n), 17, 1, 0)
+		}},
+		{"specialHybridFolding norm2", 12, simdSentinel, func(s []int32, n int) {
+			clear(s)
+			specialHybridFolding(m, make([]int32, n), s, 17, 1, 1)
+		}},
+		{"runPrefilter prefilterMem", combfilterMaxperiod, simdSentinel, func(s []int32, n int) {
+			// N 120 is below maxPeriod, so the memory update takes the move
+			// branch; enabled 0 skips the pitch search.
+			st := NewEncoder(48000, 1)
+			var pitch, qgain int
+			var gain int16
+			st.runPrefilter(make([]int32, 120+m.overlap), s, 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+		}},
+		{"runPrefilter prefilterMem N > maxPeriod", combfilterMaxperiod, simdSentinel, func(s []int32, n int) {
+			// An N above maxPeriod (no mode frame is that long) takes the
+			// direct copy branch of the memory update instead of the move.
+			st := NewEncoder(48000, 1)
+			var pitch, qgain int
+			var gain int16
+			st.runPrefilter(make([]int32, 1025+m.overlap), s, 1, 1025, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+		}},
+		{"quantCoarseEnergy intra error", m.nbEBands, simdSentinel, func(s []int32, n int) {
+			coarse(s, n, true, false)
+		}},
+		{"quantCoarseEnergy intra oldEBands", m.nbEBands, simdSentinel, func(s []int32, n int) {
+			coarse(s, n, true, true)
+		}},
+		{"quantCoarseEnergy two-pass error", m.nbEBands, simdSentinel, func(s []int32, n int) {
+			coarse(s, n, false, false)
+		}},
+		{"quantCoarseEnergy two-pass oldEBands", m.nbEBands, simdSentinel, func(s []int32, n int) {
+			// The spare element written on an unbounded copy back is the
+			// sentinel read into the intra copy, so only the missing panic shows.
+			coarse(s, n, false, true)
+		}},
 	}
 	for _, r := range rows {
-		backing := make([]int32, r.n+4)
-		for _, l := range []int{r.n - 1, r.n} {
-			wantPanic := l < r.n
-			for i := range backing {
-				backing[i] = r.sentinel
-			}
-			panicked := panics(func() { r.call(backing[:l], r.n) })
-			if panicked != wantPanic {
-				t.Errorf("%s len=%d cap=%d: panic=%v, want %v", r.name, l, cap(backing), panicked, wantPanic)
-			}
-			for i := l; i < len(backing); i++ {
-				if backing[i] != r.sentinel {
-					t.Errorf("%s len=%d: spare backing[%d] written (%d)", r.name, l, i, backing[i])
-					break
-				}
-			}
+		probeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
+	}
+
+	// The overlap copy into in is reached before any other write past len(in)
+	// only when in is shorter than the overlap itself, so this row cuts inside
+	// the overlap span rather than one element short. N 120 is below maxPeriod
+	// and enabled 0 skips the pitch search.
+	probeShort(t, "runPrefilter in", 120+m.overlap, m.overlap-1, simdSentinel, func(s []int32, n int) {
+		st := NewEncoder(48000, 1)
+		var pitch, qgain int
+		var gain int16
+		st.runPrefilter(s, make([]int32, combfilterMaxperiod), 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+	})
+
+	// The move branch shifts the tail of prefilterMem forward before it appends
+	// the new samples. With prefilterMem shorter than that tail, the shift must
+	// panic before it writes one element past len. That element would be copied
+	// from the spare capacity itself, so the spare holds distinct values to make
+	// the moved one visible.
+	mem := make([]int32, combfilterMaxperiod+4)
+	for i := range mem {
+		mem[i] = simdSentinel + int32(i)
+	}
+	const shiftLen = combfilterMaxperiod - 120 - 1
+	if !panics(func() {
+		st := NewEncoder(48000, 1)
+		var pitch, qgain int
+		var gain int16
+		st.runPrefilter(make([]int32, 120+m.overlap), mem[:shiftLen], 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+	}) {
+		t.Errorf("runPrefilter len(prefilterMem)=%d: no panic", shiftLen)
+	}
+	for i := shiftLen; i < len(mem); i++ {
+		if mem[i] != simdSentinel+int32(i) {
+			t.Errorf("runPrefilter len(prefilterMem)=%d: spare prefilterMem[%d] written (%d)", shiftLen, i, mem[i])
+			break
 		}
 	}
 
@@ -135,6 +244,46 @@ func TestShortSlicePanics(t *testing.T) {
 		if backing[i] != simdSentinel {
 			t.Errorf("denormaliseBands len(freq)=%d: spare freq[%d] written (%d)", bandEnd-1, i, backing[i])
 			break
+		}
+	}
+
+	// Encode sets its range coder over compressed[:nbCompressedBytes], so a
+	// compressed one byte short must panic instead of the coder writing its
+	// spare capacity. The fill is neither the poison fill nor the zero that
+	// ec_enc_done writes. A fresh encoder keeps vbr 0 and the bitrate at its
+	// maximum, so neither clamp moves nbCompressedBytes off 40.
+	in := make([]int16, 960)
+	for i := range in {
+		in[i] = int16((i*97)%2000 - 1000)
+	}
+	probeShort(t, "Encode compressed", 40, 39, byte(0xA5), func(s []byte, n int) {
+		if ret := NewEncoder(48000, 1).Encode(in, 960, s, n); ret != n {
+			t.Errorf("Encode len(compressed)=%d: returned %d, want %d", len(s), ret, n)
+		}
+	})
+}
+
+// probeShort calls call with a slice of length short and then of length n,
+// each over a backing array with spare capacity filled with sentinel. The
+// short call must panic and the exact one must not, and neither may write
+// past the length it was given.
+func probeShort[T comparable](t *testing.T, name string, n, short int, sentinel T, call func(s []T, n int)) {
+	t.Helper()
+	backing := make([]T, n+4)
+	for _, l := range []int{short, n} {
+		wantPanic := l < n
+		for i := range backing {
+			backing[i] = sentinel
+		}
+		panicked := panics(func() { call(backing[:l], n) })
+		if panicked != wantPanic {
+			t.Errorf("%s len=%d cap=%d: panic=%v, want %v", name, l, cap(backing), panicked, wantPanic)
+		}
+		for i := l; i < len(backing); i++ {
+			if backing[i] != sentinel {
+				t.Errorf("%s len=%d: spare backing[%d] written (%v)", name, l, i, backing[i])
+				break
+			}
 		}
 	}
 }
