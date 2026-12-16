@@ -338,8 +338,8 @@ func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 	iy = iy[:N]
 	y := alloc(&sc.pvqY, N)         // VARDECL(celt_norm, y)
 	signx := alloc(&sc.pvqSignx, N) // VARDECL(int, signx)
-	y = y[:N]
-	signx = signx[:N]
+	y = y[:N:len(y)]
+	signx = signx[:N:len(signx)]
 	var i, j int
 	var pulsesLeft int
 	var sum int32 // opus_val32

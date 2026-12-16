@@ -186,7 +186,7 @@ func dynallocAnalysis(bandLogE, bandLogE2, oldBandE []int32,
 				mask[i] = fixedmath.MAX32(mask[i], bandLogE[nbEBands+i]-noiseFloor[i])
 			}
 		}
-		copy(sig[:end], mask[:end])
+		copy(sig[:end:len(sig)], mask[:end])
 		for i = 1; i < end; i++ {
 			mask[i] = fixedmath.MAX32(mask[i], mask[i-1]-gconst2)
 		}
@@ -214,7 +214,7 @@ func dynallocAnalysis(bandLogE, bandLogE2, oldBandE []int32,
 		for {
 			var offset int32
 			var tmp int32
-			copy(bandLogE3[:end], bandLogE2[c*nbEBands:c*nbEBands+end])
+			copy(bandLogE3[:end:len(bandLogE3)], bandLogE2[c*nbEBands:c*nbEBands+end])
 			if LM == 0 {
 				// For 2.5 ms frames, the first 8 bands have just one bin, so the
 				// energy is highly unreliable (high variance). For that reason, we

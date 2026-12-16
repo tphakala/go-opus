@@ -438,9 +438,11 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 	// Re-establish len(tmp) == length for the bounds-check prover: alloc returns
 	// a slice of length length, but that fact is opaque across the call, so every
 	// unit-stride tmp[i] in the length- and len2-bounded loops below would
-	// otherwise carry a per-sample check. One reslice check here elides those. The
-	// strided forward-pass reads (tmp[2*i]) are not covered; see that loop.
-	tmp = tmp[:length]
+	// otherwise carry a per-sample check. This reslice elides those, and capping it
+	// at len(tmp) leaves the reslice itself check-free and bounds the tb view below
+	// by len. The strided forward-pass reads (tmp[2*i]) are not covered; see that
+	// loop.
+	tmp = tmp[:length:len(tmp)]
 
 	*weakTransient = 0
 	// For lower bitrates, use a more conservative forward masking decay to avoid
@@ -644,7 +646,7 @@ func computeMdcts(m *celtMode, shortBlocks int, in, out []int32, C, CC, LM, upsa
 	}
 	if CC == 2 && C == 1 {
 		bn := B * N
-		ob := out[:bn]
+		ob := out[:bn:len(out)]
 		o2 := out[bn : bn+bn]
 		for i := range ob {
 			ob[i] = fixedmath.ADD32(fixedmath.HALF32(ob[i]), fixedmath.HALF32(o2[i]))
@@ -830,8 +832,8 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 
 	c := 0
 	for {
-		copy(pre[preBase[c]:preBase[c]+maxPeriod], prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod])
-		copy(pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N], in[c*(N+overlap)+overlap:c*(N+overlap)+overlap+N])
+		copy(pre[preBase[c]:preBase[c]+maxPeriod:len(pre)], prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod])
+		copy(pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N:len(pre)], in[c*(N+overlap)+overlap:c*(N+overlap)+overlap+N])
 		c++
 		if c >= CC {
 			break
@@ -945,7 +947,7 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 	for {
 		offset := mode.shortMdctSize - overlap
 		st.prefilterPeriod = fixedmath.IMAX(st.prefilterPeriod, combfilterMinperiod)
-		copy(in[c*(N+overlap):c*(N+overlap)+overlap], st.inMem[c*overlap:c*overlap+overlap])
+		copy(in[c*(N+overlap):c*(N+overlap)+overlap:len(in)], st.inMem[c*overlap:c*overlap+overlap])
 		for i := 0; i < N; i++ {
 			before[c] += fixedmath.ABS32(fixedmath.SHR32(in[c*(N+overlap)+overlap+i], 12))
 		}
@@ -995,7 +997,7 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 		c = 0
 		for {
 			offset := mode.shortMdctSize - overlap
-			copy(in[c*(N+overlap)+overlap:c*(N+overlap)+overlap+N], pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N])
+			copy(in[c*(N+overlap)+overlap:c*(N+overlap)+overlap+N:len(in)], pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N])
 			combFilter(in, c*(N+overlap)+overlap+offset, pre, preBase[c]+maxPeriod+offset,
 				st.prefilterPeriod, pitchIndex, overlap,
 				-st.prefilterGain, 0,
@@ -1012,13 +1014,13 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 
 	c = 0
 	for {
-		copy(st.inMem[c*overlap:c*overlap+overlap], in[c*(N+overlap)+N:c*(N+overlap)+N+overlap])
+		copy(st.inMem[c*overlap:c*overlap+overlap:len(st.inMem)], in[c*(N+overlap)+N:c*(N+overlap)+N+overlap])
 		if N > maxPeriod {
-			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod], pre[preBase[c]+N:preBase[c]+N+maxPeriod])
+			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod:len(prefilterMem)], pre[preBase[c]+N:preBase[c]+N+maxPeriod])
 		} else {
 			// OPUS_MOVE (overlapping): shift the tail forward, then append the new N.
-			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod-N], prefilterMem[c*maxPeriod+N:c*maxPeriod+maxPeriod])
-			copy(prefilterMem[c*maxPeriod+maxPeriod-N:c*maxPeriod+maxPeriod], pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N])
+			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod-N:len(prefilterMem)], prefilterMem[c*maxPeriod+N:c*maxPeriod+maxPeriod])
+			copy(prefilterMem[c*maxPeriod+maxPeriod-N:c*maxPeriod+maxPeriod:len(prefilterMem)], pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N])
 		}
 		c++
 		if c >= CC {
