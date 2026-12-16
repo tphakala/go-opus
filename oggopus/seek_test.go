@@ -1157,8 +1157,11 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 		},
 		{
 			// 4000 lies past the end of the completed packet (3840), so the trim
-			// shows in Read: a final position at or below what was delivered
-			// before the end page trims nothing.
+			// shows in Read. From 312 (the pre-skip) to 3840, the granule position
+			// of the last sample delivered before the end page, the trim cuts all
+			// of the end page's packets and Read yields 3528 whichever page's
+			// position the reader takes. A position from 0 to 311 gives a negative
+			// total, which trims nothing.
 			name:    "position on a page that completes a packet and starts another",
 			pages:   []rawPage{three, {0, 4000, []byte{255, 255, 90, 255}, slices.Concat(pkt, pkt[:255])}, rest},
 			length:  4000 - 312,
