@@ -29,6 +29,10 @@ func observeMaxabs32Dispatch()  {}
 func observeMaxabs16Dispatch()  {}
 func observePvqArgmaxDispatch() {}
 
+// observeInnerProdShiftDispatch marks the simd sum in celtInnerProdShifted
+// (pitch_simd.go).
+func observeInnerProdShiftDispatch() {}
+
 // observeSpreadingHistDispatch marks the in-tree spreading histogram kernel
 // (spreading_hist_{amd64,arm64}.go).
 func observeSpreadingHistDispatch() {}

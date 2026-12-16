@@ -190,6 +190,18 @@ func TestPitchDispatchObserved(t *testing.T) {
 		t.Fatal("celtInnerProd N=0 incremented past the empty-input guard")
 	}
 
+	// Same for celtInnerProdShifted, the fine pitch search sum.
+	beforeS := innerProdShiftDispatches.Load()
+	_ = celtInnerProdShifted(x, 0, y, 0, 480, 2)
+	if innerProdShiftDispatches.Load() == beforeS {
+		t.Fatal("celtInnerProdShifted did not reach the post-guard DotProductShifted call for N=480")
+	}
+	midS := innerProdShiftDispatches.Load()
+	_ = celtInnerProdShifted(x, 0, y, 0, 0, 2)
+	if innerProdShiftDispatches.Load() != midS {
+		t.Fatal("celtInnerProdShifted N=0 incremented past the empty-input guard")
+	}
+
 	// Same for xcorrKernel: non-empty input passes the len_<=0 guard.
 	var sum [4]int32
 	beforeX := xcorrDispatches.Load()

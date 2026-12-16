@@ -36,6 +36,17 @@ func celtInnerProdGeneric(x []int16, xOff int, y []int16, yOff, N int) int32 {
 	return xy
 }
 
+// celtInnerProdShiftedGeneric is the fine-search sum of pitch_search (pitch.c:379):
+// sum_j SHR32(MULT16_16(x[xOff+j], y[yOff+j]), shift), each product shifted before it
+// is added to a wrapping int32.
+func celtInnerProdShiftedGeneric(x []int16, xOff int, y []int16, yOff, N, shift int) int32 {
+	sum := int32(0)
+	for j := 0; j < N; j++ {
+		sum += fixedmath.SHR32(fixedmath.MULT16_16(x[xOff+j], y[yOff+j]), shift)
+	}
+	return sum
+}
+
 // xcorrKernelGeneric is xcorr_kernel_c (pitch.h:65), the kernel celt_pitch_xcorr
 // is built out of: sum[k] += sum_j x[j]*y[k+j] for the four lags k in [0,4) at
 // once. Each x sample is loaded once and fed to all four accumulators, and the
