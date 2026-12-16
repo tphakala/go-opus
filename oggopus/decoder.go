@@ -94,7 +94,7 @@ type Decoder struct {
 	br          *bufio.Reader // source read buffer, kept across Reset and re-pointed at each source
 	preSkipLeft int           // pre-skip samples per channel still to drop
 	delivered   int64         // per-channel index of the next sample: the samples produced so far, counted from where a seek landed; saturates at the largest int64, and once limit is known never passes it unless it was already past it
-	limit       int64         // total output samples per channel, or -1 until known; SeekToSample presets it to Length, and fill may lower it
+	limit       int64         // total output samples per channel, or -1 until known; SeekToSample presets it to Length when the stream ends with an end-of-stream page, and fill may lower it
 
 	// Seeking state. rs is nil unless the source is a working io.ReadSeeker. idx is
 	// built lazily by Length or the first seek and is valid only for the bound
