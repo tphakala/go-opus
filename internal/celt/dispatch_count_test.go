@@ -38,9 +38,11 @@ import (
 //     same CPUs, except that the forward post-rotation and inverse pre-rotation
 //     kernels also branch on the stride: on AVX2 and NEON they take stride 1 only.
 //
-//   - bandGainRequant, celtInnerProd and xcorrKernel have NO in-tree scalar
-//     fallback: they delegate to the library unconditionally (past an empty-input
-//     guard for the two pitch kernels). Their counter therefore proves only that
+//   - bandGainRequant, celtInnerProd, celtInnerProdShifted, xcorrKernel and
+//     fftDownshift have NO in-tree scalar fallback: they delegate to the library
+//     unconditionally (past an empty-input guard for the pitch kernels, and past
+//     the no-op guard on the shift and length for fftDownshift). Their counter
+//     therefore proves only that
 //     the differential suites actually EXERCISE the dispatcher (it is not dead
 //     code), and for pitch that non-empty input passes the empty-input guard. It
 //     canNOT prove the library kernel ran rather than a hypothetical scalar

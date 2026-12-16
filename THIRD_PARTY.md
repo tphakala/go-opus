@@ -25,7 +25,10 @@ is licensed under the same 3-clause BSD license (see LICENSE).
 
 - github.com/tphakala/simd (MIT, same author) is a runtime dependency. It backs
   the two hot pitch kernels (celt_inner_prod and xcorr_kernel) through
-  i16.DotProduct and i16.XCorr, the in-place Q31 scale of the haar1 transform through
+  i16.DotProduct and i16.XCorr, the fine pitch search sum and the DTX frame energy
+  (compute_frame_energy) through i16.DotProductShifted, the FFT downshift
+  (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place Q31
+  scale of the haar1 transform through
   i32.ScaleQ31, the band-gain requant on both paths (normaliseBands /
   denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst) through
   i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
@@ -37,11 +40,14 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   kernel keeps a scalar reference (internal/celt/pitch_ref.go for pitch,
   internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32 kernels,
   internal/celt/comb_ref.go for the comb filter, internal/celt/maxabs_ref.go for
-  the peak scans) that the library
+  the peak scans, internal/opusenc/dtx_ref.go for the frame energy, and the frozen
+  fftDownshiftRef in internal/celt/fft_oracle_test.go for the downshift) that the
+  library
   results are asserted bit-exact against
   (internal/celt/pitch_simd_test.go, internal/celt/haar1_simd_test.go,
   internal/celt/bandgain_simd_test.go,
-  internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go).
+  internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go,
+  internal/celt/fft_oracle_test.go, internal/opusenc/dtx_test.go).
 - The FFT stage kernels in internal/celt (fft_kernels_amd64.s, fft_kernels_arm64.s,
   fft_kernels_arm.s) are ported from github.com/tphakala/simd 45b9bce (package
   cint) by the same author and are covered by this module's license. They are
