@@ -358,7 +358,8 @@ func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
 	// SeekToSample on the same first link. Without a final end-of-stream page
 	// Length is counted past the first link, so the seek sets no limit and learns
 	// the first link's end trim at that page. With one, the seek presets the
-	// limit to Length and lowers it there, also when Read reaches that page after
+	// limit to Length and lowers it there, also to a total of zero (the first
+	// link ends at 312-312 = 0 samples) and also when Read reaches that page after
 	// the seek returned (the last row: page 1 ends the first link at
 	// 4816-312 = 4504 samples, 3504 of them past the target).
 	early := []hostilePage{{3, 2816}, {3, 5000}, {3, 7880}}
@@ -373,6 +374,7 @@ func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
 		{"without a final end-of-stream page", early, []int{0}, 2540, end, 0},
 		{"inside the trimmed packet, with a final end-of-stream page", early, []int{0, 2}, 2540, end, 0},
 		{"past the first link, with a final end-of-stream page", early, []int{0, 2}, 2600, end, 0},
+		{"at a first link that trims to nothing, with a final end-of-stream page", []hostilePage{{3, 312}, {3, 5000}, {3, 7880}}, []int{0, 2}, 100, 0, 0},
 		{"before the first link's end, with a final end-of-stream page", []hostilePage{{3, 2880}, {3, 4816}, {3, 7880}}, []int{1, 2}, 1000, 1000, 4816 - 312 - 1000},
 	} {
 		t.Run("SeekToSample "+row.name, func(t *testing.T) {
