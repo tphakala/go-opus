@@ -7,13 +7,13 @@ import (
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
 
-// TestShortSlicePanics checks that the written reslices bound their slice by
-// len, not cap: a short slice with spare capacity behind it must panic without
-// writing into that capacity, and an exact fit must not panic or write past its
-// length. Each row drives one bounded statement through the branch that holds
-// it. A two-index reslice checks only capacity, so without the bound these
-// calls write into the spare elements of a pooled buffer and nothing else
-// notices.
+// TestShortSlicePanics checks that reslices bound their slice by len, not cap: a
+// short slice with spare capacity behind it must panic without writing into that
+// capacity, and an exact fit must not panic or write past its length. Each row
+// drives one bounded statement through the branch that holds it. A two-index
+// reslice checks only capacity, so without the bound these calls write into the
+// spare elements of a pooled buffer, or read stale samples from them, and
+// nothing else notices.
 func TestShortSlicePanics(t *testing.T) {
 	m := &mode48000_960
 	bandE := make([]int32, 2*m.nbEBands)
@@ -154,6 +154,9 @@ func TestShortSlicePanics(t *testing.T) {
 			clear(s)
 			specialHybridFolding(m, make([]int32, n), s, 17, 1, 1)
 		}},
+		{"tfCopyL1 dst", 16, simdSentinel, func(s []int32, n int) {
+			tfCopyL1(s, make([]int32, n))
+		}},
 		{"runPrefilter prefilterMem", combfilterMaxperiod, simdSentinel, func(s []int32, n int) {
 			// N 120 is below maxPeriod, so the memory update takes the move
 			// branch; enabled 0 skips the pitch search.
@@ -188,6 +191,47 @@ func TestShortSlicePanics(t *testing.T) {
 	for _, r := range rows {
 		opustest.ProbeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
 	}
+
+	// Apart from the table because its slice is int16.
+	opustest.ProbeShort(t, "pitchDownsample2 xLp", 180, 179, int16(0x5A5A), func(s []int16, n int) {
+		pitchDownsample2(make([]int32, 240), make([]int32, 2*n-240), s, &scratch{})
+	})
+
+	// The rows below shorten a slice that is only read.
+	opustest.ProbeShort(t, "celtPreemphasis mono pcmp", 64, 63, 1000, func(s []int16, n int) {
+		var mem int32
+		celtPreemphasis(s, 0, make([]int32, n), n, 1, 1, coef, &mem, 0)
+	})
+	opustest.ProbeShort(t, "toneDetect mono in", 240, 239, simdSentinel, func(s []int32, n int) {
+		var toneishness int32
+		toneDetect(s, 1, n, &toneishness, m.Fs, &scratch{})
+	})
+	// Called directly: in transientAnalysis celtMaxabs32 checks in first.
+	opustest.ProbeShort(t, "transientHighPass in", 240, 239, simdSentinel, func(s []int32, n int) {
+		transientHighPass(make([]int16, n), s, 0)
+	})
+	// Called directly too: both callers settle the length of the signal first.
+	opustest.ProbeShort(t, "decimate2 src", 31, 30, simdSentinel, func(s []int32, n int) {
+		decimate2(make([]int16, n/2), s, 0)
+	})
+	opustest.ProbeShort(t, "findBestPitch xcorr", 16, 15, simdSentinel, func(s []int32, n int) {
+		findBestPitch(s, make([]int16, 32+n), 0, 32, n, make([]int, 2), 0, simdSentinel)
+	})
+	opustest.ProbeShort(t, "findBestPitch y", 32+16, 32+15, 1000, func(s []int16, n int) {
+		findBestPitch(make([]int32, 16), s, 0, 32, n-32, make([]int, 2), 0, 1)
+	})
+	opustest.ProbeShort(t, "tfAnalysis X", int(m.eBands[m.nbEBands]), int(m.eBands[m.nbEBands])-1, simdSentinel, func(s []int32, n int) {
+		nb := m.nbEBands
+		tfAnalysis(m, nb, 0, make([]int, nb), 80, s, n, 0, 0, 0, make([]int, nb), &scratch{})
+	})
+	// enabled 0 and no gain before it leave the frame without a filter, so the memory
+	// update is what reads the end of in.
+	opustest.ProbeShort(t, "runPrefilter in, last sample", 120+m.overlap, 120+m.overlap-1, simdSentinel, func(s []int32, n int) {
+		st := NewEncoder(48000, 1)
+		var pitch, qgain int
+		var gain int16
+		st.runPrefilter(s, make([]int32, combfilterMaxperiod), 1, 120, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+	})
 
 	// The overlap copy into in is reached before any other write past len(in)
 	// only when in is shorter than the overlap itself, so this row cuts inside

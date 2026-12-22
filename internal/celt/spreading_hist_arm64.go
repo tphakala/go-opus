@@ -24,7 +24,7 @@ func spreadingHist(x []int32, N int) (t0, t1, t2 int) {
 	}
 	_ = x[N-1] // checked on both paths, so SIMD_DISABLE cannot turn a short x into a read past len
 	if !hasSpreadingHistAsm {
-		return spreadingHistGeneric(x, N)
+		return spreadingHistGo(x[:N])
 	}
 	observeSpreadingHistDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
 	return spreadingHistNEON(x, N)

@@ -53,3 +53,15 @@ func TestShortDataPanics(t *testing.T) {
 		}
 	})
 }
+
+// TestShortSlicePanics checks that mono DCReject bounds its input and its output by len: a
+// slice one sample short must panic instead of the filter reading or writing the spare
+// capacity behind it.
+func TestShortSlicePanics(t *testing.T) {
+	opustest.ProbeShort(t, "DCReject mono in", 120, 119, int16(1000), func(s []int16, n int) {
+		DCReject(s, dcRejectCutoffHz, make([]int16, n), new([4]int32), n, 1, 48000)
+	})
+	opustest.ProbeShort(t, "DCReject mono out", 120, 119, int16(1000), func(s []int16, n int) {
+		DCReject(make([]int16, n), dcRejectCutoffHz, s, new([4]int32), n, 1, 48000)
+	})
+}

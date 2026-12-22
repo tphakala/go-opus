@@ -1,6 +1,6 @@
 // Package opustest builds synthetic Opus packets for tests and holds the heap
 // allocation counter the zero-allocation tests share, plus the short-slice probe
-// (ProbeShort) that pins written reslices bounded by len. The encoder emits
+// (ProbeShort) that pins reslices bounded by len. The encoder emits
 // CELT-only packets, so SILK and hybrid input for the decoder tests comes from
 // here. It is imported only by _test.go files, never by library code.
 package opustest

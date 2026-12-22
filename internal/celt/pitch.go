@@ -92,10 +92,17 @@ func findBestPitch(xcorr []int32, y []int16, yOff, len_, maxPitch int, bestPitch
 	bestDen[1] = 0
 	bestPitch[0] = 0
 	bestPitch[1] = 1
-	for j := 0; j < len_; j++ {
-		Syy = fixedmath.ADD32(Syy, fixedmath.SHR32(fixedmath.MULT16_16(y[yOff+j], y[yOff+j]), yshift))
-	}
-	for i := 0; i < maxPitch; i++ {
+	Syy += celtInnerProdShifted(y, yOff, y, yOff, len_, yshift)
+	// yshift is 0 in the coarse search and at most 13 in the fine one; the mask lets the
+	// compiler see that.
+	ys := yshift & 31
+	// Bounded by len, so a short xcorr or y panics instead of being read into its spare
+	// capacity.
+	xcorr = xcorr[:maxPitch:len(xcorr)]
+	yOut, yIn := y[yOff:], y[yOff+len_:]
+	yOut = yOut[:len(xcorr):len(yOut)]
+	yIn = yIn[:len(xcorr):len(yIn)]
+	for i := range xcorr {
 		if xcorr[i] > 0 {
 			xcorr16 := fixedmath.EXTRACT16(fixedmath.VSHR32(xcorr[i], xshift))
 			num := fixedmath.EXTRACT16(fixedmath.MULT16_16_Q15(xcorr16, xcorr16))
@@ -114,34 +121,21 @@ func findBestPitch(xcorr []int32, y []int16, yOff, len_, maxPitch int, bestPitch
 				}
 			}
 		}
-		Syy += fixedmath.SHR32(fixedmath.MULT16_16(y[yOff+i+len_], y[yOff+i+len_]), yshift) -
-			fixedmath.SHR32(fixedmath.MULT16_16(y[yOff+i], y[yOff+i]), yshift)
-		Syy = fixedmath.MAX32(1, Syy)
+		a, b := int32(yIn[i]), int32(yOut[i])
+		Syy = max(1, Syy+a*a>>ys-b*b>>ys)
 	}
 }
 
 // celtFir5 is celt_fir5 (pitch.c:105): an in-place order-5 FIR whitening filter
-// with a SROUND16/ROUND16 output. mem holds the last five input samples.
+// with a SROUND16/ROUND16 output. mem holds the last five input samples. The history is
+// kept in int32: the products and the wrapping sum are those of MAC16_16.
 func celtFir5(x []int16, num []int16, N int) {
-	num0 := num[0]
-	num1 := num[1]
-	num2 := num[2]
-	num3 := num[3]
-	num4 := num[4]
-	var mem0, mem1, mem2, mem3, mem4 int16
-	for i := 0; i < N; i++ {
-		sum := fixedmath.SHL32(fixedmath.EXTEND32(x[i]), sigShift)
-		sum = fixedmath.MAC16_16(sum, num0, mem0)
-		sum = fixedmath.MAC16_16(sum, num1, mem1)
-		sum = fixedmath.MAC16_16(sum, num2, mem2)
-		sum = fixedmath.MAC16_16(sum, num3, mem3)
-		sum = fixedmath.MAC16_16(sum, num4, mem4)
-		mem4 = mem3
-		mem3 = mem2
-		mem2 = mem1
-		mem1 = mem0
-		mem0 = x[i]
-		x[i] = fixedmath.ROUND16(sum, sigShift)
+	n0, n1, n2, n3, n4 := int32(num[0]), int32(num[1]), int32(num[2]), int32(num[3]), int32(num[4])
+	var m0, m1, m2, m3, m4 int32
+	for i, v := range x[:N:len(x)] {
+		sum := int32(v)<<sigShift + n0*m0 + n1*m1 + n2*m2 + n3*m3 + n4*m4
+		m4, m3, m2, m1, m0 = m3, m2, m1, m0, int32(v)
+		x[i] = int16((sum + 1<<(sigShift-1)) >> sigShift)
 	}
 }
 
@@ -152,7 +146,7 @@ func celtFir5(x []int16, num []int16, N int) {
 func decimate2(dst []int16, src []int32, shift int) {
 	// The shifts are at most 23; the masks let the compiler see that.
 	s1, s2 := (shift+1)&31, (shift+2)&31
-	src = src[:2*len(dst)+1]
+	src = src[: 2*len(dst)+1 : len(src)]
 	prev := src[0] >> s2
 	// j < len(dst) always holds; it spares the bounds check on dst[j].
 	j := 0
@@ -170,11 +164,6 @@ func decimate2(dst []int16, src []int32, shift int) {
 // _celt_lpc -> celt_fir5). x[c] are the per-channel signal buffers; len_ is the
 // output length; factor is the decimation factor (2 for the PLC and the encoder).
 func pitchDownsample(x [][]int32, xLp []int16, len_, C, factor int, sc *scratch) {
-	var ac [5]int32
-	tmp := int16(q15one)
-	var lpc [4]int16
-	var lpc2 [5]int16
-	c1 := fixedmath.QCONST16(0.8, 15)
 	offset := factor / 2
 
 	maxabs := celtMaxabs32(x[0], 0, len_*factor)
@@ -215,6 +204,32 @@ func pitchDownsample(x [][]int32, xLp []int16, len_, C, factor int, sc *scratch)
 			fixedmath.SHR32(x[1][offset], shift+2) + fixedmath.SHR32(x[1][0], shift+1))
 	}
 
+	pitchWhiten(xLp, len_, sc)
+}
+
+// pitchDownsample2 is pitchDownsample at factor 2 for one channel whose signal lies in two
+// pieces, both of an even length of 2 or more and without a MinInt32: run_prefilter's
+// history and its new samples, which spares the copy into pre.
+func pitchDownsample2(a, b []int32, xLp []int16, sc *scratch) {
+	na, nb := len(a)/2, len(b)/2
+	maxabs := max(1, celtMaxabs32(a, 0, len(a)), celtMaxabs32(b, 0, len(b)))
+	shift := max(0, fixedmath.Celt_ilog2(maxabs)-10)
+	xLp = xLp[: na+nb : len(xLp)]
+	decimate2(xLp[1:na], a[1:], shift)
+	xLp[0] = int16(a[1]>>(shift+2) + a[0]>>(shift+1))
+	xLp[na] = int16(a[len(a)-1]>>(shift+2) + b[1]>>(shift+2) + b[0]>>(shift+1))
+	decimate2(xLp[na+1:], b[1:], shift)
+	pitchWhiten(xLp, na+nb, sc)
+}
+
+// pitchWhiten is the end of pitch_downsample (pitch.c:189-221), the whitening that both
+// forms of the downsampling share.
+func pitchWhiten(xLp []int16, len_ int, sc *scratch) {
+	var ac [5]int32
+	tmp := int16(q15one)
+	var lpc [4]int16
+	var lpc2 [5]int16
+	c1 := fixedmath.QCONST16(0.8, 15)
 	celtAutocorr(xLp, ac[:], nil, 0, 4, len_, sc)
 
 	// Noise floor -40 dB.

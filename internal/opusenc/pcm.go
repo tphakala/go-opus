@@ -53,10 +53,6 @@ import (
 )
 
 const (
-	// resShift is RES_SHIFT (celt/arch.h:165) for the non-ENABLE_RES24 build:
-	// opus_res is opus_int16 and carries no extra fractional bits.
-	resShift = 0
-
 	// dcRejectCutoffHz is the cutoff opus_encode_frame_native HARD-CODES at the
 	// dc_reject call site (opus_encoder.c:2008). It is NOT the cutoff_Hz that
 	// UpdateVariableHPSmth2 computes: that one only feeds hp_cutoff, which is the
@@ -125,22 +121,44 @@ func DCReject(in []int16, cutoffHz int32, out []int16, hpMem *[4]int32, length, 
 	// At 48 kHz with the hard-coded cutoff 3: celt_ilog2(48000/12) =
 	// celt_ilog2(4000) = 11.
 	shift := fixedmath.Celt_ilog2(fs / (cutoffHz * 4))
-	for c := 0; c < channels; c++ {
-		for i := 0; i < length; i++ {
-			// Saturate at +6 dBFS to avoid any wrap-around. With opus_res ==
-			// opus_int16 the bound is (1<<16<<0)-1 = 65535, so this clamp cannot
-			// actually fire; it is kept because it is what the C does and it does
-			// fire under ENABLE_RES24.
-			x := fixedmath.SATURATE(int32(in[channels*i+c]), (1<<16<<resShift)-1)
-			x = fixedmath.SHL32(x, 14-resShift)
-			y := x - hpMem[2*c]
-			// The C reads the OLD hp_mem[2*c] on both sides; Go evaluates the RHS
-			// first, so += is exact here.
-			hpMem[2*c] += fixedmath.PSHR32(x-hpMem[2*c], shift)
-			// The ENABLE_RES24 branch skips the saturation; this is the RES16 one.
-			out[channels*i+c] = int16(fixedmath.SATURATE(fixedmath.PSHR32(y, 14-resShift), 32767))
-		}
+	// The C first clamps the input to 65535, "to avoid any wrap-around" (:491). That cannot
+	// act on 16-bit input, only under ENABLE_RES24, and is left out.
+	if channels == 1 {
+		hpMem[0] = dcRejectMono(out[:length:len(out)], in[:length:len(in)], hpMem[0], shift)
+		return
 	}
+	sh := shift & 31
+	rnd := int32(1) << sh >> 1
+	for c := 0; c < channels; c++ {
+		m := hpMem[2*c]
+		for i := 0; i < length; i++ {
+			y := int32(in[channels*i+c])<<14 - m
+			// The C reads the old hp_mem in both lines; y already holds the difference.
+			m += (y + rnd) >> sh
+			out[channels*i+c] = fixedmath.SROUND16(y, 14)
+		}
+		hpMem[2*c] = m
+	}
+}
+
+// dcRejectMono is the loop of DCReject for one channel; it returns the new memory.
+// SATURATE limits to +-32767, so -32768 is out of range too. y gets there when a loud
+// signal swings away from the DC estimate, which is rare, so the clamp sits behind one
+// test.
+func dcRejectMono(out, in []int16, m int32, shift int) int32 {
+	sh := shift & 31
+	rnd := int32(1) << sh >> 1
+	in = in[:len(out):len(in)]
+	for i, v := range in {
+		y := int32(v)<<14 - m
+		m += (y + rnd) >> sh
+		y = (y + 1<<13) >> 14
+		if y != int32(int16(y)) || y == -32768 {
+			y = fixedmath.SATURATE(y, 32767)
+		}
+		out[i] = int16(y)
+	}
+	return m
 }
 
 // StereoFade is stereo_fade (opus_encoder.c:548): it narrows the stereo image by

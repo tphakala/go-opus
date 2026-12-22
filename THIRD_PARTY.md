@@ -25,9 +25,9 @@ is licensed under the same 3-clause BSD license (see LICENSE).
 
 - github.com/tphakala/simd (MIT, same author) is a runtime dependency. It backs
   the two hot pitch kernels (celt_inner_prod and xcorr_kernel) through
-  i16.DotProduct and i16.XCorr, the fine pitch search sum and the DTX frame energy
-  (compute_frame_energy) through i16.DotProductShifted, the FFT downshift
-  (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place Q31
+  i16.DotProduct and i16.XCorr, the shifted sums of the pitch search and tone
+  detection and the DTX frame energy (compute_frame_energy) through
+  i16.DotProductShifted, the FFT downshift (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place Q31
   scale of the haar1 transform through
   i32.ScaleQ31, the band-gain requant on both paths (normaliseBands /
   denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst) through

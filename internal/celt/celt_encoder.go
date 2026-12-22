@@ -374,11 +374,20 @@ func celtPreemphasis(pcmp []int16, pcmOff int, inp []int32, N, CC, upsample int,
 
 	// Fast path for the normal 48 kHz case and no clipping.
 	if coef[1] == 0 && upsample == 1 && clip == 0 {
-		// Slice to N so the destination store drops its per-sample check; the
-		// strided pcmp[pcmOff+CC*i] read keeps its check (stride defeats BCE).
-		// Bounded by len(inp), so a short inp panics instead of being written into
-		// spare capacity.
+		// Slice to N so the destination store drops its per-sample check. Bounded by
+		// len(inp), so a short inp panics instead of being written into spare capacity.
 		ib := inp[:N:len(inp)]
+		if CC == 1 {
+			pc := pcmp[pcmOff:]
+			for i, v := range pc[:len(ib):len(pc)] {
+				ib[i] = int32(v)<<sigShift - m
+				// coef0*(v<<12) >> 15 without the shift up: exact for every int16 v.
+				m = int32(coef0) * int32(v) >> (15 - sigShift)
+			}
+			*mem = m
+			return
+		}
+		// The strided pcmp[pcmOff+CC*i] read keeps its check (stride defeats BCE).
 		for i := range ib {
 			// RES2SIG(pcmp[CC*i]) = SHL32(EXTEND32(a), SIG_SHIFT).
 			x := fixedmath.SHL32(fixedmath.EXTEND32(pcmp[pcmOff+CC*i]), sigShift)
@@ -435,13 +444,8 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 	inShift := fixedmath.IMAX(0, fixedmath.Celt_ilog2(1+celtMaxabs32(in, 0, C*length))-14)
 
 	tmp := alloc(&sc.transientTmp, length) // VARDECL(opus_val16, tmp)
-	// Re-establish len(tmp) == length for the bounds-check prover: alloc returns
-	// a slice of length length, but that fact is opaque across the call, so every
-	// unit-stride tmp[i] in the length- and len2-bounded loops below would
-	// otherwise carry a per-sample check. This reslice elides those, and capping it
-	// at len(tmp) leaves the reslice itself check-free and bounds the tb view below
-	// by len. The strided forward-pass reads (tmp[2*i]) are not covered; see that
-	// loop.
+	// alloc returns length values, but that fact does not survive the call; with the
+	// reslice the prover sees it, and capping it at len bounds the views below by len.
 	tmp = tmp[:length:len(tmp)]
 
 	*weakTransient = 0
@@ -456,68 +460,20 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 		var unmask int32
 		var norm int32
 		var maxE int16
-		mem0 := int32(0)
-		mem1 := int32(0)
-		// High-pass filter: (1 - 2z^-1 + z^-2) / (1 - z^-1 + .5z^-2).
-		// Reslice this channel's window to exactly length so the in reads below are
-		// check-free; the strided base c*length is otherwise opaque to the prover.
-		// The two-step form (skip c*length, then cap to length) is deliberate: the
-		// single expression in[c*length : c*length+length] leaves the length as a
-		// symbolic difference the bounds-check prover will not cancel, so the check
-		// would survive. Taking [:length] off the tail slice gives a 0-based high
-		// index the prover reads as length directly.
-		inc := in[c*length:][:length]
-		for i := 0; i < length; i++ {
-			x := fixedmath.SHR32(inc[i], inShift)
-			y := fixedmath.ADD32(mem0, x)
-			mem0 = mem1 + y - fixedmath.SHL32(x, 1)
-			mem1 = x - fixedmath.SHR32(y, 1)
-			tmp[i] = fixedmath.SROUND16(y, 2)
-		}
+		transientHighPass(tmp, in[c*length:(c+1)*length:len(in)], inShift)
 		// First few samples are bad because we don't propagate the memory.
 		for i := 0; i < 12; i++ {
 			tmp[i] = 0
 		}
 
-		// Normalize tmp to max range.
-		{
-			shift := 14 - fixedmath.Celt_ilog2(fixedmath.MAX16(1, celtMaxabs16(tmp, length)))
-			if shift != 0 {
-				for i := 0; i < length; i++ {
-					tmp[i] = fixedmath.SHL16(tmp[i], shift)
-				}
-			}
-		}
+		// Normalize tmp to max range. The C shifts tmp in a pass of its own (:353-361);
+		// here transientForward shifts the energies, by twice as much because they are
+		// squares.
+		normShl := 2 * (14 - fixedmath.Celt_ilog2(fixedmath.MAX16(1, celtMaxabs16(tmp, length))))
 
-		mean = 0
-		mem0 = 0
-		// Grouping by two to reduce complexity. Forward pass computes the post-echo
-		// threshold. The strided reads tmp[2*i], tmp[2*i+1] keep a per-sample check:
-		// the prover cannot derive 2*i+1 < len(tmp) from i < len2, and a 2*len2 view
-		// does not help (the 2*i index defeats the same induction). Left as-is rather
-		// than restructure the arithmetic. The tmp[i] write is elided by tmp[:length].
-		for i := 0; i < len2; i++ {
-			x2 := fixedmath.PSHR32(fixedmath.MULT16_16(tmp[2*i], tmp[2*i])+
-				fixedmath.MULT16_16(tmp[2*i+1], tmp[2*i+1]), 4)
-			mean += fixedmath.PSHR32(x2, 12)
-			mem0 = mem0 + fixedmath.PSHR32(x2-mem0, forwardShift)
-			tmp[i] = fixedmath.EXTRACT16(fixedmath.PSHR32(mem0, 12))
-		}
-
-		mem0 = 0
-		maxE = 0
-		// The forward pass has written tmp[0:len2]; view that half so the backward
-		// pass reads and writes it check-free (len2 is otherwise not proven <=
-		// len(tmp)). tb aliases tmp, so writes through it are unchanged. The stride-4
-		// harmonic-mean loop below keeps its check: the prover cannot discharge the
-		// +4 induction, and at len2/4 iterations it is not worth restructuring.
+		mean = transientForward(tmp, normShl, forwardShift)
 		tb := tmp[:len2]
-		// Backward pass computes the pre-echo threshold. Backward masking 13.9 dB/ms.
-		for i := len2 - 1; i >= 0; i-- {
-			mem0 = mem0 + fixedmath.PSHR32(fixedmath.SHL32(fixedmath.EXTEND32(tb[i]), 4)-mem0, 3)
-			tb[i] = fixedmath.EXTRACT16(fixedmath.PSHR32(mem0, 4))
-			maxE = fixedmath.EXTRACT16(fixedmath.MAX16(int32(maxE), int32(tb[i])))
-		}
+		maxE = transientBackward(tb)
 
 		// Ratio of frame energy over harmonic mean of the energy. Frame energy is
 		// the geometric mean of the energy and half the max. Two sqrt() to avoid
@@ -527,7 +483,9 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 		// Inverse of the mean energy in Q15+6.
 		norm = fixedmath.SHL32(int32(len2), 6+14) / fixedmath.ADD32(1 /*EPSILON*/, fixedmath.SHR32(mean, 1))
 		// Harmonic mean discarding the unreliable boundaries; the data is smooth, so
-		// only 1/4th of the samples are taken.
+		// only 1/4th of the samples are taken. This stride-4 loop keeps its bounds check:
+		// the prover cannot discharge the +4 induction, and at len2/4 iterations it is not
+		// worth restructuring.
 		unmask = 0
 		for i := 12; i < len2-5; i += 4 {
 			// Do not round to nearest.
@@ -565,6 +523,56 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 		fixedmath.SHL32(fixedmath.MULT16_16(fixedmath.QCONST16(0.0069, 14),
 			int16(fixedmath.MIN16(163, int32(tfMax)))), 14)-fixedmath.QCONST32(0.139, 28))))
 	return isTransient
+}
+
+// transientHighPass is the high-pass filter of transient_analysis (celt_encoder.c:324-347),
+// (1 - 2z^-1 + z^-2) / (1 - z^-1 + .5z^-2). in holds at least len(tmp) samples. The clamp
+// of the C's SROUND16 is left out because it cannot act on a celt_sig: inShift puts x in
+// [-32768, 32767], the absolute impulse response adds up to 10/3, and with the rounding of
+// y>>1 that keeps |tmp| at 27307 or less. Only a sample of MinInt32, whose magnitude
+// celtMaxabs32 cannot return, would break that; a frame stays below 1<<28.
+func transientHighPass(tmp []int16, in []int32, inShift int) {
+	s := inShift & 31
+	var mem0, mem1 int32
+	for i, v := range in[:len(tmp):len(in)] {
+		x := v >> s
+		y := mem0 + x
+		mem0 = mem1 + y - x<<1
+		mem1 = x - y>>1
+		tmp[i] = int16((y + 2) >> 2)
+	}
+}
+
+// transientForward is the pass of transient_analysis that finds the post-echo threshold
+// (celt_encoder.c:365-381), on pairs of samples to reduce complexity. It returns mean and
+// leaves the envelope in the first half of tmp. normShl is twice the shift that brings tmp
+// to max range: (a<<s)^2 + (b<<s)^2 is (a*a + b*b)<<2s, below 1<<31 because s leaves the
+// samples within +-32767. forwardShift is 4, or 5 with weak transients allowed.
+func transientForward(tmp []int16, normShl, forwardShift int) (mean int32) {
+	ns, fs := normShl&31, forwardShift&31
+	var mem0 int32
+	rnd := int32(1) << fs >> 1
+	for i, j := 0, 1; j < len(tmp); i, j = i+1, j+2 {
+		a, b := int32(tmp[j-1]), int32(tmp[j])
+		x2 := ((a*a+b*b)<<ns + 8) >> 4
+		mean += (x2 + 2048) >> 12
+		mem0 += (x2 - mem0 + rnd) >> fs
+		tmp[i] = int16((mem0 + 2048) >> 12)
+	}
+	return mean
+}
+
+// transientBackward is the pass that finds the pre-echo threshold (celt_encoder.c:383-399),
+// a backward masking of 13.9 dB/ms. It returns the largest value it leaves in tb.
+func transientBackward(tb []int16) (maxE int16) {
+	var mem0 int32
+	for i := len(tb) - 1; i >= 0; i-- {
+		mem0 += (int32(tb[i])<<4 - mem0 + 4) >> 3
+		v := int16((mem0 + 8) >> 4)
+		tb[i] = v
+		maxE = max(maxE, v)
+	}
+	return maxE
 }
 
 // patchTransientDecision is patch_transient_decision (celt_encoder.c:473): look
@@ -673,10 +681,7 @@ func computeMdcts(m *celtMode, shortBlocks int, in, out []int32, C, CC, LM, upsa
 // normalizeToneInput is normalize_tone_input (celt_encoder.c:1276): scale x so its
 // energy sits in a range where tone_lpc's covariance sums do not overflow.
 func normalizeToneInput(x []int16, length int) {
-	ac0 := int32(length)
-	for i := 0; i < length; i++ {
-		ac0 = fixedmath.ADD32(ac0, fixedmath.SHR32(fixedmath.MULT16_16(x[i], x[i]), 10))
-	}
+	ac0 := int32(length) + celtInnerProdShifted(x, 0, x, 0, length, 10)
 	shift := 5 - (28-fixedmath.Celt_ilog2(ac0))/2
 	if shift > 0 {
 		for i := 0; i < length; i++ {
@@ -704,17 +709,34 @@ func acosApprox(x int32) int {
 	return int(tmp)
 }
 
+// toneCorr carries two sums of toneLpc to the call for twice the delay.
+type toneCorr struct {
+	r00, r02 int32
+	valid    bool // false before the first call
+}
+
 // toneLpc is tone_lpc (celt_encoder.c:1305): fit a 2-tap LPC using a symmetric
 // (forward+backward) covariance method and return whether the fit failed
-// (ill-conditioned). lpc receives the two Q29 coefficients.
-func toneLpc(x []int16, length, delay int, lpc []int32) int {
+// (ill-conditioned). lpc receives the two Q29 coefficients. corr holds the sums of the
+// call for delay/2 over the same x, or is zero.
+func toneLpc(x []int16, length, delay int, lpc []int32, corr *toneCorr) int {
 	var r00, r01, r11, r02, r12, r22 int32
 	var edges int32
 	// Correlations as if using the forward prediction covariance method. The C sums
 	// all three in one loop; int32 sums wrap, so their order does not matter.
-	r00 = celtInnerProd(x, 0, x, 0, length-2*delay)
-	r01 = celtInnerProd(x, 0, x, delay, length-2*delay)
-	r02 = celtInnerProd(x, 0, x, 2*delay, length-2*delay)
+	n := length - 2*delay
+	if corr.valid {
+		// n shrank by delay since the call for delay/2: r00 loses its last terms, and so
+		// does the r02 of that call, which has this call's lag for r01. The sums wrap, so
+		// subtracting is exact.
+		r00 = corr.r00 - celtInnerProd(x, n, x, n, delay)
+		r01 = corr.r02 - celtInnerProd(x, n, x, n+delay, delay)
+	} else {
+		r00 = celtInnerProd(x, 0, x, 0, n)
+		r01 = celtInnerProd(x, 0, x, delay, n)
+	}
+	r02 = celtInnerProd(x, 0, x, 2*delay, n)
+	*corr = toneCorr{r00: r00, r02: r02, valid: true}
 	edges = 0
 	for i := 0; i < delay; i++ {
 		edges += fixedmath.MULT16_16(x[length+i-2*delay], x[length+i-2*delay]) - fixedmath.MULT16_16(x[i], x[i])
@@ -785,16 +807,18 @@ func toneDetect(in []int32, CC, N int, toneishness *int32, Fs int32, sc *scratch
 				fixedmath.ADD32(fixedmath.SHR32(in[i], 1), fixedmath.SHR32(in[i+N], 1)), sigShift+2))
 		}
 	} else {
-		for i := 0; i < N; i++ {
-			x[i] = fixedmath.EXTRACT16(fixedmath.PSHR32(in[i], sigShift+2))
+		xs := x[:N:len(x)]
+		for i, v := range in[:len(xs):len(in)] {
+			xs[i] = int16((v + 1<<(sigShift+1)) >> (sigShift + 2))
 		}
 	}
 	normalizeToneInput(x, N)
-	fail := toneLpc(x, N, delay, lpc[:])
+	var corr toneCorr
+	fail := toneLpc(x, N, delay, lpc[:], &corr)
 	// If the LPC filter resonates too close to DC, retry with down-sampling.
 	for delay <= int(Fs)/3000 && (fail != 0 || (lpc[0] > fixedmath.QCONST32(1, 29) && lpc[1] < 0)) {
 		delay *= 2
-		fail = toneLpc(x, N, delay, lpc[:])
+		fail = toneLpc(x, N, delay, lpc[:], &corr)
 	}
 	// Check that the filter has complex roots.
 	if fail == 0 && fixedmath.MULT32_32_Q31(lpc[0], lpc[0])+fixedmath.MULT32_32_Q31(fixedmath.QCONST32(3.999999, 29), lpc[1]) < 0 {
@@ -829,15 +853,15 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 
 	pre := alloc(&st.sc.pre, CC*(N+maxPeriod)) // VARDECL(celt_sig, pre)
 	preBase := [2]int{0, N + maxPeriod}
-
-	c := 0
-	for {
-		copy(pre[preBase[c]:preBase[c]+maxPeriod:len(pre)], prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod])
-		copy(pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N:len(pre)], in[c*(N+overlap)+overlap:c*(N+overlap)+overlap+N])
-		c++
-		if c >= CC {
-			break
+	// pre costs a copy of CC*(N+maxPeriod) samples, so it is filled (:1433-1436) only when
+	// the stereo pitch analysis or the comb filter first reads it.
+	preFilled := false
+	fillPre := func() {
+		for c := range CC {
+			copy(pre[preBase[c]:preBase[c]+maxPeriod:len(pre)], prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod])
+			copy(pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N:len(pre)], in[c*(N+overlap)+overlap:c*(N+overlap)+overlap+N])
 		}
+		preFilled = true
 	}
 
 	var pitchIndex int
@@ -866,14 +890,17 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 		gain1 = fixedmath.QCONST16(0.75, 15)
 	} else if enabled != 0 && complexity >= 5 {
 		pitchBuf := alloc(&st.sc.pitchBuf, (maxPeriod+N)>>1) // VARDECL(opus_val16, pitch_buf)
-		// C's `const celt_sig *pre[2]` (:1441) is a stack pointer array; a fixed
-		// 2-element field is its exact analogue and allocates nothing.
-		preCh := st.sc.preCh[:]
-		preCh[0] = pre[preBase[0]:]
-		if CC == 2 {
+		if CC == 1 {
+			pitchDownsample2(prefilterMem[:maxPeriod:len(prefilterMem)], in[overlap:overlap+N:len(in)], pitchBuf, &st.sc)
+		} else {
+			fillPre()
+			// C's `const celt_sig *pre[2]` (:1410) is a stack pointer array; a fixed
+			// 2-element field is its exact analogue and allocates nothing.
+			preCh := st.sc.preCh[:]
+			preCh[0] = pre[preBase[0]:]
 			preCh[1] = pre[preBase[1]:]
+			pitchDownsample(preCh, pitchBuf, (maxPeriod+N)>>1, CC, 2, &st.sc)
 		}
-		pitchDownsample(preCh, pitchBuf, (maxPeriod+N)>>1, CC, 2, &st.sc)
 		// Don't search the last 1.5 octave of the range (too many false-positives
 		// from short-term correlation).
 		pitchSearch(pitchBuf[maxPeriod>>1:], pitchBuf, N, maxPeriod-3*minPeriod, &pitchIndex, &st.sc)
@@ -943,26 +970,34 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 		pfOn = 1
 	}
 
-	c = 0
+	// With both gains 0 comb_filter copies pre over an equal in (celt.c), and a cancellation
+	// would put back what is there and clear values that are 0, so the frame needs neither
+	// the sums nor the filter.
+	filter := gain1 != 0 || st.prefilterGain != 0
+	if filter && !preFilled {
+		fillPre()
+	}
+	c := 0
 	for {
 		offset := mode.shortMdctSize - overlap
 		st.prefilterPeriod = fixedmath.IMAX(st.prefilterPeriod, combfilterMinperiod)
 		copy(in[c*(N+overlap):c*(N+overlap)+overlap:len(in)], st.inMem[c*overlap:c*overlap+overlap])
-		for i := 0; i < N; i++ {
-			before[c] += fixedmath.ABS32(fixedmath.SHR32(in[c*(N+overlap)+overlap+i], 12))
-		}
-		if offset != 0 {
-			combFilter(in, c*(N+overlap)+overlap, pre, preBase[c]+maxPeriod,
-				st.prefilterPeriod, st.prefilterPeriod, offset,
-				-st.prefilterGain, -st.prefilterGain,
-				st.prefilterTapset, st.prefilterTapset, 0, nil)
-		}
-		combFilter(in, c*(N+overlap)+overlap+offset, pre, preBase[c]+maxPeriod+offset,
-			st.prefilterPeriod, pitchIndex, N-offset,
-			-st.prefilterGain, -gain1,
-			st.prefilterTapset, prefilterTapset, overlap, mode.window)
-		for i := 0; i < N; i++ {
-			after[c] += fixedmath.ABS32(fixedmath.SHR32(in[c*(N+overlap)+overlap+i], 12))
+		if filter {
+			// The new samples of this channel. Bounded by len, so a short in panics
+			// instead of being read into its spare capacity.
+			x := in[c*(N+overlap)+overlap : c*(N+overlap)+overlap+N : len(in)]
+			before[c] = sumAbsShifted(x, 12)
+			if offset != 0 {
+				combFilter(in, c*(N+overlap)+overlap, pre, preBase[c]+maxPeriod,
+					st.prefilterPeriod, st.prefilterPeriod, offset,
+					-st.prefilterGain, -st.prefilterGain,
+					st.prefilterTapset, st.prefilterTapset, 0, nil)
+			}
+			combFilter(in, c*(N+overlap)+overlap+offset, pre, preBase[c]+maxPeriod+offset,
+				st.prefilterPeriod, pitchIndex, N-offset,
+				-st.prefilterGain, -gain1,
+				st.prefilterTapset, prefilterTapset, overlap, mode.window)
+			after[c] = sumAbsShifted(x, 12)
 		}
 		c++
 		if c >= CC {
@@ -1015,12 +1050,18 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 	c = 0
 	for {
 		copy(st.inMem[c*overlap:c*overlap+overlap:len(st.inMem)], in[c*(N+overlap)+N:c*(N+overlap)+N+overlap])
+		// The C takes the new samples from pre. Without a filter in still holds them, and
+		// pre may not have been filled.
+		src := in[c*(N+overlap)+overlap : c*(N+overlap)+overlap+N : len(in)]
+		if filter {
+			src = pre[preBase[c]+maxPeriod : preBase[c]+maxPeriod+N : len(pre)]
+		}
 		if N > maxPeriod {
-			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod:len(prefilterMem)], pre[preBase[c]+N:preBase[c]+N+maxPeriod])
+			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod:len(prefilterMem)], src[N-maxPeriod:])
 		} else {
 			// OPUS_MOVE (overlapping): shift the tail forward, then append the new N.
 			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod-N:len(prefilterMem)], prefilterMem[c*maxPeriod+N:c*maxPeriod+maxPeriod])
-			copy(prefilterMem[c*maxPeriod+maxPeriod-N:c*maxPeriod+maxPeriod:len(prefilterMem)], pre[preBase[c]+maxPeriod:preBase[c]+maxPeriod+N])
+			copy(prefilterMem[c*maxPeriod+maxPeriod-N:c*maxPeriod+maxPeriod:len(prefilterMem)], src)
 		}
 		c++
 		if c >= CC {

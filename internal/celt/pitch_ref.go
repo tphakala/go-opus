@@ -1,5 +1,6 @@
 // Scalar reference implementations of the pitch sums that are backed by SIMD
-// (celt_inner_prod, the fine-search sum of pitch_search, and xcorr_kernel).
+// (celt_inner_prod, the shifted sums of the pitch search and the tone detection, and
+// xcorr_kernel).
 // These are the transliteration of the C generic path and they are the source
 // of truth: the library-backed celtInnerProd / celtInnerProdShifted /
 // xcorrKernel in pitch_simd.go (github.com/tphakala/simd/i16, i16.DotProduct,
@@ -22,7 +23,7 @@
 // horizontal-reduction order yields the bit-identical int32, including in the
 // cases that overflow. libopus relies on exactly this property for its own SIMD
 // (celt/x86/pitch_sse2.c, celt/arm/pitch_neon_intr.c both reassociate freely and
-// assert bit-exactness against the C under OPUS_CHECK_ASM). The fine-search sum
+// assert bit-exactness against the C under OPUS_CHECK_ASM). A shifted sum
 // shifts each exact product before the same wrapping addition, so the argument
 // holds for it unchanged.
 
@@ -40,7 +41,8 @@ func celtInnerProdGeneric(x []int16, xOff int, y []int16, yOff, N int) int32 {
 	return xy
 }
 
-// celtInnerProdShiftedGeneric is the fine-search sum of pitch_search (pitch.c:379):
+// celtInnerProdShiftedGeneric is the shifted sum of pitch_search (pitch.c:382),
+// find_best_pitch (pitch.c:69) and normalize_tone_input (celt_encoder.c:1281):
 // sum_j SHR32(MULT16_16(x[xOff+j], y[yOff+j]), shift), each product shifted before it
 // is added to a wrapping int32.
 func celtInnerProdShiftedGeneric(x []int16, xOff int, y []int16, yOff, N, shift int) int32 {

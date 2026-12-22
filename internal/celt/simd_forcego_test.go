@@ -9,7 +9,7 @@ import (
 
 // Forced-fallback guard for the simd Go path (#38).
 //
-// The pitch and fine pitch search (i16) and haar1/band-gain/comb/FFT downshift (i32)
+// The pitch and shifted sum (i16) and haar1/band-gain/comb/FFT downshift (i32)
 // kernels are backed by github.com/tphakala/simd, which selects NEON/SSE2/AVX2
 // assembly at compile time on arm64/amd64, ARMv6 assembly for some of them on
 // linux/arm from GOARM=6, and a pure-Go fallback (dotGo/xcorrGo, scaleQ31Go, ...)

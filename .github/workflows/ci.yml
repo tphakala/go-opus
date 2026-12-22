@@ -125,7 +125,7 @@ jobs:
           files: coverage.out
           fail_ci_if_error: false
 
-  # Forced pure-Go SIMD fallback (#38). The pitch, fine pitch search and DTX frame
+  # Forced pure-Go SIMD fallback (#38). The pitch, shifted sum and DTX frame
   # energy (i16) and haar1/band-gain/comb/FFT downshift (i32) kernels are backed by
   # tphakala/simd, which runs
   # hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts and a pure-Go
@@ -498,7 +498,7 @@ jobs:
       # packet and Ogg readers parse untrusted bytes, so this guards against
       # panics and unbounded allocation on malformed input; a crash a run finds
       # is committed under testdata/fuzz as a regression seed. The steps after the
-      # multistream decode one fuzz a fast kernel against its scalar reference.
+      # multistream decode one fuzz a fast kernel or loop against its reference.
       # Smoke runs, not a substitute for a long local fuzz session. The libopus
       # submodule is not needed: these targets are pure Go, the C reference is
       # build-tagged out.
@@ -542,3 +542,5 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s ./internal/celt
       - name: Fuzz MDCT rotations against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s ./internal/celt
+      - name: Fuzz transient analysis passes against the C-shaped reference
+        run: go test -run='^$' -fuzz='^FuzzTransientPasses$' -fuzztime=15s ./internal/celt

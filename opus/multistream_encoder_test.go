@@ -240,15 +240,16 @@ func TestMultistreamEncoderSetComplexity(t *testing.T) {
 // steady state: after a warmup Encode grows the demux scratch, subsequent Encode
 // calls must allocate nothing. It guards against a future edit reintroducing a
 // per-frame allocation (a per-stream slice, a closure), which no other test catches.
+// One stream is coupled and one is not, so the mono and stereo paths are both covered.
 func TestMultistreamEncoderZeroAlloc(t *testing.T) {
 	const frameSize = 960
 	enc, err := NewMultistreamEncoder(MultistreamEncoderConfig{
-		SampleRate: 48000, Channels: 4, Streams: 2, CoupledStreams: 2, Mapping: []byte{0, 1, 2, 3}, Bitrate: 128000,
+		SampleRate: 48000, Channels: 3, Streams: 2, CoupledStreams: 1, Mapping: []byte{0, 1, 2}, Bitrate: 128000,
 	})
 	if err != nil {
 		t.Fatalf("NewMultistreamEncoder: %v", err)
 	}
-	pcm := genMSPCM(1, frameSize, 4)
+	pcm := genMSPCM(1, frameSize, 3)
 	buf := make([]byte, 8000)
 	if _, err := enc.Encode(pcm, buf); err != nil { // warm the lazy-grown buffer
 		t.Fatalf("warmup Encode: %v", err)
