@@ -108,14 +108,16 @@ func TestTransientPassesMatchRef(t *testing.T) {
 	r := rand.New(rand.NewSource(0x7A))
 	for _, n := range []int{240, 360, 600, 1080, 242, 241} {
 		for _, fs := range []int{4, 5} {
-			for bits := 1; bits <= 31; bits++ {
+			for bits := 1; bits <= 32; bits++ {
 				x := fillRandI32(r, n)
 				for i := range x {
 					x[i] >>= 32 - bits
 				}
 				x[r.Intn(n)] = 0
 				checkTransientPasses(t, "noise", x, fs)
-				checkTransientPasses(t, "worst case", transientWorstCase(n, int32(1)<<(bits-1)-1), fs)
+				// The peak is amp+1. One more would reach the next inShift, which halves x.
+				amp := max(1, int32(1)<<(bits-1)-3)
+				checkTransientPasses(t, "worst case", transientWorstCase(n, amp), fs)
 			}
 			checkTransientPasses(t, "zero", make([]int32, n), fs)
 			one := make([]int32, n)
@@ -126,11 +128,12 @@ func TestTransientPassesMatchRef(t *testing.T) {
 }
 
 // FuzzTransientPasses compares the passes with the C-shaped reference over coverage-guided
-// input: the bytes are 16-bit samples, repeated to fill the frame and shifted up by shl to
-// reach every inShift.
+// input: the bytes are 16-bit samples, repeated to fill the frame and shifted up by shl of
+// 0 to 16, which reaches every inShift up to 16. The passes exclude MinInt32, so a sample
+// that comes out as one is moved up by 1.
 func FuzzTransientPasses(f *testing.F) {
 	f.Add([]byte{0xff, 0x7f, 0xff, 0x7f, 0, 0x80, 0, 0x80}, uint8(0), false)
-	f.Add([]byte{1, 0}, uint8(16), true)
+	f.Add([]byte{0xff, 0x7f, 1, 0x80}, uint8(16), true)
 	f.Fuzz(func(t *testing.T, data []byte, shl uint8, weak bool) {
 		if len(data) < 2 {
 			return
@@ -138,7 +141,7 @@ func FuzzTransientPasses(f *testing.F) {
 		in := make([]int32, 240)
 		for i := range in {
 			j := 2 * i % (len(data) &^ 1)
-			in[i] = int32(int16(binary.LittleEndian.Uint16(data[j:]))) << (shl % 16)
+			in[i] = max(int32(int16(binary.LittleEndian.Uint16(data[j:])))<<(shl%17), -math.MaxInt32)
 		}
 		fs := 4
 		if weak {
