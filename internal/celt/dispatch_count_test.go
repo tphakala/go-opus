@@ -31,8 +31,8 @@ import (
 //     This is the case issue #72 was filed for and it is fully closed here.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
 //     kernels' counters must move once per call when simd reports the ARMv6 kernels, and
-//     the counter of tfHaar1L1 also when it reports AVX2 or NEON (most of these kernels
-//     also turn down the shapes they do not take), and the spreading
+//     the counters of tfHaar1L1 and the PVQ search also when it reports AVX2 or NEON (most
+//     of these kernels also turn down the shapes they do not take), and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
 //     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
@@ -450,7 +450,8 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			if cpu.ARM.ARMv6 || (encoderKernel(k) == kernelTfHaar1L1 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
+			on64 := encoderKernel(k) == kernelPvqSearch || encoderKernel(k) == kernelTfHaar1L1
+			if cpu.ARM.ARMv6 || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
 			if got := encoderKernelDispatches[k].Load() - before[k]; got != want {
@@ -460,26 +461,43 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 	}
 }
 
-// TestEncoderKernel64DispatchObserved checks the shapes where the gate of the AVX2 and NEON
-// kernels of tfHaar1L1 differs from the ARMv6 one: whole groups of eight, at strides up to 8.
+// TestEncoderKernel64DispatchObserved checks the shapes where the gates of the AVX2 and NEON
+// kernels differ from the ARMv6 ones: tfHaar1L1 takes whole groups of eight, at strides up
+// to 8, and the PVQ search bands of eight values or more, less those with K above N/2 and a
+// scaled sum of at most K.
 func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	if cpu.ARM.ARMv6 {
-		t.Skip("the ARMv6 kernel takes every whole comb")
+		t.Skip("the ARMv6 kernels take every whole comb and a search of two values or more")
+	}
+	sc := &scratch{}
+	haar := func(n, k int) func() { return func() { tfHaar1L1(make([]int32, n), k) } }
+	search := func(n, k int, x int32) func() {
+		return func() { opPvqSearch(edgeFill([]int32{x}, n), make([]int32, n), k, n, sc) }
 	}
 	for _, c := range []struct {
-		n, k int
-		want uint64
+		name   string
+		kernel encoderKernel
+		run    func()
+		want   uint64
 	}{
-		{8, 0, 1}, {8, 1, 1}, {8, 2, 1}, {12, 0, 0}, {32, 4, 0},
+		{"haar1 of 8, stride 1", kernelTfHaar1L1, haar(8, 0), 1},
+		{"haar1 of 8, stride 2", kernelTfHaar1L1, haar(8, 1), 1},
+		{"haar1 of 8, stride 4", kernelTfHaar1L1, haar(8, 2), 1},
+		{"haar1 of 12, stride 1", kernelTfHaar1L1, haar(12, 0), 0},
+		{"haar1 of 32, stride 16", kernelTfHaar1L1, haar(32, 4), 0},
+		{"PVQ search, N 7", kernelPvqSearch, search(7, 4, 1<<20), 0},
+		{"PVQ search, N 8, K 1", kernelPvqSearch, search(8, 1, 1<<20), 1},
+		{"PVQ search, N 8, K 128", kernelPvqSearch, search(8, 128, 1<<20), 1},
+		{"PVQ search, N 8, K 8, silence", kernelPvqSearch, search(8, 8, 0), 0},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {
 			want = 0
 		}
-		before := encoderKernelDispatches[kernelTfHaar1L1].Load()
-		tfHaar1L1(make([]int32, c.n), c.k)
-		if got := encoderKernelDispatches[kernelTfHaar1L1].Load() - before; got != want {
-			t.Errorf("N=%d at stride %d: the kernel ran %d times, want %d (cpu.Info() = %q)", c.n, 1<<c.k, got, want, cpu.Info())
+		before := encoderKernelDispatches[c.kernel].Load()
+		c.run()
+		if got := encoderKernelDispatches[c.kernel].Load() - before; got != want {
+			t.Errorf("%s: the kernel ran %d times, want %d (cpu.Info() = %q)", c.name, got, want, cpu.Info())
 		}
 	}
 }

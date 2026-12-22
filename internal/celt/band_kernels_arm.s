@@ -388,8 +388,8 @@ pvq_project:
 	SUB    R8, R9
 	BGT    pvq_project
 
-	// The C's guard against more than N+3 pulses left. The projection leaves at most N, so
-	// this does not run.
+	// The C's guard against more than N+3 pulses left. It does not run for the N and K of the
+	// pulse cache; a flat band with a larger K gets here.
 	ADD    $3, R1, R2
 	CMP    R2, R9
 	BLE    pvq_pulses

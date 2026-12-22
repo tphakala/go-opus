@@ -12,10 +12,10 @@ import (
 
 // The tests in this file run an encoder function with hasEncoderKernels set and cleared
 // and compare what the two leave behind. The Go forms are pinned to libopus by the refc
-// tests on amd64 and arm64. The transient passes, the MDCT fold and the tf kernels are not
-// here: TestTransientPassesMatchRef, TestMDCTMatchesFrozenRef and TestTfL1MatchesRef run
-// their kernels on this target. The tests here change a package variable, so they must not
-// run in parallel with other tests.
+// tests on amd64 and arm64. The transient passes, the MDCT fold, the tf kernels and the PVQ
+// search are not here: TestTransientPassesMatchRef, TestMDCTMatchesFrozenRef,
+// TestTfL1MatchesRef and TestPvqSearchMatchesGo run their kernels on this target. The tests
+// here change a package variable, so they must not run in parallel with other tests.
 //
 // The fuzz targets at the end compare the same way and run in the test-armv6 CI job. They
 // build only operands within the contracts of the kernels (band_kernels_arm.go,
@@ -39,39 +39,6 @@ func onAndOff[T any](t *testing.T, f func() T) (kernel, scalar T) {
 var pvqShapes = []struct{ N, K int }{
 	{2, 128}, {3, 128}, {4, 128}, {6, 88}, {8, 36}, {9, 26}, {11, 18}, {12, 16},
 	{16, 12}, {24, 9}, {32, 7}, {48, 6}, {96, 5}, {176, 4},
-}
-
-func checkPvqSearch(t *testing.T, src []int32, k int, sc *scratch) {
-	t.Helper()
-	type result struct {
-		x, iy []int32
-		yy    int16
-	}
-	n := len(src)
-	got, want := onAndOff(t, func() result {
-		x, iy := slices.Clone(src), make([]int32, n)
-		yy := opPvqSearch(x, iy, k, n, sc)
-		return result{x, iy, yy}
-	})
-	if got.yy != want.yy || !slices.Equal(got.iy, want.iy) || !slices.Equal(got.x, want.x) {
-		t.Fatalf("N=%d K=%d: kernel %v, Go %v\n%v", n, k, got, want, src)
-	}
-}
-
-func TestPvqSearchKernelMatchesGo(t *testing.T) {
-	r := rand.New(rand.NewSource(0x30))
-	sc := &scratch{}
-	for _, sh := range pvqShapes {
-		for rep := range 300 {
-			// Norms from 2.79, just inside the documented limit, down to 2^-20 of that,
-			// and a silent band.
-			src := make([]int32, sh.N)
-			if rep%50 != 0 {
-				fillPvqBand(r, src, math.Ldexp(2.79, -(rep%21)))
-			}
-			checkPvqSearch(t, src, 1+r.Intn(sh.K), sc)
-		}
-	}
 }
 
 // checkStereoItheta takes the two halves of x as the two operands.
@@ -328,19 +295,6 @@ func TestEncoderKernelsGuardPages(t *testing.T) {
 	}
 }
 
-// limitNorm scales x down to a norm of limit (1.0 is 1<<normShift) if it is above it.
-func limitNorm(x []int32, limit float64) {
-	var energy float64
-	for _, v := range x {
-		energy += float64(v) * float64(v)
-	}
-	if scale := math.Ldexp(limit, normShift) / math.Sqrt(energy); scale < 1 {
-		for i, v := range x {
-			x[i] = int32(float64(v) * scale)
-		}
-	}
-}
-
 // maxPulses is the K of the first entry of pvqShapes with n values or more. The table of
 // icwrs holds every (n, K) up to it, since K falls as N grows.
 func maxPulses(n int) int {
@@ -350,20 +304,6 @@ func maxPulses(n int) int {
 		}
 	}
 	return 0
-}
-
-func FuzzPvqSearchKernel(f *testing.F) {
-	f.Add(fuzzBand(8), uint8(35), uint8(0))
-	f.Add(fuzzBand(24), uint8(8), uint8(3))
-	sc := &scratch{}
-	f.Fuzz(func(t *testing.T, data []byte, k, shift uint8) {
-		x := fuzzI32(data, 176, shift)
-		if len(x) < 2 {
-			return
-		}
-		limitNorm(x, 2.79)
-		checkPvqSearch(t, x, 1+int(k%celtMaxPulses), sc)
-	})
 }
 
 func FuzzStereoIthetaKernel(f *testing.F) {

@@ -60,3 +60,153 @@ func FuzzTfL1Kernels(f *testing.F) {
 		checkTfL1(t, fuzzI32(data, 176, shift))
 	})
 }
+
+// checkPvqSearch compares opPvqSearch with opPvqSearchGo on src and returns the pulses. The
+// operands have a sentinel on either side.
+func checkPvqSearch(t *testing.T, src []int32, k int, sc *scratch) []int32 {
+	t.Helper()
+	n := len(src)
+	padded := slices.Concat([]int32{simdSentinel}, src, []int32{simdSentinel})
+	x, iy := slices.Clone(padded), sentinelBuf(n+2)
+	wantX, wantIy := slices.Clone(padded), sentinelBuf(n+2)
+	yy := opPvqSearch(x[1:n+1], iy[1:n+1], k, n, sc)
+	wantYy := opPvqSearchGo(wantX[1:n+1], wantIy[1:n+1], k, n, sc)
+	if yy != wantYy || !slices.Equal(iy, wantIy) || !slices.Equal(x, wantX) {
+		t.Fatalf("N=%d K=%d, band %v:\ngot  yy %d, iy %v, X %v\nwant yy %d, iy %v, X %v", n, k, src, yy, iy, x, wantYy, wantIy, wantX)
+	}
+	return iy[1 : n+1]
+}
+
+func TestPvqSearchMatchesGo(t *testing.T) {
+	r := rand.New(rand.NewSource(0x30))
+	sc := &scratch{}
+	bands := []func(x []int32){
+		func(x []int32) { clear(x) },
+		// Norms from 2.79, just inside the documented limit, down to 2^-20 of that.
+		func(x []int32) { fillPvqBand(r, x, math.Ldexp(2.79, -r.Intn(21))) },
+		func(x []int32) { x[r.Intn(len(x))] = -int32(math.Ldexp(2.79, normShift)) },
+		func(x []int32) { // three magnitudes, for ties
+			for i := range x {
+				x[i] = int32(1+r.Intn(3)) * int32(1-2*r.Intn(2)) << 18
+			}
+		},
+		func(x []int32) { copy(x, edgeFill([]int32{1 << 20}, len(x))) },
+		// A sum of at most K, which the search replaces by a pulse at 0 with the sign of x[0].
+		func(x []int32) {
+			for i := range x {
+				x[i] = int32(r.Intn(3) - 1)
+			}
+			x[0] = -1
+		},
+	}
+	ns := []int{48, 72, 88, 96, 144, 176, 177}
+	for n := 1; n <= 40; n++ {
+		ns = append(ns, n)
+	}
+	ks := []int{32, 64, 127, 128}
+	for k := 1; k <= 16; k++ {
+		ks = append(ks, k)
+	}
+	for _, n := range ns {
+		for _, k := range append(ks, 1+r.Intn(celtMaxPulses), 1+r.Intn(celtMaxPulses)) {
+			for _, fill := range bands {
+				src := make([]int32, n)
+				fill(src)
+				checkPvqSearch(t, src, k, sc)
+			}
+		}
+	}
+}
+
+// TestPvqSearchFlatBandMatchesGo covers the branch for more than N+3 pulses left after the
+// projection, which no other band here reaches. The magnitudes are just below those where
+// the shift steps up, so the sum is large and the reciprocal loses the most to truncation.
+func TestPvqSearchFlatBandMatchesGo(t *testing.T) {
+	sc := &scratch{}
+	spilled := false
+	for _, norm := range []float64{1.41, 0.70} {
+		for n := 33; n <= 80; n++ {
+			src := edgeFill([]int32{int32(math.Ldexp(norm, normShift) / math.Sqrt(float64(n)))}, n)
+			src[0] = -src[0]
+			for k := n/2 + 1; k <= celtMaxPulses; k++ {
+				iy := checkPvqSearch(t, src, k, sc)
+				spilled = spilled || iy[0] < -int32(n+3)
+			}
+		}
+	}
+	if !spilled {
+		t.Error("no band left more than N+3 pulses")
+	}
+}
+
+// TestPvqSearchTieKeepsLowest checks that the lowest position wins a tie, for every pair of
+// vector lanes and for many lanes at once.
+func TestPvqSearchTieKeepsLowest(t *testing.T) {
+	sc := &scratch{}
+	for _, n := range []int{8, 9, 15, 16, 17, 24, 31, 40} {
+		for i := range n {
+			for j := i + 1; j < n; j++ {
+				src := edgeFill([]int32{1 << 18}, n)
+				src[i], src[j] = 1<<22, 1<<22
+				want := make([]int32, n)
+				want[i] = 1
+				if iy := checkPvqSearch(t, src, 1, sc); !slices.Equal(iy, want) {
+					t.Fatalf("N=%d, equal maxima at %d and %d: pulses %v", n, i, j, iy)
+				}
+			}
+		}
+		src, want := edgeFill([]int32{1 << 20}, n), make([]int32, n)
+		for k := 1; k <= n; k++ {
+			want[k-1] = 1
+			if iy := checkPvqSearch(t, src, k, sc); !slices.Equal(iy, want) {
+				t.Fatalf("N=%d K=%d, all equal: pulses %v", n, k, iy)
+			}
+		}
+	}
+}
+
+// limitNorm scales x down to a norm of limit (1.0 is 1<<normShift) if it is above it.
+func limitNorm(x []int32, limit float64) {
+	var energy float64
+	for _, v := range x {
+		energy += float64(v) * float64(v)
+	}
+	if scale := math.Ldexp(limit, normShift) / math.Sqrt(energy); scale < 1 {
+		for i, v := range x {
+			x[i] = int32(float64(v) * scale)
+		}
+	}
+}
+
+// TestPvqSearchStaysInScratch checks that opPvqSearch asks for all the scratch its kernels
+// write, padding included. A kernel that overran the window would not change the result. K is
+// 1, since a larger one can send a band to opPvqSearchGo, which asks for less after the kernel.
+func TestPvqSearchStaysInScratch(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3a))
+	for n := 2; n <= 40; n++ {
+		buf := sentinelBuf(2 * (n + 8)) // more than any search asks for
+		sc := &scratch{pvqY: buf}
+		x := make([]int32, n)
+		fillPvqBand(r, x, 1)
+		opPvqSearch(x, make([]int32, n), 1, n, sc)
+		for i, v := range buf[len(sc.pvqY):] {
+			if v != simdSentinel {
+				t.Fatalf("N=%d: the search asked for %d values and wrote value %d", n, len(sc.pvqY), len(sc.pvqY)+i)
+			}
+		}
+	}
+}
+
+func FuzzPvqSearchKernel(f *testing.F) {
+	f.Add(fuzzBand(8), uint8(35), uint8(0))
+	f.Add(fuzzBand(24), uint8(8), uint8(3))
+	sc := &scratch{}
+	f.Fuzz(func(t *testing.T, data []byte, k, shift uint8) {
+		x := fuzzI32(data, 176, shift)
+		if len(x) < 2 {
+			return
+		}
+		limitNorm(x, 2.79)
+		checkPvqSearch(t, x, 1+int(k%celtMaxPulses), sc)
+	})
+}

@@ -19,8 +19,8 @@ func vqBenchLCG(dst []int32, seed uint32) {
 	}
 }
 
-// BenchmarkOpPvqSearch pins the greedy PVQ pulse search (opPvqSearch, the top
-// scalar consumer of the encode path) over (N,K) shapes the 48 kHz encoder uses: N 6
+// BenchmarkOpPvqSearch pins the greedy PVQ pulse search (opPvqSearch, a top
+// consumer of the encode path) over (N,K) shapes the 48 kHz encoder uses: N 6
 // to 11 carry most of a mono encode, 16 and 32 a stereo one, and 176 is the widest
 // band. Shapes with K > N>>1 also run the pre-search projection.
 //

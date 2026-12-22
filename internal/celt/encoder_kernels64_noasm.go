@@ -2,7 +2,10 @@
 
 package celt
 
-// This target has no 64-bit encoder kernels, so the function below is never called.
+// This target has no 64-bit encoder kernels, so the functions below are never called.
 const hasEncoderKernels64 = false
 
 func tfHaar1L1Kernel(x []int32, stride int, k int32) (l1 int32) { panic("unreachable") }
+
+func pvqScaleKernel(x, sx, w *int32, n, shift int) (sum int32) { panic("unreachable") }
+func pvqPulsesKernel(w, sx *int32, n, k, rcp int) (yy int32)   { panic("unreachable") }

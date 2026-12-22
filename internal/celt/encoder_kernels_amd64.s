@@ -121,3 +121,344 @@ done:
     VZEROUPPER
     MOVL AX, l1+40(FP)
     RET
+
+// The PVQ search: opPvqSearchGo (vq.go) from the scaling on, less the reciprocal, which
+// opPvqSearch64 computes between the two kernels. n is at least 8.
+//
+// pvqScaleAVX2 writes |x| and then y<<16, where y is twice the pulses at each position, to w
+// as dwords, both padded to a multiple of 8. A padding position has x 0 and y 0x3000: its
+// numerator is at most that of any position of the band and its denominator is greater, so
+// it never wins.
+//
+// The arrays of n dwords cannot be padded. Loops over them stop short of the last vector,
+// which ends at the last value, overlaps the one before it and is loaded before the first
+// store.
+//
+// Position search, on eight dwords at a time. The numerator ((xy+x)>>s)^2>>15 is at most
+// 16383 for a band norm below 2.8 and the denominator yy+y at most 28672, padding included,
+// so the two share a dword as num | den<<16. VPMADDWD of that with den | -num<<16 of another
+// candidate is num*den' - den*num' in one step: above 0 when the first is better, 0 for a
+// tie. The comparison is strict, so a tie within a lane keeps the earlier position; between
+// lanes the lowest index wins a tie.
+//
+// Load before an immediate shift: VPSRAD $31, (DX), Y1 assembles, but only to an AVX-512
+// encoding.
+
+// Tables of the two search kernels, addressed from R10.
+// 0x00: eight zeros, eight times 0x3000<<16
+DATA pvqTab<>+0x00(SB)/8, $0
+DATA pvqTab<>+0x08(SB)/8, $0
+DATA pvqTab<>+0x10(SB)/8, $0
+DATA pvqTab<>+0x18(SB)/8, $0
+DATA pvqTab<>+0x20(SB)/8, $0x3000000030000000
+DATA pvqTab<>+0x28(SB)/8, $0x3000000030000000
+DATA pvqTab<>+0x30(SB)/8, $0x3000000030000000
+DATA pvqTab<>+0x38(SB)/8, $0x3000000030000000
+// 0x40: eight zeros, eight times -1
+DATA pvqTab<>+0x40(SB)/8, $0
+DATA pvqTab<>+0x48(SB)/8, $0
+DATA pvqTab<>+0x50(SB)/8, $0
+DATA pvqTab<>+0x58(SB)/8, $0
+DATA pvqTab<>+0x60(SB)/8, $-1
+DATA pvqTab<>+0x68(SB)/8, $-1
+DATA pvqTab<>+0x70(SB)/8, $-1
+DATA pvqTab<>+0x78(SB)/8, $-1
+// 0x80: VPSHUFB control that swaps the halves of each dword
+DATA pvqTab<>+0x80(SB)/8, $0x0504070601000302
+DATA pvqTab<>+0x88(SB)/8, $0x0D0C0F0E09080B0A
+DATA pvqTab<>+0x90(SB)/8, $0x0504070601000302
+DATA pvqTab<>+0x98(SB)/8, $0x0D0C0F0E09080B0A
+// 0xa0: 0 to 7
+DATA pvqTab<>+0xa0(SB)/8, $0x0000000100000000
+DATA pvqTab<>+0xa8(SB)/8, $0x0000000300000002
+DATA pvqTab<>+0xb0(SB)/8, $0x0000000500000004
+DATA pvqTab<>+0xb8(SB)/8, $0x0000000700000006
+// 0xc0: seven zeros, 2<<16, seven zeros (and one of padding)
+DATA pvqTab<>+0xc0(SB)/8, $0
+DATA pvqTab<>+0xc8(SB)/8, $0
+DATA pvqTab<>+0xd0(SB)/8, $0
+DATA pvqTab<>+0xd8(SB)/8, $0x0002000000000000
+DATA pvqTab<>+0xe0(SB)/8, $0
+DATA pvqTab<>+0xe8(SB)/8, $0
+DATA pvqTab<>+0xf0(SB)/8, $0
+DATA pvqTab<>+0xf8(SB)/8, $0
+GLOBL pvqTab<>(SB), RODATA|NOPTR, $0x100
+
+// func pvqScaleAVX2(x, sx, w *int32, n, shift int) (sum int32)
+TEXT ·pvqScaleAVX2(SB), NOSPLIT, $0-44
+    MOVQ x+0(FP), SI
+    MOVQ sx+8(FP), DI
+    MOVQ w+16(FP), DX
+    MOVQ n+24(FP), R12
+    MOVQ shift+32(FP), CX
+    LEAQ pvqTab<>(SB), R10
+    VMOVD CX, X7
+    MOVL $1, AX
+    SHLL CX, AX
+    SHRL $1, AX
+    VMOVD AX, X6
+    VPBROADCASTD X6, Y6           // rounding bias
+    LEAQ 7(R12), R8
+    ANDQ $~7, R8                  // n rounded up to 8
+    LEAQ (DX)(R8*4), R11          // y
+    MOVQ R8, R9
+    SUBQ R12, R9                  // padding
+    SUBQ $8, R8                   // offset of the last group
+    VPXOR X5, X5, X5              // sum
+    VPXOR X4, X4, X4
+    VMOVDQU -32(SI)(R12*4), Y0    // the last eight, loaded before anything is stored
+    VMOVDQU Y4, (DX)(R8*4)        // the padding of x
+    XORL BX, BX
+    TESTQ R8, R8
+    JZ   last
+scale:
+    VPADDD (SI)(BX*4), Y6, Y1
+    VPSRAD X7, Y1, Y1
+    VMOVDQU Y1, (DI)(BX*4)
+    VPABSD Y1, Y1
+    VMOVDQU Y1, (SI)(BX*4)
+    VMOVDQU Y1, (DX)(BX*4)
+    VMOVDQU Y4, (R11)(BX*4)
+    VPADDD Y1, Y5, Y5
+    ADDQ $8, BX
+    CMPQ BX, R8
+    JNE  scale
+last:
+    VMOVDQU (R10)(R9*4), Y1
+    VMOVDQU Y1, (R11)(R8*4)       // y of the last group, with 0x3000 in the padding
+    VPADDD Y6, Y0, Y0
+    VPSRAD X7, Y0, Y0
+    VMOVDQU Y0, -32(DI)(R12*4)
+    VPABSD Y0, Y0
+    VMOVDQU Y0, -32(SI)(R12*4)
+    VMOVDQU Y0, -32(DX)(R12*4)
+    NEGQ R9
+    VPAND 0x60(R10)(R9*4), Y0, Y0 // drops what the sum has already
+    VPADDD Y0, Y5, Y5
+    VEXTRACTI128 $1, Y5, X0
+    VPADDD X0, X5, X5
+    VPSHUFD $0x4E, X5, X0
+    VPADDD X0, X5, X5
+    VPSHUFD $0xB1, X5, X0
+    VPADDD X0, X5, X5
+    VMOVD X5, AX
+    VZEROUPPER
+    MOVL AX, sum+40(FP)
+    RET
+
+// func pvqPulsesAVX2(w, sx *int32, n, k, rcp int) (yy int32)
+TEXT ·pvqPulsesAVX2(SB), NOSPLIT, $32-44
+    MOVQ w+0(FP), SI
+    MOVQ n+16(FP), CX
+    MOVQ k+24(FP), R12            // pulses left
+    MOVQ R12, R13
+    MOVQ rcp+32(FP), AX
+    LEAQ pvqTab<>(SB), R10
+    LEAQ 7(CX), R8
+    ANDQ $~7, R8                  // n rounded up to 8
+    LEAQ (SI)(R8*4), DI           // y << 16
+    VPXOR X15, X15, X15           // xy
+    VPXOR X14, X14, X14           // yy << 16
+    TESTQ AX, AX
+    JZ   place
+
+    VMOVD AX, X0
+    VPBROADCASTD X0, Y0
+    VPXOR X1, X1, X1              // pulses
+    VPXOR X2, X2, X2              // yy
+    XORL BX, BX
+project:
+    VMOVDQU (SI)(BX*4), Y3
+    VPMADDWD Y0, Y3, Y4
+    VPSRLD $15, Y4, Y4
+    VPADDD Y4, Y1, Y1
+    VPMADDWD Y4, Y4, Y5
+    VPADDD Y5, Y2, Y2
+    VPMADDWD Y4, Y3, Y5
+    VPADDD Y5, Y15, Y15
+    VPSLLD $17, Y4, Y4
+    VPADDD (DI)(BX*4), Y4, Y4
+    VMOVDQU Y4, (DI)(BX*4)
+    ADDQ $8, BX
+    CMPQ BX, R8
+    JNE  project
+    VPHADDD Y2, Y1, Y1
+    VPHADDD Y15, Y15, Y15
+    VPHADDD Y15, Y1, Y1           // pulses, yy, xy, xy in each half
+    VEXTRACTI128 $1, Y1, X2
+    VPADDD X2, X1, X1
+    VMOVD X1, AX
+    SUBQ AX, R12
+    VPSHUFD $0xAA, X1, X15
+    VPBROADCASTD X15, Y15
+    VPSHUFD $0x55, X1, X14
+    VPSLLD $16, X14, X14
+    VPBROADCASTD X14, Y14
+    LEAQ 3(CX), BX
+    CMPQ R12, BX
+    JGT  excess
+
+place:
+    SUBQ R12, R13                 // pulses placed
+    TESTQ R12, R12
+    JLE  signs
+    VMOVDQU 0x80(R10), Y13
+    MOVL $0xFFFF0001, AX
+    VMOVD AX, X12
+    VPBROADCASTD X12, Y12         // signs +1 for the low half, -1 for the high one
+    MOVL $0x00010000, AX
+    VMOVD AX, X11
+    VPBROADCASTD X11, Y11         // 1 << 16
+    VPSRLD $13, Y11, Y9           // 8
+    VPXOR X8, X8, X8
+
+pulse:
+    INCL R13
+    BSRL R13, AX
+    INCL AX
+    VMOVD AX, X10                 // rshift
+    VPADDD Y11, Y14, Y14
+    VPADDD (SI), Y15, Y0
+    VPSRAD X10, Y0, Y0
+    VPMADDWD Y0, Y0, Y0
+    VPSRLD $15, Y0, Y0            // num
+    VPADDD (DI), Y14, Y1
+    VPOR Y1, Y0, Y0               // num | den<<16
+    VPSHUFB Y13, Y0, Y1
+    VPSIGNW Y12, Y1, Y1           // den | -num<<16
+    CMPQ R8, $8
+    JNE  groups
+
+pairs:
+    // Lane i of a product is num_i*den_j - den_i*num_j for another lane j: below 0 when j
+    // is the better one.
+    VPSHUFD $0x39, Y1, Y2
+    VPSHUFD $0x4E, Y1, Y3
+    VPSHUFD $0x93, Y1, Y4
+    VPERMQ $0x4E, Y1, Y5
+    VPMADDWD Y2, Y0, Y2
+    VPMADDWD Y3, Y0, Y3
+    VPMADDWD Y4, Y0, Y4
+    VPSHUFD $0x39, Y5, Y6
+    VPSHUFD $0x4E, Y5, Y7
+    VPSHUFD $0x93, Y5, Y1
+    VPMADDWD Y5, Y0, Y5
+    VPMADDWD Y6, Y0, Y6
+    VPMADDWD Y7, Y0, Y7
+    VPMADDWD Y1, Y0, Y1
+    VPOR Y2, Y3, Y2
+    VPOR Y4, Y5, Y4
+    VPOR Y6, Y7, Y6
+    VPOR Y2, Y4, Y2
+    VPOR Y6, Y1, Y6
+    VPOR Y2, Y6, Y2
+    VMOVMSKPS Y2, AX
+    XORL $0xFF, AX                // the lanes that no other beats
+    CMPQ R8, $8
+    JNE  index
+    BSFL AX, AX
+
+update:
+    VPBROADCASTD (SI)(AX*4), Y2
+    VPBROADCASTD (DI)(AX*4), Y3
+    VPADDD Y2, Y15, Y15
+    VPADDD Y3, Y14, Y14
+    // y += 2 there, as a store of the whole group: the next pulse loads it again, and a
+    // load of 32 bytes would have to wait for a store of 4.
+    MOVL AX, BX
+    ANDL $7, BX
+    SUBL BX, AX
+    NEGQ BX
+    VMOVDQU 0xdc(R10)(BX*4), Y2
+    VPADDD (DI)(AX*4), Y2, Y2
+    VMOVDQU Y2, (DI)(AX*4)
+    DECL R12
+    JNZ  pulse
+
+signs:
+    VPEXTRW $1, X14, AX
+    MOVL AX, yy+40(FP)
+    MOVQ sx+8(FP), DX
+    VMOVDQU -32(DX)(CX*4), Y0     // the last eight, loaded before anything is stored
+    SUBQ $8, R8
+    XORL BX, BX
+    TESTQ R8, R8
+    JZ   signlast
+sign:
+    VMOVDQU (DX)(BX*4), Y1
+    VPSRAD $31, Y1, Y1
+    VMOVDQU (DI)(BX*4), Y2
+    VPSRLD $17, Y2, Y2
+    VPXOR Y1, Y2, Y2
+    VPSUBD Y1, Y2, Y2
+    VMOVDQU Y2, (DX)(BX*4)
+    ADDQ $8, BX
+    CMPQ BX, R8
+    JNE  sign
+signlast:
+    VPSRAD $31, Y0, Y0
+    VMOVDQU -32(DI)(CX*4), Y2
+    VPSRLD $17, Y2, Y2
+    VPXOR Y0, Y2, Y2
+    VPSUBD Y0, Y2, Y2
+    VMOVDQU Y2, -32(DX)(CX*4)
+    VZEROUPPER
+    RET
+
+groups:
+    // The best of each lane so far: den | -num<<16 in Y1, its index in Y4.
+    VMOVDQU 0xa0(R10), Y4
+    VPADDD Y9, Y4, Y5
+    MOVL $8, BX
+group:
+    VPADDD (SI)(BX*4), Y15, Y2
+    VPSRAD X10, Y2, Y2
+    VPMADDWD Y2, Y2, Y2
+    VPSRLD $15, Y2, Y2
+    VPADDD (DI)(BX*4), Y14, Y3
+    VPOR Y3, Y2, Y2
+    VPSHUFB Y13, Y2, Y3
+    VPSIGNW Y12, Y3, Y3
+    VPMADDWD Y1, Y2, Y2           // num*bestden - den*bestnum
+    VPCMPGTD Y8, Y2, Y2
+    VPBLENDVB Y2, Y3, Y1, Y1
+    VPBLENDVB Y2, Y5, Y4, Y4
+    VPADDD Y9, Y5, Y5
+    ADDQ $8, BX
+    CMPQ BX, R8
+    JNE  group
+    VPSIGNW Y12, Y1, Y0
+    VPSHUFB Y13, Y0, Y0           // num | den<<16
+    VMOVDQU Y4, index-32(SP)
+    JMP  pairs
+
+index:
+    // Of the lanes left, the one with the lowest index. More than one is a tie.
+    BSFL AX, BX
+    MOVL index-32(SP)(BX*4), DX
+tie:
+    LEAL -1(AX), R9
+    ANDL R9, AX
+    JZ   found
+    BSFL AX, BX
+    MOVL index-32(SP)(BX*4), R11
+    CMPL R11, DX
+    CMOVLLT R11, DX
+    JMP  tie
+found:
+    MOVL DX, AX
+    JMP  update
+
+excess:
+    // More than n+3 pulses left: all of them go to position 0.
+    VPEXTRW $1, X14, AX
+    MOVL (DI), DX
+    SHRL $16, DX
+    ADDL R12, DX
+    IMULL R12, DX
+    ADDL DX, AX
+    SHLL $16, AX
+    VMOVD AX, X14
+    SHLL $17, R12
+    ADDL R12, (DI)
+    JMP  signs

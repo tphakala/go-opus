@@ -21,9 +21,8 @@ package celt
 //
 // It stays out of line on purpose. On its own, the compiler turns the update of the
 // best element into conditional moves on amd64 and arm64; inside opPvqSearch it leaves
-// a branch, which real bands make hard to predict. The call is worth 6 to 11% of an
-// encode there. The compiler has no such move for 32-bit ARM, where Linux builds run the
-// whole search in opPvqSearchARMv6 instead.
+// a branch, which real bands make hard to predict. The compiler has no such move
+// for 32-bit ARM. opPvqSearch lists the kernels that run most searches instead.
 //
 //go:noinline
 func pvqArgmaxGo(X, y []int32, xy int32, yy int16, rshift int) int {

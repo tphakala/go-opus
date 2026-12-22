@@ -17,3 +17,29 @@ func tfHaar1L1Kernel(x []int32, stride int, k int32) (l1 int32) { return tfHaar1
 //
 //go:noescape
 func tfHaar1L1NEON(x []int32, stride int, k int32) (l1 int32)
+
+// pvqScaleKernel is pvqScaleNEON.
+func pvqScaleKernel(x, sx, w *int32, n, shift int) (sum int32) {
+	return pvqScaleNEON(x, sx, w, n, shift)
+}
+
+// pvqPulsesKernel is pvqPulsesNEON.
+func pvqPulsesKernel(w, sx *int32, n, k, rcp int) (yy int32) {
+	return pvqPulsesNEON(w, sx, n, k, rcp)
+}
+
+// pvqScaleNEON replaces the n values of x by |PSHR32(x, shift)|, writes the same values
+// with their signs to sx and returns their wrapping sum. It fills w for pvqPulsesNEON. n is
+// 8 to 32760 and shift 0 to 30; x and sx hold n values and w 2*((n+7)&^7), and none overlaps
+// another. No scaled value may exceed 32767 in magnitude.
+//
+//go:noescape
+func pvqScaleNEON(x, sx, w *int32, n, shift int) (sum int32)
+
+// pvqPulsesNEON is op_pvq_search_c from the pre-search on. It places k pulses, 1 to 128, on
+// the band that pvqScaleNEON left in w, with the projection when rcp is not 0, writes the
+// pulse vector to sx, whose signs it takes, and returns yy. It overwrites w. The band norm
+// must be below 2.8, as for opPvqSearchARMv6.
+//
+//go:noescape
+func pvqPulsesNEON(w, sx *int32, n, k, rcp int) (yy int32)
