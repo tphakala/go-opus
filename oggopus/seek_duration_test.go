@@ -11,10 +11,10 @@ import (
 
 // TestLengthUnreadablePacketDuration pins which packets Length has to measure. A
 // packet whose duration cannot be read makes Length and the seeks return
-// ErrSeekUnsupported when it lies on the first audio page, or, in a stream that
-// Read does not end-trim, among the packets Length counts. Anywhere else Length
-// does not read it and succeeds. Sequential decoding still works up to the packet
-// either way.
+// ErrSeekUnsupported when it lies on the first audio page, or, when Length is
+// counted instead of taken from an end trim, among the packets it counts. Anywhere
+// else Length does not read it and succeeds. Sequential decoding still works up to
+// the packet either way.
 func TestLengthUnreadablePacketDuration(t *testing.T) {
 	const pkt = 960 // samples of one 20 ms packet
 	good := []byte{0xFC, 0xFF, 0xFE}
