@@ -12,9 +12,10 @@ import (
 
 // The tests in this file run an encoder function with hasEncoderKernels set and cleared
 // and compare what the two leave behind. The Go forms are pinned to libopus by the refc
-// tests on amd64 and arm64. The transient passes and the MDCT fold are not here:
-// TestTransientPassesMatchRef and TestMDCTMatchesFrozenRef run their kernels on this target.
-// They change a package variable, so they must not run in parallel with other tests.
+// tests on amd64 and arm64. The transient passes, the MDCT fold and the tf kernels are not
+// here: TestTransientPassesMatchRef, TestMDCTMatchesFrozenRef and TestTfL1MatchesRef run
+// their kernels on this target. The tests here change a package variable, so they must not
+// run in parallel with other tests.
 //
 // The fuzz targets at the end compare the same way and run in the test-armv6 CI job. They
 // build only operands within the contracts of the kernels (band_kernels_arm.go,
@@ -240,42 +241,6 @@ func TestCeltFir5KernelMatchesGo(t *testing.T) {
 	}
 }
 
-// checkTfL1 runs tfCopyL1 over src, and tfHaar1L1 at the strides 1 to 8, all that the
-// encoder uses, as far as src holds whole combs.
-func checkTfL1(t *testing.T, src []int32) {
-	t.Helper()
-	type result struct {
-		l1 int32
-		x  []int32
-	}
-	n := len(src)
-	got, want := onAndOff(t, func() result {
-		dst := sentinelBuf(n + 1)
-		return result{tfCopyL1(dst[:n], src), dst}
-	})
-	if got.l1 != want.l1 || !slices.Equal(got.x, want.x) {
-		t.Fatalf("copy of %d: kernel %v, Go %v", n, got, want)
-	}
-	for k := 0; k < 4 && n&(2<<k-1) == 0; k++ {
-		got, want := onAndOff(t, func() result {
-			x := append(slices.Clone(src), simdSentinel)
-			return result{tfHaar1L1(x[:n], k), x}
-		})
-		if got.l1 != want.l1 || !slices.Equal(got.x, want.x) {
-			t.Fatalf("haar1 of %d, stride %d: kernel %v, Go %v", n, 1<<k, got, want)
-		}
-	}
-}
-
-func TestTfL1KernelsMatchGo(t *testing.T) {
-	r := rand.New(rand.NewSource(0x36))
-	edges := []int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -1024, 1023, -1023}
-	for n := 1; n <= 176; n++ {
-		checkTfL1(t, fillRandI32(r, n))
-		checkTfL1(t, edgeFill(edges, n))
-	}
-}
-
 // TestHalfwordAlignedKernels runs the encoder kernels that load a []int16 by words at both
 // halfword offsets of one buffer, so that one of the two is not word aligned wherever the
 // buffer lies: the compiler aligns a []int16 on the stack to 2 bytes only. A multi-word load
@@ -363,15 +328,6 @@ func TestEncoderKernelsGuardPages(t *testing.T) {
 	}
 }
 
-// fuzzI32 reads up to limit int32 values from data, shifted right by shift%31.
-func fuzzI32(data []byte, limit int, shift uint8) []int32 {
-	x := make([]int32, min(len(data)/4, limit))
-	for i := range x {
-		x[i] = int32(binary.LittleEndian.Uint32(data[4*i:])) >> (shift % 31)
-	}
-	return x
-}
-
 // limitNorm scales x down to a norm of limit (1.0 is 1<<normShift) if it is above it.
 func limitNorm(x []int32, limit float64) {
 	var energy float64
@@ -394,16 +350,6 @@ func maxPulses(n int) int {
 		}
 	}
 	return 0
-}
-
-// fuzzBand returns a band of n values with the coefficients of a decaying tone, as a seed.
-func fuzzBand(n int) []byte {
-	b := make([]byte, 4*n)
-	for i := range n {
-		v := int32(1<<normShift) / int32(i+2) * int32(1-i%2*2)
-		binary.LittleEndian.PutUint32(b[4*i:], uint32(v))
-	}
-	return b
 }
 
 func FuzzPvqSearchKernel(f *testing.F) {
@@ -501,15 +447,5 @@ func FuzzCeltFir5Kernel(f *testing.F) {
 			return
 		}
 		checkCeltFir5(t, v[5:], v[:5])
-	})
-}
-
-func FuzzTfL1Kernels(f *testing.F) {
-	f.Add(fuzzBand(16), uint8(0))
-	f.Add(fuzzBand(176), uint8(4))
-	f.Fuzz(func(t *testing.T, data []byte, shift uint8) {
-		if x := fuzzI32(data, 176, shift); len(x) > 0 {
-			checkTfL1(t, x)
-		}
 	})
 }

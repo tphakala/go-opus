@@ -5,14 +5,18 @@
 // itself so bands.go stays a close mirror of bands.c.
 //
 // celt_exp2_db / celt_exp2_db_frac live in celt/mathops.h (the non-QEXT
-// FIXED_POINT macro forms); celt_inner_prod_norm_shift lives in celt/vq.c;
-// FRAC_MUL16 in celt/mathops.h; DIV32_16 in celt/fixed_generic.h; eMeans in
+// FIXED_POINT macro forms); celt_inner_prod_norm_shift lives in celt/vq.c (its
+// scalar form is in norm_ref.go); FRAC_MUL16 in celt/mathops.h; DIV32_16 in celt/fixed_generic.h; eMeans in
 // celt/quant_bands.c. They are transliterated here because the port only needs
 // them for bands.go and the frozen fixedmath package does not expose them yet.
 
 package celt
 
-import "github.com/tphakala/go-opus/internal/fixedmath"
+import (
+	"github.com/tphakala/simd/i32"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
+)
 
 // Constants from celt/arch.h and celt/rate.h.
 const (
@@ -98,23 +102,16 @@ func celtExp2Db(x int32) int32 {
 // a 64-bit accumulation of x[i]*y[i] over the celt_norm samples, right-shifted by
 // 2*(NORM_SHIFT-14) and returned as opus_val32.
 //
-// x and y are re-sliced to length first so the loop below walks them by range
-// instead of an independently bounds-checked index; that gives BCE the two
-// one-time slice-header checks instead of two per iteration.
+// The sum is i32.DotProduct, which wraps in int64 as the C loop does; the scalar form is
+// celtInnerProdNormShiftGeneric (norm_ref.go). DotProduct takes the shorter of its two
+// operands, so both are re-sliced to length first: a short one then panics, or is read
+// into its spare capacity, instead of shortening the sum.
 func celtInnerProdNormShift(x, y []int32, length int) int32 {
-	// The pre-BCE loop was a silent no-op for length <= 0 (as is the C, whose
-	// for loop never runs); the re-slices below would panic instead. No current
-	// caller passes a non-positive length, but the guard keeps the degenerate
-	// domain identical to the original, matching the guards on expRotation1 and
-	// haar1 from the same restructuring.
+	// The C loop never runs for length <= 0, where the re-slices below would panic. No
+	// current caller passes a non-positive length, but the guard keeps the degenerate
+	// domain identical to the C, matching the guards on expRotation1 and haar1.
 	if length <= 0 {
 		return 0
 	}
-	x = x[:length]
-	y = y[:length]
-	var sum int64
-	for i := range x {
-		sum += int64(x[i]) * int64(y[i])
-	}
-	return int32(sum >> (2 * (normShift - 14)))
+	return int32(i32.DotProduct(x[:length], y[:length]) >> (2 * (normShift - 14)))
 }

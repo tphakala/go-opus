@@ -9,12 +9,12 @@ import (
 
 // Forced-fallback guard for the simd Go path (#38).
 //
-// The pitch and shifted sum (i16) and haar1/band-gain/comb/FFT downshift (i32)
-// kernels are backed by github.com/tphakala/simd, which selects NEON/SSE2/AVX2
+// The pitch and shifted sum (i16) and haar1/band-gain/comb/FFT downshift/norm inner
+// product (i32) kernels are backed by github.com/tphakala/simd, which selects NEON/SSE2/AVX2
 // assembly at compile time on arm64/amd64, ARMv6 assembly for some of them on
 // linux/arm from GOARM=6, and a pure-Go fallback (dotGo/xcorrGo, scaleQ31Go, ...)
 // everywhere else. go-opus's own differential suites (pitch_simd_test.go,
-// haar1_simd_test.go, bandgain_simd_test.go, comb_simd_test.go, and
+// haar1_simd_test.go, bandgain_simd_test.go, comb_simd_test.go, norm_simd_test.go, and
 // TestFFTDownshiftMatchesRef in fft_oracle_test.go) run on the amd64/arm64 CI hosts,
 // so they normally exercise the assembly, never that Go fallback.
 // On riscv64/ppc64le/s390x/loong64/wasm the fallback's bit-exactness would then rest
@@ -26,9 +26,9 @@ import (
 // With no feature bits set, every kernel dispatch falls to its default arm, the
 // exact same Go functions the exotic arches run, so the existing differential
 // tests now cover the fallback on a native host. The in-tree spreading histogram,
-// ARMv6 encoder, FFT stage and MDCT rotation kernels read the same simd flags
-// (spreading_hist_{amd64,arm64}.go, band_kernels_arm.go, fft_kernels_{amd64,arm64,arm}.go,
-// mdct_kernels_{amd64,arm64,arm}.go), so the forced leg runs their Go forms too.
+// encoder, FFT stage and MDCT rotation kernels read the same simd flags
+// (spreading_hist_{amd64,arm64}.go, encoder_kernels_{amd64,arm64}.go, band_kernels_arm.go,
+// fft_kernels_{amd64,arm64,arm}.go, mdct_kernels_{amd64,arm64,arm}.go), so the forced leg runs their Go forms too.
 //
 // This guard exists so that leg cannot silently pass without actually forcing
 // the fallback: a green run only proves coverage if the feature flags really are

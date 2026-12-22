@@ -30,8 +30,9 @@ import (
 //     NOT move), so the counter is proven to track the branch, not merely the call.
 //     This is the case issue #72 was filed for and it is fully closed here.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
-//     kernels' counters must move once per call when simd reports the ARMv6 kernels
-//     (most of them also turn down the shapes they do not take), and the spreading
+//     kernels' counters must move once per call when simd reports the ARMv6 kernels, and
+//     the counter of tfHaar1L1 also when it reports AVX2 or NEON (most of these kernels
+//     also turn down the shapes they do not take), and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
 //     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
@@ -368,13 +369,13 @@ func TestMDCTRotationDispatchObserved(t *testing.T) {
 	}
 }
 
-// TestEncoderKernelDispatchObserved checks that each ARMv6 encoder kernel runs once per call
-// where simd reports the ARMv6 kernels, never elsewhere or with SIMD_DISABLE=all, and not
-// for a shape its dispatcher has to keep from it. These are left out: the Go path panics on
+// TestEncoderKernelDispatchObserved checks that each encoder kernel runs once per call where
+// simd reports a CPU that has it, and never elsewhere, with SIMD_DISABLE=all, or for a shape
+// its dispatcher has to keep from it. These are left out: the Go path panics on
 // icwrs with n = 1, on computeBandEnergies with an end above nbEBands and on the fold with
 // an overlap up to N2 that is not a multiple of 4, it does not return from expRotation with
 // a stride of 0, and no FFT table has an odd N2 for the fold. The expected counts come from
-// simd's CPU flag; TestSIMDFallbackForced checks that SIMD_DISABLE=all clears that flag.
+// simd's CPU flags; TestSIMDFallbackForced checks that SIMD_DISABLE=all clears them.
 func TestEncoderKernelDispatchObserved(t *testing.T) {
 	const N = 16
 	m := &mode48000_960
@@ -449,12 +450,36 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			if cpu.ARM.ARMv6 {
+			if cpu.ARM.ARMv6 || (encoderKernel(k) == kernelTfHaar1L1 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
 			if got := encoderKernelDispatches[k].Load() - before[k]; got != want {
 				t.Errorf("%s: kernel %d ran %d times, want %d (cpu.Info() = %q)", c.name, k, got, want, cpu.Info())
 			}
+		}
+	}
+}
+
+// TestEncoderKernel64DispatchObserved checks the shapes where the gate of the AVX2 and NEON
+// kernels of tfHaar1L1 differs from the ARMv6 one: whole groups of eight, at strides up to 8.
+func TestEncoderKernel64DispatchObserved(t *testing.T) {
+	if cpu.ARM.ARMv6 {
+		t.Skip("the ARMv6 kernel takes every whole comb")
+	}
+	for _, c := range []struct {
+		n, k int
+		want uint64
+	}{
+		{8, 0, 1}, {8, 1, 1}, {8, 2, 1}, {12, 0, 0}, {32, 4, 0},
+	} {
+		want := c.want
+		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {
+			want = 0
+		}
+		before := encoderKernelDispatches[kernelTfHaar1L1].Load()
+		tfHaar1L1(make([]int32, c.n), c.k)
+		if got := encoderKernelDispatches[kernelTfHaar1L1].Load() - before; got != want {
+			t.Errorf("N=%d at stride %d: the kernel ran %d times, want %d (cpu.Info() = %q)", c.n, 1<<c.k, got, want, cpu.Info())
 		}
 	}
 }

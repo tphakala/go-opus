@@ -14,7 +14,7 @@ import (
 // Like pitch_ref.go this file carries no build tag on purpose: it compiles into
 // every build so TestHaar1SIMDMatchesScalar, TestHaar1SIMDExtremes and FuzzHaar1
 // always have the reference to diff the library-backed haar1 against, sample for
-// sample.
+// sample. TestTfL1MatchesRef and FuzzTfL1Kernels diff the kernels of tfHaar1L1 against it.
 //
 // Each output element is an independent MULT32_32_Q31 (a truncating 32x32 -> Q31
 // multiply that wraps in int32) followed by a wrapping ADD32 / SUB32. There is

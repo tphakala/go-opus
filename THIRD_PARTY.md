@@ -29,7 +29,8 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   detection and the DTX frame energy (compute_frame_energy) through
   i16.DotProductShifted, the FFT downshift (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place Q31
   scale of the haar1 transform through
-  i32.ScaleQ31, the band-gain requant on both paths (normaliseBands /
+  i32.ScaleQ31, the inner product of the normalised bands (celt_inner_prod_norm_shift)
+  through i32.DotProduct, the band-gain requant on both paths (normaliseBands /
   denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst) through
   i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
   i16.MaxAbs and i32.MaxAbs, mirroring the go-flac scalar-reference-plus-SIMD
@@ -39,13 +40,14 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   CPU-feature detection. Each
   kernel keeps a scalar reference (internal/celt/pitch_ref.go for pitch,
   internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32 kernels,
+  internal/celt/norm_ref.go for the norm inner product,
   internal/celt/comb_ref.go for the comb filter, internal/celt/maxabs_ref.go for
   the peak scans, internal/opusenc/dtx_ref.go for the frame energy, and the frozen
   fftDownshiftRef in internal/celt/fft_oracle_test.go for the downshift) that the
   library
   results are asserted bit-exact against
   (internal/celt/pitch_simd_test.go, internal/celt/haar1_simd_test.go,
-  internal/celt/bandgain_simd_test.go,
+  internal/celt/bandgain_simd_test.go, internal/celt/norm_simd_test.go,
   internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go,
   internal/celt/fft_oracle_test.go, internal/opusenc/dtx_test.go).
 - The FFT stage kernels in internal/celt (fft_kernels_amd64.s, fft_kernels_arm64.s,
