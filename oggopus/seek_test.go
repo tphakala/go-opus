@@ -916,8 +916,8 @@ func TestSeekLandingMatchesLinearScan(t *testing.T) {
 
 // FuzzDecoderSeek feeds arbitrary bytes and a target through NewDecoder, Length,
 // SeekToSample, SeekToSampleExact (after a Reset) and a bounded drain. It must not
-// panic or hang, and when SeekToSample succeeds on a stream whose last page has the
-// end-of-stream flag the drain must not exceed what Length says remains. When
+// panic or hang, and when SeekToSample succeeds on a stream whose Length comes from
+// an end trim the drain must not exceed what Length says remains. When
 // SeekToSampleExact succeeds on a target below Length, the bytes Read yields after
 // it must equal sequential decoding from the position it returned. Each input
 // runs a second time with its page checksums recomputed (resignPages), so a
@@ -1056,8 +1056,8 @@ func fuzzSeek(data []byte, target int64) {
 			drained += int64(n)
 			if err != nil {
 				// The bound holds where the seek trims to Length: SeekToSample on a
-				// stream whose last page has the end-of-stream flag. Without the flag
-				// the seek sets no limit, and a stream whose granule positions claim
+				// stream whose Length comes from an end trim (idx.trimmed). When Length
+				// is counted the seek sets no limit, and a stream whose granule positions claim
 				// less audio than it holds yields more than Length says after a
 				// landing: the second row of TestSeekNearGranuleLimitDoesNotOverflow
 				// pins that count.
