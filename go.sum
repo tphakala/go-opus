@@ -1,7 +1,7 @@
 github.com/quasilyte/go-ruleguard/dsl v0.3.23 h1:lxjt5B6ZCiBeeNO8/oQsegE6fLeCzuMRoVWSkXC4uvY=
 github.com/quasilyte/go-ruleguard/dsl v0.3.23/go.mod h1:KeCP03KrjuSO0H1kTuZQCWlQPulDV6YMIXmpQss17rU=
-github.com/tphakala/simd v1.19.0 h1:6egN8VtW1EWtIM+kmr0OyL3Awh5/RnVmjasq4/18vIw=
-github.com/tphakala/simd v1.19.0/go.mod h1:rqvJBAujzIRVoFc3p7TVE8EBC5HKs4kyCkIBeRxc/90=
+github.com/tphakala/simd v1.19.1 h1:Pv5vj+v1cPXxFdLPklRuEv1eJ5i0QLDL7cAOtfy8E/g=
+github.com/tphakala/simd v1.19.1/go.mod h1:rqvJBAujzIRVoFc3p7TVE8EBC5HKs4kyCkIBeRxc/90=
 golang.org/x/arch v0.34.0 h1:xrsiAyvqRB0j/NlH5WE9dpMqT8QknaLWhIXLWYCSHa8=
 golang.org/x/arch v0.34.0/go.mod h1:yelN722/RE0EdL5KBgAqvVqP++p/dn8sL4UaLD8n8As=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
