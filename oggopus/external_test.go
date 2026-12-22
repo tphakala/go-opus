@@ -232,3 +232,32 @@ func TestListValidators(t *testing.T) {
 		}
 	}
 }
+
+// TestExternalEmptyEndPage checks a stream that ends with a page without segments
+// (a nil page, RFC 3533 section 4) against ffmpeg and opusdec: both yield as many
+// samples as Read and Length report.
+func TestExternalEmptyEndPage(t *testing.T) {
+	stream := repage(t, seekFixture(t, 1, 20, 48000, 64000), &repageOpts{maxSegs: 3, noEOS: true, eosEmpty: true})
+	want := len(streamingDecode(t, stream))
+	if n, err := seekDecoder(t, stream).Length(); err != nil || n != int64(want/2) {
+		t.Fatalf("Length = %d, %v; want %d", n, err, want/2)
+	}
+	in := filepath.Join(t.TempDir(), "in.opus")
+	if err := os.WriteFile(in, stream, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"ffmpeg", "-v", "error", "-i", in, "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1"},
+		{"opusdec", "--quiet", in, "-"},
+	} {
+		bin, err := exec.LookPath(args[0])
+		if err != nil {
+			t.Logf("%s not available", args[0])
+			continue
+		}
+		out, err := exec.Command(bin, args[1:]...).Output()
+		if err != nil || len(out) != want {
+			t.Errorf("%s yields %d bytes, %v; want %d", args[0], len(out), err, want)
+		}
+	}
+}

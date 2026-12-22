@@ -94,13 +94,6 @@ func TestReadPageRejectsCorruption(t *testing.T) {
 			t.Fatalf("message = %q, want %q", got, want)
 		}
 	})
-	t.Run("empty segment table", func(t *testing.T) {
-		b := bytes.Clone(good)
-		b[26] = 0
-		if err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page)); !errors.Is(err, errEmptySegTable) {
-			t.Fatalf("got %v, want errEmptySegTable", err)
-		}
-	})
 	t.Run("truncated header", func(t *testing.T) {
 		if err := readPage(bufio.NewReader(bytes.NewReader(good[:10])), new(page)); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("got %v, want io.ErrUnexpectedEOF", err)
@@ -197,6 +190,16 @@ func TestParsePage(t *testing.T) {
 		t.Fatalf("readPage disagrees with parsePage: %+v, %v", ref, err)
 	}
 
+	// A page without segments is a page (RFC 3533 section 4 calls it a nil page).
+	empty := emptyPage(flagEOS, 77, 5, 9)
+	pg, n, err = parsePage(append(bytes.Clone(empty), 0xAA, 0xBB))
+	if err != nil || n != pageHeaderFixedLen || pg.flags != flagEOS || pg.granule != 77 || len(pg.segTable)+len(pg.body) != 0 {
+		t.Fatalf("parsePage(empty page) = %+v, %d, %v", pg, n, err)
+	}
+	if err := readPage(bufio.NewReader(bytes.NewReader(empty)), ref); err != nil || ref.granule != 77 || ref.sequence != 9 || len(ref.segTable)+len(ref.body) != 0 {
+		t.Fatalf("readPage(empty page) = %+v, %v", ref, err)
+	}
+
 	mutate := func(f func(b []byte)) []byte {
 		b := bytes.Clone(good)
 		f(b)
@@ -213,7 +216,6 @@ func TestParsePage(t *testing.T) {
 		{"short body", good[:len(good)-1], errShortPage},
 		{"bad capture", mutate(func(b []byte) { b[0] = 'X' }), errBadCapture},
 		{"bad version", mutate(func(b []byte) { b[4] = 1 }), errBadPageVersion},
-		{"empty segment table", mutate(func(b []byte) { b[26] = 0 }), errEmptySegTable},
 		{"bad crc", mutate(func(b []byte) { b[crcFieldOffset] ^= 0xff }), errBadPageCRC},
 	}
 	for _, tt := range tests {

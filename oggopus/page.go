@@ -103,13 +103,12 @@ func writePage(w io.Writer, flags headerType, granule int64, serial, sequence ui
 // It is unwrapped by the reader to distinguish resync-worthy framing errors.
 var errBadCapture = errors.New("oggopus: missing OggS capture pattern")
 
-// errBadPageVersion, errEmptySegTable and errBadPageCRC report the other ways a
-// page can be invalid. parsePage returns them unwrapped, so a seek scan that
-// tries a false capture pattern inside packet data allocates nothing; readPage
-// wraps the version and CRC errors with the values it found.
+// errBadPageVersion and errBadPageCRC report the other ways a page can be
+// invalid. parsePage returns them unwrapped, so a seek scan that tries a false
+// capture pattern inside packet data allocates nothing; readPage wraps them with
+// the values it found.
 var (
 	errBadPageVersion = errors.New("oggopus: unsupported page version")
-	errEmptySegTable  = errors.New("oggopus: page has empty segment table")
 	errBadPageCRC     = errors.New("oggopus: page CRC mismatch")
 )
 
@@ -117,7 +116,8 @@ var (
 // when r is exhausted at a clean page boundary (no bytes buffered for a new page);
 // a truncated page in progress returns io.ErrUnexpectedEOF. The CRC is verified
 // with pageCRC, the same check parsePage applies to an in-memory page. It accepts
-// exactly the pages parsePage accepts.
+// exactly the pages parsePage accepts, among them a page without segments, which
+// RFC 3533 section 4 calls a nil page.
 //
 // The page is read into pg.raw, which is reused from call to call, so pg.segTable
 // and pg.body alias it and stay valid only until the next readPage into the same
@@ -147,11 +147,7 @@ func readPage(r *bufio.Reader, pg *page) error {
 		return fmt.Errorf("%w %d", errBadPageVersion, buf[4])
 	}
 
-	segCount := int(buf[26])
-	if segCount == 0 {
-		return errEmptySegTable
-	}
-	hdrLen := pageHeaderFixedLen + segCount
+	hdrLen := pageHeaderFixedLen + int(buf[26])
 	buf = buf[:hdrLen]
 	if _, err := io.ReadFull(r, buf[pageHeaderFixedLen:]); err != nil {
 		return unexpectedEOF(err)
@@ -216,11 +212,7 @@ func parsePage(b []byte) (page, int, error) {
 	if b[4] != pageVersion {
 		return page{}, 0, errBadPageVersion
 	}
-	segCount := int(b[26])
-	if segCount == 0 {
-		return page{}, 0, errEmptySegTable
-	}
-	hdrLen := pageHeaderFixedLen + segCount
+	hdrLen := pageHeaderFixedLen + int(b[26])
 	if len(b) < hdrLen {
 		return page{}, 0, errShortPage
 	}
@@ -248,22 +240,26 @@ func parsePage(b []byte) (page, int, error) {
 	}, total, nil
 }
 
-// completesPacket reports whether any packet ends on the page, that is, whether
-// some lacing value is below 255. Only such a page carries a meaningful granule
-// position (RFC 7845 section 4).
+// completesPacket reports whether any packet ends on the page. Only such a page
+// carries a meaningful granule position (RFC 7845 section 4). An empty packet does
+// not count: it is malformed (RFC 7845 section 3) and the reader drops it. A
+// lacing value of 0 that closes a packet of a multiple of 255 bytes does. The page
+// is judged alone, so the closing value of a tail that the reader skips, because
+// the packet's start is missing, counts too.
 func (p *page) completesPacket() bool {
+	open := p.flags&flagContinued != 0 // bytes of the packet came before this lacing value
 	for _, l := range p.segTable {
-		if l < maxSegmentLen {
+		if l < maxSegmentLen && (l > 0 || open) {
 			return true
 		}
+		open = l == maxSegmentLen
 	}
 	return false
 }
 
 // hasGranule reports whether the page carries a usable granule position: one
 // of zero or more on a page where a packet ends (RFC 7845 section 4). The seek
-// index (refOf) and the reader's end trim (noteGranule) both use it, so they
-// agree on which page gives a stream's final position.
+// index uses it (refOf).
 func (p *page) hasGranule() bool {
 	return p.granule >= 0 && p.completesPacket()
 }

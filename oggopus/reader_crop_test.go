@@ -147,10 +147,15 @@ func TestReaderDropsPacketsAcrossMissingPage(t *testing.T) {
 	// pages when a page holds one or two lacing values. A row whose layout has no
 	// page of the kind it needs fails in withoutPage.
 	base := seekFixture(t, 2, 20, 2*48000, 256000)
+	endsOneStartsNext := func(pg *page, before int) bool {
+		return before >= 20 && pg.flags&flagContinued != 0 && len(pg.segTable) == 2 &&
+			pg.segTable[0] < maxSegmentLen && pg.segTable[1] == maxSegmentLen
+	}
 	rows := []struct {
 		name    string
 		maxSegs int
-		lost    int // packets that lose bytes with the page
+		lost    int  // packets that lose bytes with the page
+		empty   bool // a page without segments follows every page from OpusTags on
 		pick    func(pg *page, before int) bool
 	}{
 		{
@@ -159,10 +164,16 @@ func TestReaderDropsPacketsAcrossMissingPage(t *testing.T) {
 			name:    "lost page ends one packet and starts the next",
 			maxSegs: 2,
 			lost:    2,
-			pick: func(pg *page, before int) bool {
-				return before >= 20 && pg.flags&flagContinued != 0 && len(pg.segTable) == 2 &&
-					pg.segTable[0] < maxSegmentLen && pg.segTable[1] == maxSegmentLen
-			},
+			pick:    endsOneStartsNext,
+		},
+		{
+			// The gap shows at a page without segments, which carries no part of the
+			// packet but must still drop it.
+			name:    "lost page before a page without segments",
+			maxSegs: 2,
+			lost:    2,
+			empty:   true,
+			pick:    endsOneStartsNext,
 		},
 		{
 			// The page is all middle of one packet; the pages around it belong to it.
@@ -177,6 +188,12 @@ func TestReaderDropsPacketsAcrossMissingPage(t *testing.T) {
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			stream := repage(t, base, &repageOpts{maxSegs: row.maxSegs})
+			if row.empty {
+				stream = withEmptyPages(t, stream)
+				// withoutPage expects OpusTags on the second page.
+				offs, _, _ := pageMetaOf(t, stream)
+				stream = slices.Concat(stream[:offs[1]], stream[offs[2]:])
+			}
 			_, all := readContainer(t, bytes.NewReader(stream))
 			damaged, completedBefore := withoutPage(t, stream, row.pick)
 
@@ -209,7 +226,8 @@ func TestReaderDropsPacketsAcrossMissingPage(t *testing.T) {
 // a header page with a stray continued flag are kept. The joined OpusTags is then
 // parsed as usual, so its length decides the outcome: one that lost no bytes fails
 // on its comment lengths; a longer one is cut, needs only its magic and keeps the
-// comments that fit (RFC 7845 section 5.2). refPackets must agree with the reader on each.
+// comments that fit (RFC 7845 section 5.2). Pages without segments between its pages
+// lose no bytes. refPackets must agree with the reader on each.
 func TestReaderHeaderPagesExemptFromGapRules(t *testing.T) {
 	stream := func(tags []byte, contTags bool) []byte {
 		p := &pager{t: t, serial: 0x1234, max: maxPageSegments}
@@ -281,6 +299,19 @@ func TestReaderHeaderPagesExemptFromGapRules(t *testing.T) {
 		})
 	}
 
+	t.Run("pages without segments inside OpusTags", func(t *testing.T) {
+		comment := strings.Repeat("x", 40000)
+		s := withEmptyPages(t, stream(opusTags{vendor: "v", comments: []string{comment}}.marshal(), false))
+		d, err := NewDecoder(bytes.NewReader(s))
+		if err != nil {
+			t.Fatalf("NewDecoder: %v", err)
+		}
+		if got := d.Tags(); len(got) != 1 || got[0].Name != comment {
+			t.Fatalf("Tags = %.40q, want the one comment of %d bytes", got, len(comment))
+		}
+		sameAudio(t, s, 5)
+	})
+
 	t.Run("continued flag on the OpusTags page", func(t *testing.T) {
 		s := stream(opusTags{vendor: "v"}.marshal(), true)
 		if _, err := NewDecoder(bytes.NewReader(s)); err != nil {
@@ -325,5 +356,32 @@ func TestReaderRepeatedPage(t *testing.T) {
 	}
 	if ref := refPackets(damaged); len(ref) < 2 || !slices.Equal(ids(ref[2:]), want) {
 		t.Errorf("refPackets yields audio packets %v, want %v", ids(ref[min(2, len(ref)):]), want)
+	}
+}
+
+// TestReaderPassesOverEmptyPages pins that pages without segments carry nothing:
+// put after every page of a stream whose packets span pages, between the headers
+// and inside packets included, they change no output, length or seek. refPackets
+// must agree.
+func TestReaderPassesOverEmptyPages(t *testing.T) {
+	stream := repage(t, seekFixture(t, 1, 20, 3*48000, 256000), &repageOpts{maxSegs: 2, trimFinal: 100})
+	padded := withEmptyPages(t, stream)
+	want := streamingDecode(t, stream)
+	if got := streamingDecode(t, padded); !bytes.Equal(got, want) {
+		t.Fatalf("Read yields %d bytes, want the %d bytes of the stream without empty pages", len(got), len(want))
+	}
+	if got, want := refPackets(padded), refPackets(stream); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Errorf("refPackets yields %d packets, want %d", len(got), len(want))
+	}
+	if n, err := seekDecoder(t, padded).Length(); err != nil || n != int64(len(want)/2) {
+		t.Errorf("Length = %d, %v; want %d", n, err, len(want)/2)
+	}
+	const target = 100000
+	requireLanding(t, seekDecoder(t, padded), target)
+	for _, exact := range []bool{false, true} {
+		wantAt, wantRest := seekRead(t, stream, target, exact)
+		if at, rest := seekRead(t, padded, target, exact); at != wantAt || !bytes.Equal(rest, wantRest) {
+			t.Errorf("seek (exact %v) = %d, then %d bytes; want %d, then %d", exact, at, len(rest), wantAt, len(wantRest))
+		}
 	}
 }

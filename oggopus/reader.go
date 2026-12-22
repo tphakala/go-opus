@@ -39,8 +39,9 @@ type containerReader struct {
 	// rewritten for every page.
 	arena []byte
 
-	// finalGranule is the granule position the end trim uses once sawEOS is set: that
-	// of the last page noteGranule took one from, or -1 before there is one.
+	// finalGranule is the granule position of the end-of-stream page when an audio
+	// packet ends on it, and -1 otherwise. The end trim cuts the packets of that page
+	// to it; a negative one (-1 means none) trims nothing.
 	finalGranule int64
 	sawEOS       bool
 
@@ -65,9 +66,10 @@ type containerReader struct {
 	// audio.
 	headers int
 	// headerSpan counts the header bytes seen, kept or dropped, since the previous
-	// header packet completed. It is reset only on completion, not when a page that
-	// does not continue the packet drops a dangling fragment: resetting there would
-	// let pages that each drop the last restart the count forever.
+	// header packet completed, plus the header of every page without segments. It is
+	// reset only on completion, not when a page that does not continue the packet
+	// drops a dangling fragment: resetting there would let pages that each drop the
+	// last restart the count forever.
 	headerSpan int
 	// partialCut records that the header packet in partial lost bytes to the
 	// maxHeaderPacketLen cut. resetPartial clears it with partial, so neither an
@@ -336,7 +338,9 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 // the next page is copied into partial. An audio packet longer than cr.limit fails
 // with ErrPacketTooLarge; a header packet is cut to maxHeaderPacketLen instead
 // (recorded in partialCut), and fails with ErrPacketTooLarge only once it spans
-// more than maxHeaderSpan.
+// more than maxHeaderSpan. A page without segments carries nothing: a packet pending
+// before it is still pending after it, unless the sequence number shows a gap. An
+// empty audio packet is dropped.
 func (cr *containerReader) processPage(pg *page) error {
 	if !cr.serialSet {
 		cr.serial = pg.serial
@@ -364,7 +368,8 @@ func (cr *containerReader) processPage(pg *page) error {
 	// fit fails NewDecoder with a plain error; one longer than 61,440 bytes is cut to
 	// that size, needs only its magic, and keeps the comments wholly inside the kept
 	// bytes.
-	if len(cr.partial) > 0 && (pg.flags&flagContinued == 0 || (gap && cr.headers == 0)) {
+	truncated := pg.flags&flagContinued == 0 && len(pg.segTable) > 0
+	if len(cr.partial) > 0 && (truncated || (gap && cr.headers == 0)) {
 		cr.resetPartial()
 	}
 	// The opposite mismatch: the page continues a packet but none is pending, so it
@@ -374,6 +379,14 @@ func (cr *containerReader) processPage(pg *page) error {
 	// are not a packet, so the lacing values up to the end of that packet are
 	// skipped. A header packet is left to the header handling.
 	skip := pg.flags&flagContinued != 0 && len(cr.partial) == 0 && cr.headers == 0
+
+	if cr.headers > 0 && len(pg.segTable) == 0 {
+		// The loop below counts segment bytes only, so without this endless pages
+		// without segments ahead of a header packet's end would be read forever.
+		if err := cr.spanHeader(pageHeaderFixedLen); err != nil {
+			return err
+		}
+	}
 
 	hdrs := cr.headers
 	cr.queue = cr.queue[:0]
@@ -406,9 +419,8 @@ func (cr *containerReader) processPage(pg *page) error {
 		limit := cr.limit
 		if cr.headers > 0 {
 			limit = maxHeaderPacketLen
-			cr.headerSpan += len(seg)
-			if cr.headerSpan > maxHeaderSpan {
-				return fmt.Errorf("%w: a header packet spans more than %d bytes", ErrPacketTooLarge, maxHeaderSpan)
+			if err := cr.spanHeader(len(seg)); err != nil {
+				return err
 			}
 		}
 		if len(cr.partial) > limit-(off-start) {
@@ -421,7 +433,11 @@ func (cr *containerReader) processPage(pg *page) error {
 		if cr.headers == 0 && len(cr.partial) == 0 {
 			// An audio packet that started on this page.
 			if l < maxSegmentLen {
-				cr.queue = append(cr.queue, pg.body[start:off:off])
+				// An empty packet is malformed (RFC 7845 section 3). It is dropped
+				// because decoding it would insert loss concealment.
+				if off > start {
+					cr.queue = append(cr.queue, pg.body[start:off:off])
+				}
 				start = off
 			}
 			continue
@@ -453,6 +469,23 @@ func (cr *containerReader) processPage(pg *page) error {
 		cr.partial = append(cr.partial, pg.body[start:]...)
 	}
 
+	cr.endPage(pg, hdrs)
+	return nil
+}
+
+// spanHeader adds n bytes to headerSpan and fails with ErrPacketTooLarge once the
+// header packet being read spans more than maxHeaderSpan bytes.
+func (cr *containerReader) spanHeader(n int) error {
+	cr.headerSpan += n
+	if cr.headerSpan > maxHeaderSpan {
+		return fmt.Errorf("%w: a header packet spans more than %d bytes", ErrPacketTooLarge, maxHeaderSpan)
+	}
+	return nil
+}
+
+// endPage updates the granule and end-of-stream accounting once the packets of pg
+// are queued. hdrs is the number of header packets that were pending before pg.
+func (cr *containerReader) endPage(pg *page, hdrs int) {
 	// The queue also holds the header packets this page completed: all hdrs that were
 	// pending, ahead of the audio, when an audio packet ends on it.
 	audioEnded := len(cr.queue) > hdrs
@@ -465,26 +498,14 @@ func (cr *containerReader) processPage(pg *page) error {
 			cr.initialGranule = g0
 		}
 	}
-	// The position of a page on which only header packets end says nothing about the
-	// audio.
-	if hdrs == 0 || audioEnded {
-		cr.noteGranule(pg)
-	}
+	// Read trims only the packets of the end-of-stream page, so only that page's
+	// position is kept, and only when it has packets. An earlier one must not trim the
+	// packets of an end-of-stream page that has no position.
 	if pg.flags&flagEOS != 0 {
 		cr.sawEOS = true
-	}
-	return nil
-}
-
-// noteGranule records pg's granule position in finalGranule when it is one the
-// end trim may use. RFC 7845 section 4.4 end-trims to the most recent page with
-// completed packets, so a position of zero or more on a page where no packet
-// ends is ignored, as the seek index ignores it. A position below -1 is kept on
-// any page, as buildIndex takes it for the final one: such a stream decodes
-// untrimmed and Length refuses it. Without any position a stream is not trimmed either.
-func (cr *containerReader) noteGranule(pg *page) {
-	if pg.hasGranule() || pg.granule < granuleNone {
-		cr.finalGranule = pg.granule
+		if audioEnded {
+			cr.finalGranule = pg.granule
+		}
 	}
 }
 

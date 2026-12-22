@@ -25,6 +25,7 @@ func FuzzReadPage(f *testing.F) {
 		_ = writePage(&pages, 0, 0, 1, 0, lacing(n), make([]byte, n))
 	}
 	f.Add(pages.Bytes())
+	f.Add(slices.Concat(goldenHeadPage(), emptyPage(0, granuleNone, 1, 1), emptyPage(flagEOS, 0, 1, 2)))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		br := bufio.NewReader(bytes.NewReader(data))
 		// One page across iterations, so pages of different sizes exercise the
@@ -126,7 +127,9 @@ func FuzzContainerReader(f *testing.F) {
 	}
 	p.flush(true)
 	f.Add(p.out.Bytes())
+	f.Add(withEmptyPages(f, p.out.Bytes()))
 	f.Add(pageGapSeed(f))
+	f.Add(hostileStream(f, [][]byte{{1, 2, 3}, {}, {4, 5}}, []hostilePage{{1, 960}, {1, granuleNone}, {1, 1920}}, 312, true))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fuzzContainer(t, data)
@@ -201,7 +204,8 @@ func refPackets(data []byte) [][]byte {
 		} else if pg.serial != serial {
 			return pkts
 		}
-		if len(cur) > 0 && (pg.flags&flagContinued == 0 || (len(pkts) >= 2 && pg.sequence != prev+1)) {
+		truncated := pg.flags&flagContinued == 0 && len(pg.segTable) > 0
+		if len(cur) > 0 && (truncated || (len(pkts) >= 2 && pg.sequence != prev+1)) {
 			cur = nil
 		}
 		prev = pg.sequence
@@ -219,7 +223,9 @@ func refPackets(data []byte) [][]byte {
 				if len(pkts) < 2 {
 					cur = cur[:min(len(cur), maxHeaderPacketLen)]
 				}
-				pkts = append(pkts, cur)
+				if len(cur) > 0 || len(pkts) < 2 {
+					pkts = append(pkts, cur)
+				}
 				cur = nil
 			}
 		}

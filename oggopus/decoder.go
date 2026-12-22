@@ -94,7 +94,7 @@ type Decoder struct {
 	br          *bufio.Reader // source read buffer, kept across Reset and re-pointed at each source
 	preSkipLeft int           // pre-skip samples per channel still to drop
 	delivered   int64         // per-channel index of the next sample: the samples produced so far, counted from where a seek landed; saturates at the largest int64, and once limit is known never passes it unless it was already past it
-	limit       int64         // total output samples per channel, or -1 until known; SeekToSample presets it to Length when the stream ends with an end-of-stream page, and fill may lower it
+	limit       int64         // total output samples per channel, or -1 until known; SeekToSample presets it to Length when Length comes from an end trim, and fill may lower it
 
 	// Seeking state. rs is nil unless the source is a working io.ReadSeeker. idx is
 	// built lazily by Length or the first seek and is valid only for the bound
@@ -377,8 +377,13 @@ func (d *Decoder) Tags() []Tag {
 
 // Read fills p with interleaved little-endian int16 PCM at 48 kHz, applying the
 // pre-skip drop, the end-trim, and the OpusHead output gain. It returns io.EOF
-// when the stream is exhausted. A stream in which no page that ends an audio packet
-// has a granule position is not end-trimmed.
+// when the stream is exhausted.
+//
+// The end trim cuts the packets of the end-of-stream page to that page's granule
+// position. Nothing is trimmed when the stream has no such page, when no packet
+// ends on it, or when its position is negative (-1 means none) or below the initial
+// granule position plus the pre-skip. An empty audio packet, which RFC 7845
+// section 3 makes malformed, is dropped.
 //
 // The output rate is always 48000 (OutputSampleRate), whatever OpusHead's
 // informational input rate says; label decoded PCM with Info().OutputSampleRate,
