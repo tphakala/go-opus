@@ -438,7 +438,7 @@ jobs:
       # from the cache, not the code. A lint gate has to reflect the tree; the cache
       # saves seconds on a job the reftest dwarfs anyway.
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           skip-cache: true
