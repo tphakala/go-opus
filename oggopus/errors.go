@@ -45,8 +45,8 @@ var (
 	// DecodeInterleavedLimit, Length, SeekToSample and SeekToSampleExact return it
 	// wrapped for an audio packet. OpusHead and OpusTags keep their first 61,440
 	// bytes and drop the rest, and fail only when one header packet spans more than
-	// 32 MiB, which stops a stream whose header never ends from being read forever;
-	// NewDecoder, Reset, DecodeInterleaved and DecodeInterleavedLimit return it
+	// 32 MiB, pages without segments included, which stops a stream whose header
+	// never ends from being read forever; NewDecoder, Reset, DecodeInterleaved and DecodeInterleavedLimit return it
 	// wrapped for such a header. After Read or WriteTo return it, they keep returning
 	// it until a successful seek or Reset.
 	ErrPacketTooLarge = errors.New("oggopus: packet too large")

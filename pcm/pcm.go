@@ -32,8 +32,8 @@ var (
 	// sample index. Same value as oggopus.ErrInvalidSeek.
 	ErrInvalidSeek = oggopus.ErrInvalidSeek
 	// ErrPacketTooLarge reports a packet larger than the decoder accepts (an audio
-	// packet over its limit, or an OpusHead or OpusTags spanning more than 32 MiB;
-	// a resource limit, not a corruption verdict). Same value as
+	// packet over its limit, or an OpusHead or OpusTags spanning more than 32 MiB,
+	// pages without segments included; a resource limit, not a corruption verdict). Same value as
 	// oggopus.ErrPacketTooLarge.
 	ErrPacketTooLarge = oggopus.ErrPacketTooLarge
 )
