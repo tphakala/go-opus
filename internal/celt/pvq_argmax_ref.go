@@ -4,8 +4,8 @@ import "github.com/tphakala/go-opus/internal/fixedmath"
 
 // pvqArgmaxRef is the position search of op_pvq_search_c as the C writes it
 // (vq.c:316-351): position 0 ahead of the loop, then every position that strictly
-// beats the best so far. It is the reference that the forms opPvqSearch runs,
-// pvqArgmaxGo and the ARMv6 pvqArgmaxAsm, are tested against. len(X) must be at least 1.
+// beats the best so far. It is the reference that pvqArgmaxGo is tested against.
+// len(X) must be at least 1.
 func pvqArgmaxRef(X, y []int32, xy int32, yy int16, rshift int) int {
 	var Rxy, Ryy, bestDen int16
 	var bestNum int32

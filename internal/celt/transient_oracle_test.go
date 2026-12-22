@@ -127,10 +127,10 @@ func TestTransientPassesMatchRef(t *testing.T) {
 	}
 }
 
-// FuzzTransientPasses compares the passes with the C-shaped reference over coverage-guided
-// input: the bytes are 16-bit samples, repeated to fill the frame and shifted up by shl of
-// 0 to 16, which reaches every inShift up to 16. The passes exclude MinInt32, so a sample
-// that comes out as one is moved up by 1.
+// FuzzTransientPasses compares the passes with the C-shaped reference over fuzzed input:
+// the bytes are 16-bit samples, repeated to fill the frame and shifted up by shl of 0 to
+// 16, which reaches every inShift up to 16. The passes exclude MinInt32, so a sample that
+// comes out as one is moved up by 1.
 func FuzzTransientPasses(f *testing.F) {
 	f.Add([]byte{0xff, 0x7f, 0xff, 0x7f, 0, 0x80, 0, 0x80}, uint8(0), false)
 	f.Add([]byte{0xff, 0x7f, 1, 0x80}, uint8(16), true)

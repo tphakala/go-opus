@@ -201,7 +201,7 @@ type scratch struct {
 	// op_pvq_search (vq.c:205) / alg_quant (vq.c:550). alg_quant is a leaf: it
 	// consumes iy entirely before returning, so quant_partition's recursion cannot
 	// hold two of these live at once. N is bounded by the widest band times M (176).
-	pvqY     []int32 // y
+	pvqY     []int32 // y; w in opPvqSearchARMv6
 	pvqSignx []int   // signx
 	pvqIy    []int32 // iy
 

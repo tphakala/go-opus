@@ -130,6 +130,11 @@ func findBestPitch(xcorr []int32, y []int16, yOff, len_, maxPitch int, bestPitch
 // with a SROUND16/ROUND16 output. mem holds the last five input samples. The history is
 // kept in int32: the products and the wrapping sum are those of MAC16_16.
 func celtFir5(x []int16, num []int16, N int) {
+	if hasEncoderKernels && N > 0 && N&1 == 0 {
+		observeEncoderKernelDispatch(kernelCeltFir5)
+		celtFir5ARMv6(x[:N:len(x)], (*[5]int16)(num))
+		return
+	}
 	n0, n1, n2, n3, n4 := int32(num[0]), int32(num[1]), int32(num[2]), int32(num[3]), int32(num[4])
 	var m0, m1, m2, m3, m4 int32
 	for i, v := range x[:N:len(x)] {

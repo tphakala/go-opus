@@ -23,7 +23,6 @@ var (
 	innerProdShiftDispatches  atomic.Uint64
 	maxabs32Dispatches        atomic.Uint64
 	maxabs16Dispatches        atomic.Uint64
-	pvqArgmaxDispatches       atomic.Uint64
 	spreadingHistDispatches   atomic.Uint64
 	fftBfly4x1Dispatches      atomic.Uint64
 	fftBfly2x4Dispatches      atomic.Uint64
@@ -35,6 +34,7 @@ var (
 	mdctPostRotateDispatches  atomic.Uint64
 	imdctPreRotateDispatches  atomic.Uint64
 	imdctPostRotateDispatches atomic.Uint64
+	encoderKernelDispatches   [numEncoderKernels]atomic.Uint64
 )
 
 func observeCombDispatch()            { combDispatches.Add(1) }
@@ -44,7 +44,6 @@ func observeXcorrDispatch()           { xcorrDispatches.Add(1) }
 func observeInnerProdShiftDispatch()  { innerProdShiftDispatches.Add(1) }
 func observeMaxabs32Dispatch()        { maxabs32Dispatches.Add(1) }
 func observeMaxabs16Dispatch()        { maxabs16Dispatches.Add(1) }
-func observePvqArgmaxDispatch()       { pvqArgmaxDispatches.Add(1) }
 func observeSpreadingHistDispatch()   { spreadingHistDispatches.Add(1) }
 func observeFFTBfly4x1Dispatch()      { fftBfly4x1Dispatches.Add(1) }
 func observeFFTBfly2x4Dispatch()      { fftBfly2x4Dispatches.Add(1) }
@@ -56,3 +55,5 @@ func observeMDCTPreRotateDispatch()   { mdctPreRotateDispatches.Add(1) }
 func observeMDCTPostRotateDispatch()  { mdctPostRotateDispatches.Add(1) }
 func observeIMDCTPreRotateDispatch()  { imdctPreRotateDispatches.Add(1) }
 func observeIMDCTPostRotateDispatch() { imdctPostRotateDispatches.Add(1) }
+
+func observeEncoderKernelDispatch(k encoderKernel) { encoderKernelDispatches[k].Add(1) }

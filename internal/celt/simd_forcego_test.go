@@ -26,8 +26,8 @@ import (
 // With no feature bits set, every kernel dispatch falls to its default arm, the
 // exact same Go functions the exotic arches run, so the existing differential
 // tests now cover the fallback on a native host. The in-tree spreading histogram,
-// PVQ, FFT stage and MDCT rotation kernels read the same simd flags
-// (spreading_hist_{amd64,arm64}.go, pvq_argmax_arm.go, fft_kernels_{amd64,arm64,arm}.go,
+// ARMv6 encoder, FFT stage and MDCT rotation kernels read the same simd flags
+// (spreading_hist_{amd64,arm64}.go, band_kernels_arm.go, fft_kernels_{amd64,arm64,arm}.go,
 // mdct_kernels_{amd64,arm64,arm}.go), so the forced leg runs their Go forms too.
 //
 // This guard exists so that leg cannot silently pass without actually forcing
@@ -56,13 +56,15 @@ func TestSIMDFallbackForced(t *testing.T) {
 
 // TestARMv6KernelsSelected is the opposite guard, for the `test-armv6` CI leg. The
 // pure-Go fallback gives the same results, so the leg would also pass on it, for
-// example with GOARM=5 or without GOARCH=arm.
+// example with GOARM=5 or without GOARCH=arm. simd's flag alone would not show an ARMv6
+// build that compiled encoder_kernels_noasm.go, where the kernel tests do not exist.
 func TestARMv6KernelsSelected(t *testing.T) {
 	if os.Getenv("GOOPUS_ASSERT_ARMV6") == "" {
 		t.Skip("only asserted in the ARMv6 CI leg (linux/arm, GOARM=6)")
 	}
-	if !cpu.ARM.ARMv6 {
-		t.Fatalf("simd's ARMv6 kernels are not selected (cpu.Info() = %q)", cpu.Info())
+	if !cpu.ARM.ARMv6 || !hasEncoderKernels {
+		t.Fatalf("ARMv6 kernels not selected: simd's %v, the encoder's %v (cpu.Info() = %q)",
+			cpu.ARM.ARMv6, hasEncoderKernels, cpu.Info())
 	}
 }
 

@@ -31,10 +31,14 @@ func l1Metric(sum int32, LM int, bias int16) int32 {
 }
 
 // tfCopyL1 copies a band to dst (celt_encoder.c:699) and returns the sum of l1_metric
-// over it.
+// over it. dst and src must not overlap: tfCopyL1ARMv6 copies upwards.
 func tfCopyL1(dst, src []int32) int32 {
 	// Bounded by len, so a short dst panics instead of being written into spare capacity.
 	dst = dst[:len(src):len(dst)]
+	if hasEncoderKernels {
+		observeEncoderKernelDispatch(kernelTfCopyL1)
+		return tfCopyL1ARMv6(dst, src)
+	}
 	copy(dst, src)
 	return sumAbsShifted(dst, normShift-14)
 }
@@ -42,6 +46,10 @@ func tfCopyL1(dst, src []int32) int32 {
 // tfHaar1L1 is haar1(tmp, N>>k, 1<<k) followed by the sum of l1_metric
 // (celt_encoder.c:728-730) over x, whose length is N.
 func tfHaar1L1(x []int32, k int) int32 {
+	if hasEncoderKernels && len(x) > 0 && len(x)&(2<<k-1) == 0 {
+		observeEncoderKernelDispatch(kernelTfHaar1L1)
+		return tfHaar1L1ARMv6(x, 1<<k, haarK)
+	}
 	haar1(x, len(x)>>k, 1<<k)
 	return sumAbsShifted(x, normShift-14)
 }

@@ -199,8 +199,8 @@ jobs:
           fail_ci_if_error: false
 
   # 32-bit ARM. A linux/arm build with GOARM=6 or 7 runs simd's ARMv6 assembly for
-  # most of the kernels behind internal/celt, and the PVQ, FFT stage and MDCT rotation
-  # kernels in that package. No other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
+  # most of the kernels behind internal/celt, and the ARMv6 kernels in that package. No
+  # other leg executes either: there is no 32-bit ARM runner, and 386 takes the pure-Go
   # loops. qemu's ARM1176 model is the core of the Raspberry Pi 1 and Zero, and it
   # faults on newer instructions. TestARMv6KernelsSelected fails the leg if the assembly
   # is not what runs. oggopus is left out: it has no kernels, is slow under emulation,
@@ -230,11 +230,26 @@ jobs:
           GOARM=5 go build ./...
           GOOS=freebsd go build ./...
       - name: Install qemu-user
-        run: sudo apt-get update && sudo apt-get install -y qemu-user
+        run: sudo apt-get update && sudo apt-get install -y qemu-user qemu-user-binfmt
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # The second run checks that SIMD_DISABLE turns the PVQ, FFT stage and MDCT
-      # rotation kernels off. The dispatch tests expect what simd's CPU flag says, so
+      # Only this target's kernels write the PVQ search state and the MDCT fold into
+      # pooled scratch, so the poison run on amd64 does not cover them.
+      - name: Run codec tests with the scratch poison harness on an emulated ARM1176
+        run: go test -tags poison -count=1 -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./opus/
+      # The fuzz job runs on amd64, which has none of these kernels. FuzzTransientPasses
+      # and FuzzMDCT reach the transient kernels and the MDCT fold here. Go does not
+      # instrument 32-bit ARM, so these runs have no coverage guidance. The fuzz workers
+      # are started through binfmt_misc and not through -exec, so QEMU_CPU sets their CPU.
+      - name: Fuzz the ARMv6 encoder kernels on an emulated ARM1176
+        env:
+          QEMU_CPU: arm1176
+        run: |
+          for target in FuzzPvqSearchKernel FuzzStereoIthetaKernel FuzzBandEnergiesKernel FuzzExpRotationKernel FuzzIcwrsKernel FuzzCeltFir5Kernel FuzzTfL1Kernels FuzzTransientPasses FuzzMDCT; do
+            go test -run='^$' -fuzz="^$target\$" -fuzztime=5s -exec 'qemu-arm -cpu arm1176' ./internal/celt
+          done
+      # The second run checks that SIMD_DISABLE turns the in-tree kernels off. The
+      # dispatch tests expect what simd's CPU flag says, so
       # TestSIMDFallbackForced has to check that the flag is clear.
       - name: Verify the in-tree kernel dispatch on an emulated ARM1176
         run: |

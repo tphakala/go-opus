@@ -174,8 +174,20 @@ func iabs(x int32) int {
 // icwrs returns the codebook index of the pulse vector y (length n, sum of
 // absolute values k) with its associated sign bits, the encode inverse of cwrsi.
 // Direct transliteration of the non-SMALL_FOOTPRINT icwrs (cwrs.c:444). Static in
-// C; exposed here as Icwrs for the differential test. Requires n>=2.
+// C; exposed here as Icwrs for the differential test. Requires n>=2 and that
+// the table holds U(n,k) and U(n,k+1), as for every band the pulse cache allows. Nothing
+// checks that here: otherwise both forms can read a wrong entry, and past the end of the
+// table the Go path panics where icwrsARMv6 does not.
 func icwrs(n int, y []int32) uint32 {
+	if hasEncoderKernels && n >= 2 {
+		observeEncoderKernelDispatch(kernelIcwrs)
+		return icwrsARMv6(&y[:n:len(y)][0], n, &celtPVQURowOffset[0], &celtPVQUData[0])
+	}
+	return icwrsGo(n, y)
+}
+
+// icwrsGo is the transliterated loop of icwrs and the reference of icwrsARMv6.
+func icwrsGo(n int, y []int32) uint32 {
 	// celt_assert(_n>=2)
 	j := n - 1
 	i := uint32(b2i(y[j] < 0))

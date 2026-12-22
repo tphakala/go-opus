@@ -4,7 +4,8 @@
 
 // Kernels of the MDCT rotations of cltMDCTForward and cltMDCTBackward (mdct.go),
 // dispatched by the ...Kernel functions in mdct_kernels_arm.go. Ported from
-// github.com/tphakala/simd 45b9bce (cint), same author.
+// github.com/tphakala/simd 45b9bce (cint), same author. mdctFoldARMv6 at the end was
+// written here.
 
 
 // CMUL multiplies R4 (re), R5 (im) by the twiddle pair R6 = br | bi<<16. The product is
@@ -160,4 +161,93 @@ post_loop:
 	SUB  R5, R1
 	CMP  R6, R3
 	BNE  post_loop
+	RET
+
+// SMUL15 sets d = x*w >> 15 for x in xr and w in the low half of wr. Clobbers R11.
+#define SMUL15(xr, wr, d) \
+	MULBB  xr, wr, R11 \
+	MULWB  wr, xr, d \
+	MOVW.S R11<<17, R11 \
+	ADC    d, d
+
+// func mdctFoldARMv6(f, in []int32, window []int16, n2 int)
+// The window, shuffle and fold loops of cltMDCTForward; the contract is at the declaration
+// in mdct_kernels_arm.go.
+TEXT ·mdctFoldARMv6(SB), NOSPLIT, $12-40
+	MOVW f_base+0(FP), R0
+	MOVW in_base+12(FP), R1
+	MOVW window_base+24(FP), R3
+	MOVW window_len+28(FP), R4     // overlap
+	MOVW n2+36(FP), R5
+	ADD  R4<<1, R1, R2             // xp1 = in + overlap/2 (bytes: overlap*2)
+	ADD  R5<<2, R2, R6
+	SUB  $4, R6, R6                // xp2 = in + n2 - 1 + overlap/2
+	ADD  R4, R3, R7                // wp1 = window + overlap/2 (bytes: overlap)
+	SUB  $2, R7, R8                // wp2 = wp1 - 1
+	MOVW R5<<2, R9                 // n2 in bytes
+	MOVW R4>>2, R12                // overlap/4 passes
+	MOVW R12, cnt-4(SP)
+fold1:
+	MOVH.P 4(R7), R14              // w[wp1]
+	MOVH.P -4(R8), R3              // w[wp2]
+	MOVW R9<<0(R2), R4             // in[xp1+n2]
+	SMUL15(R4, R3, R5)
+	MOVW (R6), R4                  // in[xp2]
+	SMUL15(R4, R14, R1)
+	ADD  R1, R5
+	MOVW.P R5, 4(R0)
+	MOVW.P 8(R2), R4               // in[xp1]
+	SMUL15(R4, R14, R5)
+	SUB  R9, R6, R4
+	MOVW (R4), R4                  // in[xp2-n2]
+	SMUL15(R4, R3, R1)
+	SUB  R1, R5
+	SUB  $8, R6
+	MOVW.P R5, 4(R0)
+	SUB.S $1, R12
+	BGT  fold1
+
+	MOVW cnt-4(SP), R12
+	MOVW R9>>3, R1                 // n2/2 pairs in all
+	SUB  R12<<1, R1
+	SUB.S $2, R1
+	BLT  copy_tail
+copy2:
+	MOVW.P -8(R6), R3
+	MOVW.P 8(R2), R4
+	MOVW.P -8(R6), R5
+	MOVW.P 8(R2), R7
+	SUB.S $2, R1
+	MOVM.IA.W [R3, R4, R5, R7], (R0)
+	BGE  copy2
+copy_tail:
+	CMN  $1, R1
+	BNE  fold3_init
+	MOVW.P -8(R6), R3
+	MOVW.P 8(R2), R4
+	MOVM.IA.W [R3, R4], (R0)
+fold3_init:
+	MOVW window_base+24(FP), R7    // wp1
+	MOVW window_len+28(FP), R4
+	ADD  R4<<1, R7, R8
+	SUB  $2, R8                    // wp2
+fold3:
+	MOVH.P 4(R7), R14              // w[wp1]
+	MOVH.P -4(R8), R3              // w[wp2]
+	SUB  R9, R2, R4
+	MOVW (R4), R4                  // in[xp1-n2]
+	SMUL15(R4, R14, R5)
+	MOVW (R6), R4                  // in[xp2]
+	SMUL15(R4, R3, R1)
+	SUB  R5, R1, R5
+	MOVW.P R5, 4(R0)
+	MOVW.P 8(R2), R4               // in[xp1]
+	SMUL15(R4, R3, R5)
+	MOVW R9<<0(R6), R4             // in[xp2+n2]
+	SMUL15(R4, R14, R1)
+	ADD  R1, R5
+	SUB  $8, R6
+	MOVW.P R5, 4(R0)
+	SUB.S $1, R12
+	BGT  fold3
 	RET

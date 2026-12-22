@@ -106,12 +106,23 @@ func bitexactLog2tan(isin, icos int) int {
 // of the MDCT spectrum X into bandE (celt_ener, opus_val32). The FIXED_POINT
 // branch scales each band by a per-band shift derived from its peak magnitude so
 // the sum-of-squares stays in range, then celt_sqrt32s it back down. arch is
-// unused in the pure-Go build (there is no SIMD override); it is kept for a
-// faithful signature.
+// unused: the kernel choice does not depend on it. It is kept for a faithful
+// signature. C is 1 or 2, and X must not hold MinInt32, for which celtMaxabs32 and
+// bandEnergiesARMv6 find different peaks; the encoder's MDCT stays below 2^29.
 func computeBandEnergies(m *celtMode, X, bandE []int32, end, C, LM, arch int) {
 	_ = arch
 	eBands := m.eBands
 	N := m.shortMdctSize << LM
+	if hasEncoderKernels && end > 0 && end <= m.nbEBands {
+		n := int(eBands[end]) << LM
+		for c := range C {
+			observeEncoderKernelDispatch(kernelBandEnergies)
+			// Bounded by len, as the kernel checks nothing.
+			x, E := X[c*N:], bandE[c*m.nbEBands:]
+			bandEnergiesARMv6(&x[:n:len(x)][0], &E[:end:len(E)][0], &eBands[0], &m.logN[0], end, LM)
+		}
+		return
+	}
 	c := 0
 	for {
 		for i := 0; i < end; i++ {

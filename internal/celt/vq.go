@@ -178,11 +178,18 @@ func expRotation1Stride1(X []int32, length int, c, s int16) {
 // expRotation applies (dir<0) or undoes (dir>0) the spread rotation over the band
 // X of the given length, split into stride interleaved blocks with K pulses and
 // the given spread. No-op when 2*K>=len or spread==SPREAD_NONE. (vq.c:104)
+// expRotationARMv6 matches the Go path for a norm up to 1.99 (1.0 is 2^normShift) and a
+// length up to 960, which hold for every band of the codec and are not checked here.
 func expRotation(X []int32, length, dir, stride, k, spread int) {
 	if 2*k >= length || spread == spreadNone {
 		return
 	}
 	factor := spreadFactor[spread-1]
+	if hasEncoderKernels && uint(stride-1) < uint(length) && stride&(stride-1) == 0 {
+		observeEncoderKernelDispatch(kernelExpRotation)
+		expRotationARMv6(&X[:length:len(X)][0], length, dir, stride, factor*k)
+		return
+	}
 
 	// gain = celt_div(MULT16_16(Q15_ONE,len), len+factor*K); celt_div(a,b) is
 	// MULT32_32_Q31(a, celt_rcp(b)) in FIXED_POINT (mathops.h:539).
@@ -306,6 +313,25 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 // maximise the projection onto X, returning the coded pulse vector in iy and yy =
 // the (int16-truncated) running sum of squares that normalise_residual consumes.
 //
+// On ARMv6 opPvqSearchARMv6 runs the whole search for every N and K of the pulse cache;
+// opPvqSearchGo runs it otherwise. The two agree for a band norm below 2.8 (1.0 is
+// 2^normShift), which is not checked here; the encoder stays below 1.49.
+//
+// The ENABLE_QEXT op_pvq_search_N2 / _extra refine variants are excluded.
+func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
+	if hasEncoderKernels && N >= 2 && uint(K-1) < celtMaxPulses {
+		observeEncoderKernelDispatch(kernelPvqSearch)
+		w := alloc(&sc.pvqY, N)
+		return int16(opPvqSearchARMv6(&X[:N:len(X)][0], &iy[:N:len(iy)][0], &w[0], K, N))
+	}
+	return opPvqSearchGo(X, iy, K, N, sc)
+}
+
+// celtMaxPulses is CELT_MAX_PULSES (rate.h:35), the largest K of the pulse cache.
+const celtMaxPulses = 128
+
+// opPvqSearchGo is the search in Go and the reference of opPvqSearchARMv6.
+//
 // Rounding-brittle Layer-C code, transliterated verbatim except for the position search
 // described below. The load-bearing detail is that yy is an opus_val16 (int16)
 // accumulator: every MAC16_16/ADD16 result is truncated back to int16 on assignment, and
@@ -315,12 +341,9 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 // value directly.
 //
 // The search for the best position of each pulse (vq.c:316-351) is in its own function,
-// pvqArgmaxGo or the ARMv6 pvqArgmaxAsm; pvqArgmaxRef keeps the C expression. Both forms
-// give its result for a band norm up to 2.8 (1.0 is 2^normShift); the encoder stays below
-// 1.49.
-//
-// The ENABLE_QEXT op_pvq_search_N2 / _extra refine variants are excluded.
-func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
+// pvqArgmaxGo; pvqArgmaxRef keeps the C expression. pvqArgmaxGo gives its result for a band
+// norm up to 2.8 (1.0 is 2^normShift); the encoder stays below 1.49.
+func opPvqSearchGo(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 	// X and iy are caller-owned windows (algQuant passes its own X parameter and
 	// an alloc(&sc.pvqIy, N) slice); re-slicing both to the exact length N here,
 	// where N is otherwise opaque to this function's compiled body, is what lets
@@ -408,14 +431,7 @@ func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 		// The squared magnitude term gets added anyway, so add it out of the loop.
 		yy = fixedmath.ADD16(yy, 1)
 
-		// The choice is made here because a dispatcher would be over the inlining budget,
-		// and a second call per pulse is measurable on an ARM1176.
-		if hasPvqArgmaxAsm {
-			observePvqArgmaxDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
-			bestID = pvqArgmaxAsm(X, y, xy, yy, rshift)
-		} else {
-			bestID = pvqArgmaxGo(X, y, xy, yy, rshift)
-		}
+		bestID = pvqArgmaxGo(X, y, xy, yy, rshift)
 
 		// Updating the sums of the new pulse(s).
 		xy = fixedmath.ADD32(xy, X[bestID])
@@ -525,8 +541,14 @@ func celtAtan2pNorm(y, x int32) int32 {
 // StereoItheta is the FIXED_POINT stereo_itheta (vq.c:722): the mid/side energy
 // angle (itheta, Q30 via celt_atan2p_norm) for the stereo pair X, Y over N
 // samples. stereo != 0 selects the per-sample mid/side accumulation; otherwise it
-// uses the plain per-channel norm energies.
+// uses the plain per-channel norm energies. Those fit an int32 for a norm below 2.8 (1.0
+// is 2^normShift), which holds for every band of the encoder and is not checked here;
+// above it stereoIthetaARMv6 and the Go path differ.
 func StereoItheta(X, Y []int32, stereo, N int) int32 {
+	if hasEncoderKernels && stereo == 0 && N > 0 {
+		observeEncoderKernelDispatch(kernelStereoItheta)
+		return stereoIthetaARMv6(&X[:N:len(X)][0], &Y[:N:len(Y)][0], N)
+	}
 	var Emid, Eside int32 // opus_val32
 	if stereo != 0 {
 		for i := 0; i < N; i++ {

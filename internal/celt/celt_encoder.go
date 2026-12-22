@@ -533,6 +533,11 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 // celtMaxabs32 cannot return, would break that; a frame stays below 1<<28.
 func transientHighPass(tmp []int16, in []int32, inShift int) {
 	s := inShift & 31
+	if hasEncoderKernels && len(tmp) > 0 && len(tmp)&1 == 0 {
+		observeEncoderKernelDispatch(kernelTransientHighPass)
+		transientHighPassARMv6(tmp, in[:len(tmp):len(in)], s)
+		return
+	}
 	var mem0, mem1 int32
 	for i, v := range in[:len(tmp):len(in)] {
 		x := v >> s
@@ -550,6 +555,10 @@ func transientHighPass(tmp []int16, in []int32, inShift int) {
 // samples within +-32767. forwardShift is 4, or 5 with weak transients allowed.
 func transientForward(tmp []int16, normShl, forwardShift int) (mean int32) {
 	ns, fs := normShl&31, forwardShift&31
+	if hasEncoderKernels && len(tmp) > 0 && len(tmp)&3 == 0 && fs == 4 {
+		observeEncoderKernelDispatch(kernelTransientForward)
+		return transientForwardARMv6(tmp, ns)
+	}
 	var mem0 int32
 	rnd := int32(1) << fs >> 1
 	for i, j := 0, 1; j < len(tmp); i, j = i+1, j+2 {
@@ -565,6 +574,10 @@ func transientForward(tmp []int16, normShl, forwardShift int) (mean int32) {
 // transientBackward is the pass that finds the pre-echo threshold (celt_encoder.c:383-399),
 // a backward masking of 13.9 dB/ms. It returns the largest value it leaves in tb.
 func transientBackward(tb []int16) (maxE int16) {
+	if hasEncoderKernels && len(tb) > 0 && len(tb)&1 == 0 {
+		observeEncoderKernelDispatch(kernelTransientBackward)
+		return int16(transientBackwardARMv6(tb))
+	}
 	var mem0 int32
 	for i := len(tb) - 1; i >= 0; i-- {
 		mem0 += (int32(tb[i])<<4 - mem0 + 4) >> 3

@@ -50,6 +50,9 @@ func qconst32Float(x float32, bits int) int32 {
 // computed in float32 to match the C literal exactly.
 var sqrt2Inv31 = qconst32Float(0.70710678, 31)
 
+// haarK is sqrt2Inv31 doubled, less 1<<32: x*sqrt2Inv31 >> 31 = x + (x*haarK >> 32).
+var haarK = int32(2*int64(sqrt2Inv31) - 1<<32)
+
 // eMeans is the FIXED_POINT const signed char eMeans[25] (quant_bands.c:44): the
 // mean energy in each band, quantized in Q4. denormalise_bands shifts it into
 // Q(DB_SHIFT) with DB_SHIFT-4.
