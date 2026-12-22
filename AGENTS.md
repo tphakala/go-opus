@@ -128,7 +128,7 @@ Run `task check` before pushing, and `task reftest` and `task test:poison` for a
 
 ## Review guidance
 
-For CodeRabbit, Copilot and human reviewers. Rate findings on what a caller of the library would see.
+Rate findings on what a caller of the library would see.
 
 Flag these, they are real defects here:
 
