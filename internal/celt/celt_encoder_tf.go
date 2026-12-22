@@ -44,11 +44,17 @@ func tfCopyL1(dst, src []int32) int32 {
 }
 
 // tfHaar1L1 is haar1(tmp, N>>k, 1<<k) followed by the sum of l1_metric
-// (celt_encoder.c:728-730) over x, whose length is N.
+// (celt_encoder.c:728-730) over x, whose length is N. The NEON and AVX2 kernels take whole
+// groups of eight at strides 1 to 8, which is every shape of a 20 ms frame. The other
+// shapes, from shorter frames, run the Go path.
 func tfHaar1L1(x []int32, k int) int32 {
 	if hasEncoderKernels && len(x) > 0 && len(x)&(2<<k-1) == 0 {
 		observeEncoderKernelDispatch(kernelTfHaar1L1)
 		return tfHaar1L1ARMv6(x, 1<<k, haarK)
+	}
+	if hasEncoderKernels64 && uint(k) < 4 && len(x) > 0 && len(x)&(2<<k-1|7) == 0 {
+		observeEncoderKernelDispatch(kernelTfHaar1L1)
+		return tfHaar1L1Kernel(x, 1<<k, sqrt2Inv31)
 	}
 	haar1(x, len(x)>>k, 1<<k)
 	return sumAbsShifted(x, normShift-14)

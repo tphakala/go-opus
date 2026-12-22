@@ -5,7 +5,7 @@ package celt
 // Dispatch observation, default build. The observe* calls the SIMD dispatchers
 // make (comb_simd.go, bandgain_simd.go, pitch_simd.go, maxabs_simd.go,
 // spreading_hist_{amd64,arm64}.go, fft_kernels_{amd64,arm64,arm}.go,
-// mdct_kernels_{amd64,arm64,arm}.go, the FFT downshift in kiss_fft.go, and the ARMv6
+// mdct_kernels_{amd64,arm64,arm}.go, the FFT downshift in kiss_fft.go, and the
 // encoder kernels (encoder_kernels.go lists them)) compile to these empty functions, which
 // the compiler inlines to nothing, so a normal build carries no counter and no cost (the
 // comb zero-alloc guarantee and the tuned hot-path codegen are unaffected). The counting
@@ -57,6 +57,6 @@ func observeMDCTPostRotateDispatch()  {}
 func observeIMDCTPreRotateDispatch()  {}
 func observeIMDCTPostRotateDispatch() {}
 
-// observeEncoderKernelDispatch marks the ARMv6 encoder kernels, one counter per kernel
+// observeEncoderKernelDispatch marks the encoder kernels, one counter per kernel
 // (encoder_kernels.go).
 func observeEncoderKernelDispatch(encoderKernel) {}

@@ -2,7 +2,7 @@
 
 package celt
 
-// This target has no encoder kernels, so the functions below are never called.
+// This target has none of the ARMv6 encoder kernels, so the functions below are never called.
 const hasEncoderKernels = false
 
 func opPvqSearchARMv6(x, iy, w *int32, k, n int) (yy int32)               { panic("unreachable") }
