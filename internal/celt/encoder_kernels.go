@@ -1,7 +1,7 @@
 package celt
 
 // encoderKernel names a kernel of the encoder for observeEncoderKernelDispatch. All are
-// ARMv6 kernels; kernelTfHaar1L1 is also the NEON and AVX2 kernel.
+// ARMv6 kernels; kernelPvqSearch and kernelTfHaar1L1 are also NEON and AVX2 kernels.
 type encoderKernel int
 
 const (

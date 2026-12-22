@@ -1,6 +1,9 @@
 package celt
 
-import "testing"
+import (
+	"math/rand"
+	"testing"
+)
 
 // TestTfL1KernelGuardPages runs the NEON or AVX2 kernel of tfHaar1L1 on slices that end
 // right before an unreadable page and that start right after one, to catch an access
@@ -14,6 +17,32 @@ func TestTfL1KernelGuardPages(t *testing.T) {
 		for _, n := range []int{8, 16, 24, 176} {
 			for k := 0; k < 4 && n%(2<<k) == 0; k++ {
 				tfHaar1L1Kernel(guarded[int32](t, n, atEnd), 1<<k, sqrt2Inv31)
+			}
+		}
+	}
+}
+
+// TestPvqSearchKernelGuardPages does the same for the two kernels of the PVQ search.
+func TestPvqSearchKernelGuardPages(t *testing.T) {
+	if !hasEncoderKernels64 {
+		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
+	}
+	r := rand.New(rand.NewSource(0x39))
+	for _, atEnd := range []bool{false, true} {
+		for _, n := range []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 176} {
+			x, sx := guarded[int32](t, n, atEnd), guarded[int32](t, n, atEnd)
+			w := guarded[int32](t, 2*((n+7)&^7), atEnd)
+			for _, c := range []struct {
+				k       int
+				project bool
+			}{{1, false}, {1, true}, {3, true}, {128, true}} {
+				fillPvqBand(r, x, 1)
+				sum := pvqScaleKernel(&x[0], &sx[0], &w[0], n, normShift-14)
+				rcp := 0
+				if c.project {
+					rcp = c.k << 15 / int(sum+1)
+				}
+				pvqPulsesKernel(&w[0], &sx[0], n, c.k, rcp)
 			}
 		}
 	}

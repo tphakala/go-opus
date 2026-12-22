@@ -105,3 +105,303 @@ done:
     VADDV V7.S4, V7
     FMOVS F7, l1+40(FP)
     RET
+
+// The PVQ search: opPvqSearchGo (vq.go) from the scaling on, less the reciprocal, which
+// opPvqSearch64 computes between the two kernels. n is at least 8.
+//
+// pvqScaleNEON writes |x| and then y, twice the pulses at each position, to w as halfwords,
+// both padded to a multiple of 8. A padding position has x 0 and y 0x3000: its numerator is
+// at most that of any position of the band and its denominator is greater, so it never wins.
+//
+// The arrays of n words cannot be padded. Loops over them stop short of the last vector,
+// which ends at the last value, overlaps the one before it and is loaded before the first
+// store.
+//
+// Position search, on eight halfwords at a time. With xy = h<<s + l, (xy+x)>>s is
+// h + ((x+l)>>s), and x+l is at most 23170+255 for a band norm below 2.8, so the sum fits a
+// halfword. SQDMULH of that value with itself is its square >> 15, the numerator. The
+// denominator is yy+y. num*bestden > den*bestnum decides, in words. It is strict, so a tie
+// within a lane keeps the earlier position; between lanes the lower index wins a tie.
+
+// 8 halfwords of 0, 8 of 0x3000; 4 words of 0, 4 of -1; the indices 0 to 7.
+DATA pvqTab<>+0x00(SB)/8, $0
+DATA pvqTab<>+0x08(SB)/8, $0
+DATA pvqTab<>+0x10(SB)/8, $0x3000300030003000
+DATA pvqTab<>+0x18(SB)/8, $0x3000300030003000
+DATA pvqTab<>+0x20(SB)/8, $0
+DATA pvqTab<>+0x28(SB)/8, $0
+DATA pvqTab<>+0x30(SB)/8, $-1
+DATA pvqTab<>+0x38(SB)/8, $-1
+DATA pvqTab<>+0x40(SB)/8, $0x0003000200010000
+DATA pvqTab<>+0x48(SB)/8, $0x0007000600050004
+GLOBL pvqTab<>(SB), RODATA|NOPTR, $0x50
+
+// func pvqScaleNEON(x, sx, w *int32, n, shift int) (sum int32)
+TEXT ·pvqScaleNEON(SB), NOSPLIT, $0-44
+    MOVD x+0(FP), R0
+    MOVD sx+8(FP), R1
+    MOVD w+16(FP), R2
+    MOVD n+24(FP), R3
+    MOVD shift+32(FP), R4
+    MOVD $pvqTab<>(SB), R14
+    ADD  $7, R3, R5
+    AND  $~7, R5                  // n rounded up to 8
+    ADD  R5<<1, R2, R6            // y
+    SUB  $16, R6, R7
+    VEOR V31.B16, V31.B16, V31.B16
+    VST1 [V31.H8], (R7)           // the last group of x, for its padding
+    SUBS $8, R5, R8
+    BEQ  ylast
+yzero:
+    VST1.P [V31.H8], 16(R6)
+    SUBS $8, R8
+    BNE  yzero
+ylast:
+    SUB  R3, R5, R7
+    ADD  R7<<1, R14, R7
+    VLD1 (R7), [V0.H8]
+    VST1 [V0.H8], (R6)            // y of the last group, with 0x3000 in the padding
+
+    MOVD $1, R7
+    LSL  R4, R7
+    LSR  $1, R7
+    VDUP R7, V29.S4               // rounding bias
+    NEG  R4, R7
+    VDUP R7, V30.S4
+    VEOR V28.B16, V28.B16, V28.B16
+    SUB  $4, R3, R8               // the last four, loaded before anything is stored
+    ADD  R8<<2, R0, R9
+    ADD  R8<<2, R1, R10
+    ADD  R8<<1, R2, R11
+    VLD1 (R9), [V2.S4]
+scale:
+    VLD1 (R0), [V0.S4]
+    VADD V29.S4, V0.S4, V0.S4
+    VSSHL V30.S4, V0.S4, V0.S4
+    VST1.P [V0.S4], 16(R1)
+    VABS V0.S4, V0.S4
+    VST1.P [V0.S4], 16(R0)
+    VADD V0.S4, V28.S4, V28.S4
+    VXTN V0.S4, V1.H4
+    VST1.P [V1.H4], 8(R2)
+    SUBS $4, R8
+    BGT  scale
+    // R8 is minus the number of these that the loop has done
+    VADD V29.S4, V2.S4, V2.S4
+    VSSHL V30.S4, V2.S4, V2.S4
+    VST1 [V2.S4], (R10)
+    VABS V2.S4, V2.S4
+    VST1 [V2.S4], (R9)
+    VXTN V2.S4, V1.H4
+    VST1 [V1.H4], (R11)
+    ADD  $0x30, R14
+    ADD  R8<<2, R14, R7
+    VLD1 (R7), [V1.S4]            // drops what the sum has already
+    VAND V1.B16, V2.B16, V2.B16
+    VADD V2.S4, V28.S4, V28.S4
+    VADDV V28.S4, V28
+    FMOVS F28, sum+40(FP)
+    RET
+
+// func pvqPulsesNEON(w, sx *int32, n, k, rcp int) (yy int32)
+TEXT ·pvqPulsesNEON(SB), NOSPLIT, $0-44
+    MOVD w+0(FP), R0
+    MOVD n+16(FP), R2
+    MOVD k+24(FP), R3
+    MOVD rcp+32(FP), R4
+    ADD  $7, R2, R5
+    AND  $~7, R5                  // n rounded up to 8
+    ADD  R5<<1, R0, R1            // y
+    MOVD ZR, R6                   // xy
+    MOVD ZR, R7                   // yy
+    MOVD R3, R8                   // pulses left
+    CBZ  R4, place
+
+    VDUP R4, V0.H8
+    VEOR V1.B16, V1.B16, V1.B16   // pulses
+    VEOR V2.B16, V2.B16, V2.B16   // yy
+    VEOR V3.B16, V3.B16, V3.B16   // xy
+    MOVD R0, R9
+    MOVD R1, R10
+    MOVD R5, R11
+project:
+    VLD1.P 16(R9), [V4.H8]
+    VLD1 (R10), [V6.H8]
+    WORD $0x4E60B485 // SQDMULH V5.8H, V4.8H, V0.8H
+    VADD V5.H8, V1.H8, V1.H8
+    VMLA V5.H8, V5.H8, V2.H8
+    VSMLAL V4.H4, V5.H4, V3.S4
+    VSMLAL2 V4.H8, V5.H8, V3.S4
+    VADD V5.H8, V6.H8, V6.H8
+    VADD V5.H8, V6.H8, V6.H8
+    VST1.P [V6.H8], 16(R10)
+    SUBS $8, R11
+    BNE  project
+    VADDV V1.H8, V1
+    VADDV V2.H8, V2
+    VADDV V3.S4, V3
+    VMOV V1.H[0], R9
+    VMOV V2.H[0], R7
+    VMOV V3.S[0], R6
+    SUB  R9, R8
+    ADD  $3, R2, R9
+    CMP  R9, R8
+    BLE  place
+    // More than n+3 pulses left: all of them go to position 0.
+    MOVHU (R1), R10
+    ADD  R8, R10, R11
+    MADD R8, R7, R11, R7          // yy += left*(left + y)
+    ADD  R8<<1, R10
+    MOVH R10, (R1)
+    B    signs
+
+place:
+    CMP  $0, R8
+    BLE  signs
+    SUB  R8, R3                   // pulses placed
+    MOVD $pvqTab<>+0x40(SB), R9
+    VLD1 (R9), [V30.H8]
+    MOVD $8, R9
+    VDUP R9, V31.H8
+
+pulse:
+    ADD  $1, R3
+    ADD  $1, R7
+    CLZW R3, R9
+    MOVD $32, R10
+    SUB  R9, R10                  // rshift
+    ASR  R10, R6, R11
+    LSL  R10, R11, R12
+    SUB  R12, R6, R12
+    NEG  R10, R10
+    VDUP R11, V16.H8              // xy >> rshift
+    VDUP R12, V17.H8              // xy & (1<<rshift - 1)
+    VDUP R10, V18.H8
+    VDUP R7, V19.H8
+    MOVD R0, R9
+    MOVD R1, R10
+    VLD1.P 16(R9), [V0.H8]
+    VLD1.P 16(R10), [V22.H8]
+    VADD V17.H8, V0.H8, V0.H8
+    VSSHL V18.H8, V0.H8, V0.H8
+    VADD V16.H8, V0.H8, V0.H8
+    WORD $0x4E60B414 // SQDMULH V20.8H, V0.8H, V0.8H
+    VADD V19.H8, V22.H8, V22.H8
+    VORR V30.B16, V30.B16, V24.B16
+    SUBS $8, R5, R11
+    BEQ  reduce
+    VADD V31.H8, V30.H8, V29.H8
+group:
+    VLD1.P 16(R9), [V0.H8]
+    VLD1.P 16(R10), [V2.H8]
+    VADD V17.H8, V0.H8, V0.H8
+    VSSHL V18.H8, V0.H8, V0.H8
+    VADD V16.H8, V0.H8, V0.H8
+    WORD $0x4E60B401 // SQDMULH V1.8H, V0.8H, V0.8H
+    VADD V19.H8, V2.H8, V2.H8
+    VSMULL V22.H4, V1.H4, V3.S4
+    VSMULL2 V22.H8, V1.H8, V4.S4
+    VSMLSL V20.H4, V2.H4, V3.S4
+    VSMLSL2 V20.H8, V2.H8, V4.S4
+    VCMGT $0, V3.S4, V3.S4
+    VCMGT $0, V4.S4, V4.S4
+    VUZP1 V4.H8, V3.H8, V3.H8
+    VBIT V3.B16, V1.B16, V20.B16
+    VBIT V3.B16, V2.B16, V22.B16
+    VBIT V3.B16, V29.B16, V24.B16
+    VADD V31.H8, V29.H8, V29.H8
+    SUBS $8, R11
+    BNE  group
+
+reduce:
+    // eight lanes to four: num in V20, den in V22, index in V24
+    VDUP V20.D[1], V21.D2
+    VDUP V22.D[1], V23.D2
+    VDUP V24.D[1], V25.D2
+    VCMGT V25.H4, V24.H4, V26.H4
+    VSXTL V26.H4, V26.S4          // -1 where a tie goes to the upper lane
+    VSMULL V22.H4, V21.H4, V27.S4
+    VSMLSL V20.H4, V23.H4, V27.S4
+    VCMGT V26.S4, V27.S4, V27.S4
+    VXTN V27.S4, V27.H4
+    VBIT V27.B8, V21.B8, V20.B8
+    VBIT V27.B8, V23.B8, V22.B8
+    VBIT V27.B8, V25.B8, V24.B8
+    VMOV V20.D[0], R16
+    VMOV V22.D[0], R17
+    VMOV V24.D[0], R19
+    // lanes 0 and 1
+    UBFX $0, R16, $16, R20
+    UBFX $16, R16, $16, R21
+    UBFX $0, R17, $16, R22
+    UBFX $16, R17, $16, R23
+    UBFX $0, R19, $16, R24
+    UBFX $16, R19, $16, R25
+    MULW R22, R21, R9
+    MSUBW R23, R9, R20, R9
+    CMPW R25, R24                 // carry when the second index is the lower one
+    ADCW ZR, R9
+    CMPW $0, R9
+    CSELW GT, R21, R20, R20
+    CSELW GT, R23, R22, R22
+    CSELW GT, R25, R24, R24
+    // lanes 2 and 3
+    UBFX $32, R16, $16, R10
+    LSR  $48, R16, R11
+    UBFX $32, R17, $16, R12
+    LSR  $48, R17, R13
+    UBFX $32, R19, $16, R14
+    LSR  $48, R19, R25
+    MULW R12, R11, R9
+    MSUBW R13, R9, R10, R9
+    CMPW R25, R14
+    ADCW ZR, R9
+    CMPW $0, R9
+    CSELW GT, R11, R10, R10
+    CSELW GT, R13, R12, R12
+    CSELW GT, R25, R14, R14
+    // the two winners
+    MULW R22, R10, R9
+    MSUBW R12, R9, R20, R9
+    CMPW R14, R24
+    ADCW ZR, R9
+    CMPW $0, R9
+    CSELW GT, R14, R24, R9
+
+    ADD  R9<<1, R0, R10
+    ADD  R9<<1, R1, R11
+    MOVHU (R10), R10
+    MOVHU (R11), R12
+    ADD  R10, R6
+    ADD  R12, R7
+    ADD  $2, R12
+    MOVH R12, (R11)
+    SUBS $1, R8
+    BNE  pulse
+
+signs:
+    MOVW R7, yy+40(FP)
+    MOVD sx+8(FP), R0
+    SUB  $4, R2                   // the last four, loaded before anything is stored
+    ADD  R2<<2, R0, R9
+    ADD  R2<<1, R1, R10
+    VLD1 (R9), [V2.S4]
+    VLD1 (R10), [V3.H4]
+sign:
+    VLD1 (R0), [V0.S4]
+    VLD1.P 8(R1), [V1.H4]
+    VSSHR $31, V0.S4, V0.S4
+    VUSHLL $0, V1.H4, V1.S4
+    VUSHR $1, V1.S4, V1.S4
+    VEOR V0.B16, V1.B16, V1.B16
+    VSUB V0.S4, V1.S4, V1.S4
+    VST1.P [V1.S4], 16(R0)
+    SUBS $4, R2
+    BGT  sign
+    VSSHR $31, V2.S4, V2.S4
+    VUSHLL $0, V3.H4, V3.S4
+    VUSHR $1, V3.S4, V3.S4
+    VEOR V2.B16, V3.B16, V3.B16
+    VSUB V2.S4, V3.S4, V3.S4
+    VST1 [V3.S4], (R9)
+    RET

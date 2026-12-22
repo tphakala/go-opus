@@ -313,9 +313,10 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 // maximise the projection onto X, returning the coded pulse vector in iy and yy =
 // the (int16-truncated) running sum of squares that normalise_residual consumes.
 //
-// On ARMv6 opPvqSearchARMv6 runs the whole search for every N and K of the pulse cache;
-// opPvqSearchGo runs it otherwise. The two agree for a band norm below 2.8 (1.0 is
-// 2^normShift), which is not checked here; the encoder stays below 1.49.
+// On ARMv6 opPvqSearchARMv6 runs the whole search for every N and K of the pulse cache. With
+// NEON or AVX2 opPvqSearch64 runs it for a band of 8 values or more. opPvqSearchGo does the
+// rest. All agree for a band norm below 2.8 (1.0 is 2^normShift), which is not checked here;
+// the encoder stays below 1.49.
 //
 // The ENABLE_QEXT op_pvq_search_N2 / _extra refine variants are excluded.
 func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
@@ -324,13 +325,38 @@ func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 		w := alloc(&sc.pvqY, N)
 		return int16(opPvqSearchARMv6(&X[:N:len(X)][0], &iy[:N:len(iy)][0], &w[0], K, N))
 	}
+	if hasEncoderKernels64 && N >= 8 && uint(K-1) < celtMaxPulses {
+		observeEncoderKernelDispatch(kernelPvqSearch)
+		return opPvqSearch64(X[:N:len(X)], iy[:N:len(iy)], K, sc)
+	}
 	return opPvqSearchGo(X, iy, K, N, sc)
+}
+
+// opPvqSearch64 is opPvqSearchGo on the NEON and AVX2 kernels, for a band of 8 values or
+// more. The shift and the reciprocal stay in Go: they are scalar, and brittle to round.
+func opPvqSearch64(X, iy []int32, K int, sc *scratch) int16 {
+	N := len(X)
+	w := alloc(&sc.pvqY, 2*((N+7)&^7))
+	shift := (fixedmath.Celt_ilog2(1+celtInnerProdNormShift(X, X, N)) + 1) / 2
+	shift = fixedmath.IMAX(0, shift+(normShift-14)-14)
+	sum := pvqScaleKernel(&X[0], &iy[0], &w[0], N, shift)
+	rcp := 0
+	if K > N>>1 {
+		if sum <= int32(K) {
+			// The band becomes a pulse at 0. Its shift was 0 and is 0 again, so the Go form
+			// can start over from the signed values.
+			copy(X, iy)
+			return opPvqSearchGo(X, iy, K, N, sc)
+		}
+		rcp = int(fixedmath.EXTRACT16(fixedmath.MULT16_32_Q16(int16(K), fixedmath.Celt_rcp(sum))))
+	}
+	return int16(pvqPulsesKernel(&w[0], &iy[0], N, K, rcp))
 }
 
 // celtMaxPulses is CELT_MAX_PULSES (rate.h:35), the largest K of the pulse cache.
 const celtMaxPulses = 128
 
-// opPvqSearchGo is the search in Go and the reference of opPvqSearchARMv6.
+// opPvqSearchGo is the search in Go and the reference of the ARMv6, NEON and AVX2 kernels.
 //
 // Rounding-brittle Layer-C code, transliterated verbatim except for the position search
 // described below. The load-bearing detail is that yy is an opus_val16 (int16)
