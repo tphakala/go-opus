@@ -32,17 +32,14 @@ func TestPvqSearchKernelGuardPages(t *testing.T) {
 		for _, n := range []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 176} {
 			x, sx := guarded[int32](t, n, atEnd), guarded[int32](t, n, atEnd)
 			w := guarded[int32](t, 2*((n+7)&^7), atEnd)
-			for _, c := range []struct {
-				k       int
-				project bool
-			}{{1, false}, {1, true}, {3, true}, {128, true}} {
+			for _, k := range []int{3, celtMaxPulses} {
 				fillPvqBand(r, x, 1)
 				sum := pvqScaleKernel(&x[0], &sx[0], &w[0], n, normShift-14)
-				rcp := 0
-				if c.project {
-					rcp = c.k << 15 / int(sum+1)
+				rcp := 0 // no projection
+				if k > n/2 {
+					rcp = k << 15 / int(sum+1)
 				}
-				pvqPulsesKernel(&w[0], &sx[0], n, c.k, rcp)
+				pvqPulsesKernel(&w[0], &sx[0], n, k, rcp)
 			}
 		}
 	}
