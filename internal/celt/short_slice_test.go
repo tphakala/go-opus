@@ -154,6 +154,9 @@ func TestShortSlicePanics(t *testing.T) {
 			clear(s)
 			specialHybridFolding(m, make([]int32, n), s, 17, 1, 1)
 		}},
+		{"tfCopyL1 dst", 16, simdSentinel, func(s []int32, n int) {
+			tfCopyL1(s, make([]int32, n))
+		}},
 		{"runPrefilter prefilterMem", combfilterMaxperiod, simdSentinel, func(s []int32, n int) {
 			// N 120 is below maxPeriod, so the memory update takes the move
 			// branch; enabled 0 skips the pitch search.
@@ -188,6 +191,11 @@ func TestShortSlicePanics(t *testing.T) {
 	for _, r := range rows {
 		opustest.ProbeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
 	}
+
+	// Apart from the table because its slice is int16.
+	opustest.ProbeShort(t, "pitchDownsample2 xLp", 180, 179, int16(0x5A5A), func(s []int16, n int) {
+		pitchDownsample2(make([]int32, 240), make([]int32, 2*n-240), s, &scratch{})
+	})
 
 	// The rows below shorten a slice that is only read.
 	opustest.ProbeShort(t, "celtPreemphasis mono pcmp", 64, 63, 1000, func(s []int16, n int) {
