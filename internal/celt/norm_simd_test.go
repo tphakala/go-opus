@@ -1,0 +1,53 @@
+package celt
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+)
+
+func checkInnerProdNormShift(t *testing.T, x, y []int32, length int) {
+	t.Helper()
+	got, want := celtInnerProdNormShift(x, y, length), celtInnerProdNormShiftGeneric(x, y, length)
+	if got != want {
+		t.Fatalf("length %d: got %d, want %d\nx = %v\ny = %v", length, got, want, x, y)
+	}
+}
+
+func TestCeltInnerProdNormShiftMatchesScalar(t *testing.T) {
+	r := rand.New(rand.NewSource(0x39))
+	// The operands are longer than any length, so a kernel that runs past it differs.
+	const maxLen, slack = 200, 8
+	// Offset by one, MinInt32 meets MaxInt32.
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -1024, 1023}, maxLen+slack+1)
+	for length := -1; length <= maxLen; length++ {
+		x, y := fillRandI32(r, maxLen+slack), fillRandI32(r, maxLen+slack)
+		checkInnerProdNormShift(t, x, y, length)
+		checkInnerProdNormShift(t, x, x, length)
+		checkInnerProdNormShift(t, edges, edges[1:], length)
+		checkInnerProdNormShift(t, edges, edges, length)
+	}
+}
+
+// TestCeltInnerProdNormShiftShortOperandPanics checks that an operand without room for
+// length values panics: i32.DotProduct alone would sum over the shorter operand.
+func TestCeltInnerProdNormShiftShortOperandPanics(t *testing.T) {
+	const n = 16
+	full, short := make([]int32, n), make([]int32, n-1)
+	short = short[:len(short):len(short)]
+	if !panics(func() { celtInnerProdNormShift(short, full, n) }) {
+		t.Error("short x: no panic")
+	}
+	if !panics(func() { celtInnerProdNormShift(full, short, n) }) {
+		t.Error("short y: no panic")
+	}
+}
+
+func FuzzCeltInnerProdNormShift(f *testing.F) {
+	f.Add(fuzzBand(16), uint8(0), uint8(0))
+	f.Add(fuzzBand(96), uint8(0), uint8(9))
+	f.Fuzz(func(t *testing.T, data []byte, shiftX, shiftY uint8) {
+		n := min(len(data)/8, 176)
+		checkInnerProdNormShift(t, fuzzI32(data, n, shiftX), fuzzI32(data[4*n:], n, shiftY), n)
+	})
+}
