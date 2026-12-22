@@ -14,8 +14,7 @@ import (
 
 // l1Metric is the end of l1_metric (celt_encoder.c:650): it biases the L1 norm of a band
 // towards good frequency resolution, to score a candidate time-frequency split. sum is
-// the loop over tmp, which tfCopyL1 and tfHaar1L1 run together with the pass that
-// produces tmp.
+// the loop over tmp, which tfCopyL1 and tfHaar1L1 run after the pass that produces tmp.
 //
 // Type note on that loop: C's ABS16 (arch.h:227) and EXTEND32 (arch.h:310) are
 // type-agnostic macros, and there they are applied to SHR32(tmp[i], NORM_SHIFT-14),

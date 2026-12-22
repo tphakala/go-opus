@@ -123,19 +123,19 @@ func DCReject(in []int16, cutoffHz int32, out []int16, hpMem *[4]int32, length, 
 	shift := fixedmath.Celt_ilog2(fs / (cutoffHz * 4))
 	// The C first clamps the input to 65535, "to avoid any wrap-around" (:491). That cannot
 	// act on 16-bit input, only under ENABLE_RES24, and is left out.
-	sh := shift & 31
-	rnd := int32(1) << sh >> 1
 	if channels == 1 {
-		hpMem[0] = dcRejectMono(out[:length:len(out)], in[:length], hpMem[0], sh, rnd)
+		hpMem[0] = dcRejectMono(out[:length:len(out)], in[:length], hpMem[0], shift)
 		return
 	}
+	sh := shift & 31
+	rnd := int32(1) << sh >> 1
 	for c := 0; c < channels; c++ {
 		m := hpMem[2*c]
 		for i := 0; i < length; i++ {
 			y := int32(in[channels*i+c])<<14 - m
 			// The C reads the old hp_mem in both lines; y already holds the difference.
 			m += (y + rnd) >> sh
-			out[channels*i+c] = int16(fixedmath.SATURATE((y+1<<13)>>14, 32767))
+			out[channels*i+c] = fixedmath.SROUND16(y, 14)
 		}
 		hpMem[2*c] = m
 	}
@@ -144,11 +144,13 @@ func DCReject(in []int16, cutoffHz int32, out []int16, hpMem *[4]int32, length, 
 // dcRejectMono is the loop of DCReject for one channel; it returns the new memory.
 // SATURATE limits to +-32767, so -32768 is out of range too. Only full-scale input gets
 // there, which is why the clamp sits behind one test.
-func dcRejectMono(out, in []int16, m int32, sh int, rnd int32) int32 {
+func dcRejectMono(out, in []int16, m int32, shift int) int32 {
+	sh := shift & 31
+	rnd := int32(1) << sh >> 1
 	in = in[:len(out)]
 	for i, v := range in {
 		y := int32(v)<<14 - m
-		m += (y + rnd) >> (sh & 31)
+		m += (y + rnd) >> sh
 		y = (y + 1<<13) >> 14
 		if y != int32(int16(y)) || y == -32768 {
 			y = fixedmath.SATURATE(y, 32767)

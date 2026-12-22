@@ -123,15 +123,16 @@ func TestPitchDecimate2MatchesGeneralLoop(t *testing.T) {
 }
 
 // TestPitchDownsample2MatchesPitchDownsample pins the seam: the sample at the start of the
-// second piece takes its left neighbour from the first. It also checks that the scale comes
-// from the peak of both pieces. The four sizes are the frame lengths of the 48 kHz encoder.
+// second piece takes its left neighbour from the first. The bit widths of the two pieces
+// differ both ways round, so that a scale taken from one of them alone fails. The sizes are
+// the frame lengths of the 48 kHz encoder.
 func TestPitchDownsample2MatchesPitchDownsample(t *testing.T) {
 	const na = combfilterMaxperiod
 	for _, nb := range []int{120, 240, 480, 960} {
-		for _, bits := range []uint{8, 20, 30, 32} {
+		for _, bits := range [][2]uint{{8, 8}, {20, 30}, {30, 20}, {32, 32}} {
 			x := randI32(int64(nb), na+nb)
 			for i := range x {
-				x[i] >>= 32 - bits
+				x[i] >>= 32 - bits[min(i/na, 1)]
 			}
 			got := make([]int16, (na+nb)/2)
 			pitchDownsample2(x[:na], x[na:], got, &scratch{})
@@ -182,11 +183,10 @@ func TestNormalizeToneInputMatchesScalar(t *testing.T) {
 	const n = 960
 	for amp := int32(1); amp <= math.MaxInt16; amp += amp/4 + 1 {
 		x := make([]int16, n)
-		energy := int32(n)
 		for i, v := range randI32(int64(amp), n) {
 			x[i] = int16(v % (amp + 1))
-			energy = fixedmath.ADD32(energy, fixedmath.SHR32(fixedmath.MULT16_16(x[i], x[i]), 10))
 		}
+		energy := int32(n) + celtInnerProdShiftedGeneric(x, 0, x, 0, n, 10)
 		want := slices.Clone(x)
 		if shift := 5 - (28-fixedmath.Celt_ilog2(energy))/2; shift > 0 {
 			for i, v := range x {

@@ -26,9 +26,10 @@ const (
 // depends on simd's CPU flags, so SIMD_DISABLE=all selects spreadingHistGo. This
 // file holds the shared constants, the pure-Go form and the C-shaped reference.
 //
-// spreadingHistGeneric is bit-exact against C spreading_decision through
-// TestSpreadingDecisionMatchesC, and is the oracle the SIMD kernels are checked
-// against in TestSpreadingHistMatchesGeneric. Callers pass N with N <= len(x).
+// spreadingHistGeneric is the C loop, and the oracle the SIMD kernels and
+// spreadingHistGo are checked against in TestSpreadingHistMatchesGeneric. What
+// spreadingHist runs is compared with C spreading_decision itself in
+// TestSpreadingDecisionMatchesC. Callers pass N with N <= len(x).
 func spreadingHistGeneric(x []int32, N int) (t0, t1, t2 int) {
 	if N <= 0 {
 		return 0, 0, 0
@@ -57,7 +58,11 @@ func spreadingHistGeneric(x []int32, N int) (t0, t1, t2 int) {
 // a kernel, or with it switched off, runs this form.
 func spreadingHistGo(x []int32) (t0, t1, t2 int) {
 	n := int32(len(x))
-	l0, l1, l2 := (spreadThr0+n-1)/n, (spreadThr1+n-1)/n, (spreadThr2+n-1)/n
+	// Each threshold is a quarter of the one before, and so is its rounded-up quotient,
+	// rounded up again: one division, which 32-bit ARM may have to do in software.
+	l0 := (spreadThr0 + n - 1) / n
+	l1 := (l0 + 3) >> 2
+	l2 := (l1 + 3) >> 2
 	var c0, c1, c2 uint32
 	for _, v := range x {
 		xj := int32(int16(v >> (normShift - 14)))

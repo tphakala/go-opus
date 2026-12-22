@@ -710,7 +710,7 @@ func acosApprox(x int32) int {
 // toneCorr carries two sums of toneLpc to the call for twice the delay.
 type toneCorr struct {
 	r00, r02 int32
-	n        int // samples in both sums, 0 before the first call
+	valid    bool // false before the first call
 }
 
 // toneLpc is tone_lpc (celt_encoder.c:1305): fit a 2-tap LPC using a symmetric
@@ -723,18 +723,18 @@ func toneLpc(x []int16, length, delay int, lpc []int32, corr *toneCorr) int {
 	// Correlations as if using the forward prediction covariance method. The C sums
 	// all three in one loop; int32 sums wrap, so their order does not matter.
 	n := length - 2*delay
-	if corr.n != 0 {
+	if corr.valid {
 		// n shrank by delay since the call for delay/2: r00 loses its last terms, and so
 		// does the r02 of that call, which has this call's lag for r01. The sums wrap, so
 		// subtracting is exact.
-		r00 = corr.r00 - celtInnerProd(x, n, x, n, corr.n-n)
-		r01 = corr.r02 - celtInnerProd(x, n, x, n+delay, corr.n-n)
+		r00 = corr.r00 - celtInnerProd(x, n, x, n, delay)
+		r01 = corr.r02 - celtInnerProd(x, n, x, n+delay, delay)
 	} else {
 		r00 = celtInnerProd(x, 0, x, 0, n)
 		r01 = celtInnerProd(x, 0, x, delay, n)
 	}
 	r02 = celtInnerProd(x, 0, x, 2*delay, n)
-	*corr = toneCorr{r00: r00, r02: r02, n: n}
+	*corr = toneCorr{r00: r00, r02: r02, valid: true}
 	edges = 0
 	for i := 0; i < delay; i++ {
 		edges += fixedmath.MULT16_16(x[length+i-2*delay], x[length+i-2*delay]) - fixedmath.MULT16_16(x[i], x[i])

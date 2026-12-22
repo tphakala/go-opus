@@ -89,9 +89,8 @@ func spreadingHistPatterns(r *rand.Rand, n int) [][]int32 {
 // TestSpreadingHistMatchesGeneric pins the dispatched spreadingHist to the C-shaped
 // spreadingHistGeneric across every N tail remainder and the adversarial patterns
 // above. It covers the NEON or SSE2 kernel on arm64/amd64, and spreadingHistGo where
-// the kernel is off: other GOARCHes, and SIMD_DISABLE=all. spreadingHistGeneric itself
-// is pinned to libopus by TestSpreadingDecisionMatchesC, so a green run here is
-// transitively bit-exact against C.
+// the kernel is off: other GOARCHes, and SIMD_DISABLE=all. TestSpreadingDecisionMatchesC
+// compares the dispatched form with libopus itself, but only where cgo is available.
 func TestSpreadingHistMatchesGeneric(t *testing.T) {
 	r := rand.New(rand.NewSource(0x533D))
 	for _, n := range spreadingHistNs {
