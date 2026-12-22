@@ -39,8 +39,9 @@ type containerReader struct {
 	// rewritten for every page.
 	arena []byte
 
-	lastGranule  int64 // granule position the end trim uses, kept by noteGranule
-	finalGranule int64 // granule of the EOS page, or -1 if not yet seen
+	// finalGranule is the granule position the end trim uses once sawEOS is set: that
+	// of the last page noteGranule took one from, or -1 before there is one.
+	finalGranule int64
 	sawEOS       bool
 
 	// initialGranule is the granule position of the stream's first sample before the
@@ -82,12 +83,9 @@ type containerReader struct {
 	// the first audio page begins at the stream's starting offset plus consumed.
 	consumed int64
 
-	// afterHeaders is the granule and end-of-stream state newContainerReader left
-	// once the header packets were read, which restart restores.
-	afterHeaders struct {
-		lastGranule, finalGranule int64
-		sawEOS                    bool
-	}
+	// headerEOS records that a header page carried the end-of-stream flag, so the
+	// stream ends before its first audio page. restart restores sawEOS from it.
+	headerEOS bool
 }
 
 // Packet size limits. An Opus packet without padding is at most 61,298*N - 2
@@ -174,7 +172,7 @@ func newContainerReader(br *bufio.Reader, reuse *containerReader) (*containerRea
 	}
 	cr.resetArena()
 	cr.resetPartial()
-	*cr = containerReader{br: br, finalGranule: -1, pg: page{raw: cr.pg.raw}, arena: cr.arena, queue: cr.queue[:0], partial: cr.partial,
+	*cr = containerReader{br: br, finalGranule: granuleNone, pg: page{raw: cr.pg.raw}, arena: cr.arena, queue: cr.queue[:0], partial: cr.partial,
 		limit: streamPacketLimit, headers: 2}
 	cr.presize()
 	hp, err := cr.nextRawPacket()
@@ -206,7 +204,7 @@ func newContainerReader(br *bufio.Reader, reuse *containerReader) (*containerRea
 	}
 	cr.head = head
 	cr.tags = tags
-	cr.afterHeaders.lastGranule, cr.afterHeaders.finalGranule, cr.afterHeaders.sawEOS = cr.lastGranule, cr.finalGranule, cr.sawEOS
+	cr.headerEOS = cr.sawEOS
 	return cr, nil
 }
 
@@ -247,14 +245,12 @@ func (cr *containerReader) resetArena() {
 
 // restart rebinds the reader to r, which must be positioned at the first audio
 // page, in the state newContainerReader left it in. That state has no queued
-// packet and no partial one only when the header pages hold no audio, which the
-// callers guarantee: seeking, the only caller, refuses a stream whose OpusTags
-// page carries audio (Decoder.tagsBad). The initial granule is kept.
+// packet, no partial one and no granule position only when the header pages hold no
+// audio, which the callers guarantee: seeking, the only caller, refuses a stream
+// whose OpusTags page carries audio (Decoder.tagsBad). The initial granule is kept.
 func (cr *containerReader) restart(r io.Reader) {
 	cr.repositionAt(r)
-	cr.lastGranule = cr.afterHeaders.lastGranule
-	cr.finalGranule = cr.afterHeaders.finalGranule
-	cr.sawEOS = cr.afterHeaders.sawEOS
+	cr.sawEOS = cr.headerEOS
 }
 
 // nextPacket returns the next audio packet, or io.EOF when the stream ends. The
@@ -272,7 +268,7 @@ func (cr *containerReader) nextPacket() ([]byte, error) {
 // A final granule below the initial granule has no meaningful count: the total is
 // negative, which fill reads as no end trim.
 func (cr *containerReader) totalSamples() (int64, bool) {
-	if cr.finalGranule < 0 {
+	if !cr.sawEOS || cr.finalGranule < 0 {
 		return 0, false
 	}
 	if cr.finalGranule < cr.initialGranule {
@@ -314,10 +310,10 @@ func (cr *containerReader) nextRawPacket() ([]byte, error) {
 }
 
 // repositionAt rebinds the reader to r, which must be positioned at a page
-// boundary, and drops all packet state so the next page read starts clean. It
-// keeps the parsed headers and serial. lastGranule is left for the caller to set
-// by processing the page it lands on. It also releases packet buffers grown past
-// maxReusedBuf and restores the sizes newContainerReader gave the buffers.
+// boundary, and drops all packet state and the granule position seen so far, so
+// the next page read starts clean. It keeps the parsed headers and serial. It also
+// releases packet buffers grown past maxReusedBuf and restores the sizes
+// newContainerReader gave the buffers.
 func (cr *containerReader) repositionAt(r io.Reader) {
 	cr.br.Reset(r)
 	cr.queue = cr.queue[:0]
@@ -326,7 +322,7 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 	cr.resetArena()
 	cr.presize()
 	cr.sawEOS = false
-	cr.finalGranule = -1
+	cr.finalGranule = granuleNone
 }
 
 // processPage reassembles the packets that complete on one page into the queue
@@ -457,36 +453,38 @@ func (cr *containerReader) processPage(pg *page) error {
 		cr.partial = append(cr.partial, pg.body[start:]...)
 	}
 
-	if !cr.initialKnown && cr.headers == 0 && len(cr.queue) > hdrs {
-		// The first page that completes an audio packet (the queue also holds the
-		// header packets this page completed, hdrs at most). Any failure leaves the
+	// The queue also holds the header packets this page completed: all hdrs that were
+	// pending, ahead of the audio, when an audio packet ends on it.
+	audioEnded := len(cr.queue) > hdrs
+	if !cr.initialKnown && audioEnded {
+		// The first page that completes an audio packet. Any failure leaves the
 		// initial granule 0, so sequential decoding accepts what it accepted before:
-		// the seek index reports these streams. Audio that shares a header page
-		// (Decoder.tagsBad) has no usable granule either.
+		// the seek index reports these streams.
 		cr.initialKnown = true
-		if hdrs == 0 {
-			if g0, _, fault := initialGranule(pg.granule, pg.flags&flagEOS != 0, cr.queue); fault == initOK {
-				cr.initialGranule = g0
-			}
+		if g0, _, fault := initialGranule(pg.granule, pg.flags&flagEOS != 0, cr.queue[hdrs:]); fault == initOK {
+			cr.initialGranule = g0
 		}
 	}
-	cr.noteGranule(pg)
+	// The position of a page on which only header packets end says nothing about the
+	// audio.
+	if hdrs == 0 || audioEnded {
+		cr.noteGranule(pg)
+	}
 	if pg.flags&flagEOS != 0 {
 		cr.sawEOS = true
-		cr.finalGranule = cr.lastGranule
 	}
 	return nil
 }
 
-// noteGranule records pg's granule position in lastGranule when it is one the
+// noteGranule records pg's granule position in finalGranule when it is one the
 // end trim may use. RFC 7845 section 4.4 end-trims to the most recent page with
 // completed packets, so a position of zero or more on a page where no packet
 // ends is ignored, as the seek index ignores it. A position below -1 is kept on
 // any page, as buildIndex takes it for the final one: such a stream decodes
-// untrimmed and Length refuses it.
+// untrimmed and Length refuses it. Without any position a stream is not trimmed either.
 func (cr *containerReader) noteGranule(pg *page) {
 	if pg.hasGranule() || pg.granule < granuleNone {
-		cr.lastGranule = pg.granule
+		cr.finalGranule = pg.granule
 	}
 }
 
@@ -495,7 +493,7 @@ func (cr *containerReader) noteGranule(pg *page) {
 // limit and expects br to start at an audio page. It does not learn the initial
 // granule: the passes that need it call initialGranule themselves.
 func (cr *containerReader) auxReader(br *bufio.Reader) *containerReader {
-	return &containerReader{br: br, serial: cr.serial, serialSet: true, finalGranule: -1, limit: cr.limit, initialKnown: true}
+	return &containerReader{br: br, serial: cr.serial, serialSet: true, finalGranule: granuleNone, limit: cr.limit, initialKnown: true}
 }
 
 // packetTooLarge returns the limit error and releases the partial packet, so a

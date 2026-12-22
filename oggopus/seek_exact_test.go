@@ -388,3 +388,23 @@ func TestSeekStopsAtEarlierEndOfStream(t *testing.T) {
 		})
 	}
 }
+
+// TestSeekKeepsHeaderEndOfStream pins that a seek that restarts decodes what
+// sequential decoding does when the OpusTags page carries the end-of-stream flag.
+func TestSeekKeepsHeaderEndOfStream(t *testing.T) {
+	_, pkts := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 4800, 64000)))
+	stream := hostileStream(t, pkts, []hostilePage{{3, 3 * 960}}, 312, true)
+	offs, _, _ := pageMetaOf(t, stream)
+	stream[offs[1]+5] |= byte(flagEOS) // the flags byte of the OpusTags page
+	stream = resignPages(stream)
+	want := streamingDecode(t, stream)
+	d := seekDecoder(t, stream)
+	for _, seek := range []func(int64) (int64, error){d.SeekToSample, d.SeekToSampleExact} {
+		if got, err := seek(0); err != nil || got != 0 {
+			t.Fatalf("seek(0) = %d, %v", got, err)
+		}
+		if got := readAll(t, d); !bytes.Equal(got, want) {
+			t.Fatalf("Read after a seek to 0 yields %d bytes, sequential decoding %d", len(got), len(want))
+		}
+	}
+}

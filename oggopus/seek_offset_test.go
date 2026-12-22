@@ -331,17 +331,20 @@ func TestInitialGranuleHostile(t *testing.T) {
 	}
 }
 
-// TestInitialGranuleAudioOnTagsPage pins that audio sharing the OpusTags page (an
-// RFC 7845 section 3 violation) leaves the initial granule at 0: Read yields what it
-// yields for the same packets on pages of their own, end trim included. Learning the
-// initial granule from the next page instead would cut the first packet's samples
-// from the tail.
+// TestInitialGranuleAudioOnTagsPage pins that the initial granule of a stream whose
+// first audio packet shares the OpusTags page (an RFC 7845 section 3 violation) comes
+// from that page: Read yields what it yields for the same packets on pages of their
+// own, end trim included. Learning it from the next page instead would cut the first
+// packet's samples from the tail, and leaving it at 0 would lose the end trim of a
+// stream that starts at a nonzero granule position.
 func TestInitialGranuleAudioOnTagsPage(t *testing.T) {
 	base := seekFixture(t, 1, 20, 48000, 64000)
-	want := streamingDecode(t, repage(t, base, &repageOpts{maxSegs: 3}))
-	got := streamingDecode(t, repage(t, base, &repageOpts{maxSegs: 3, audioOnTags: true}))
-	if !bytes.Equal(got, want) {
-		t.Fatalf("audio on the OpusTags page: Read yields %d bytes, the same packets on their own pages %d", len(got), len(want))
+	for _, offset := range []int64{0, 1000} {
+		want := streamingDecode(t, repage(t, base, &repageOpts{maxSegs: 3, offset: offset}))
+		got := streamingDecode(t, repage(t, base, &repageOpts{maxSegs: 3, offset: offset, audioOnTags: true}))
+		if !bytes.Equal(got, want) {
+			t.Errorf("offset %d, audio on the OpusTags page: Read yields %d bytes, the same packets on their own pages %d", offset, len(got), len(want))
+		}
 	}
 }
 
@@ -378,9 +381,7 @@ func TestInitialGranuleStreamCutMidPacket(t *testing.T) {
 	}
 	// A seek past the pre-roll lands on a page and reads to the end of the stream.
 	target := want - 5000
-	if _, have, err := d.chooseLanding(target - seekPreRoll); err != nil || !have {
-		t.Fatalf("a seek to %d has no landing page (have %v, err %v)", target, have, err)
-	}
+	requireLanding(t, d, target)
 	if got, err := d.SeekToSample(target); err != nil || got != target {
 		t.Fatalf("SeekToSample(%d) = %d, %v", target, got, err)
 	}

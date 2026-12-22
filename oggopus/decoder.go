@@ -377,7 +377,8 @@ func (d *Decoder) Tags() []Tag {
 
 // Read fills p with interleaved little-endian int16 PCM at 48 kHz, applying the
 // pre-skip drop, the end-trim, and the OpusHead output gain. It returns io.EOF
-// when the stream is exhausted.
+// when the stream is exhausted. A stream in which no page that ends an audio packet
+// has a granule position is not end-trimmed.
 //
 // The output rate is always 48000 (OutputSampleRate), whatever OpusHead's
 // informational input rate says; label decoded PCM with Info().OutputSampleRate,
