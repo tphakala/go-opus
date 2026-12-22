@@ -210,6 +210,10 @@ func TestShortSlicePanics(t *testing.T) {
 	opustest.ProbeShort(t, "transientHighPass in", 240, 239, simdSentinel, func(s []int32, n int) {
 		transientHighPass(make([]int16, n), s, 0)
 	})
+	// Called directly too: both callers settle the length of the signal first.
+	opustest.ProbeShort(t, "decimate2 src", 31, 30, simdSentinel, func(s []int32, n int) {
+		decimate2(make([]int16, n/2), s, 0)
+	})
 	opustest.ProbeShort(t, "findBestPitch xcorr", 16, 15, simdSentinel, func(s []int32, n int) {
 		findBestPitch(s, make([]int16, 32+n), 0, 32, n, make([]int, 2), 0, simdSentinel)
 	})

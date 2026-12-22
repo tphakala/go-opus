@@ -146,7 +146,7 @@ func celtFir5(x []int16, num []int16, N int) {
 func decimate2(dst []int16, src []int32, shift int) {
 	// The shifts are at most 23; the masks let the compiler see that.
 	s1, s2 := (shift+1)&31, (shift+2)&31
-	src = src[:2*len(dst)+1]
+	src = src[: 2*len(dst)+1 : len(src)]
 	prev := src[0] >> s2
 	// j < len(dst) always holds; it spares the bounds check on dst[j].
 	j := 0
