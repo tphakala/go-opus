@@ -327,3 +327,30 @@ func TestReaderRepeatedPage(t *testing.T) {
 		t.Errorf("refPackets yields audio packets %v, want %v", ids(ref[min(2, len(ref)):]), want)
 	}
 }
+
+// TestReaderPassesOverEmptyPages pins that pages without segments carry nothing:
+// put after every page of a stream whose packets span pages, between the headers
+// and inside packets included, they change no output, length or seek. refPackets
+// must agree.
+func TestReaderPassesOverEmptyPages(t *testing.T) {
+	stream := repage(t, seekFixture(t, 1, 20, 3*48000, 256000), &repageOpts{maxSegs: 2, trimFinal: 100})
+	padded := withEmptyPages(t, stream)
+	want := streamingDecode(t, stream)
+	if got := streamingDecode(t, padded); !bytes.Equal(got, want) {
+		t.Fatalf("Read yields %d bytes, want the %d bytes of the stream without empty pages", len(got), len(want))
+	}
+	if got, want := refPackets(padded), refPackets(stream); !slices.EqualFunc(got, want, bytes.Equal) {
+		t.Errorf("refPackets yields %d packets, want %d", len(got), len(want))
+	}
+	if n, err := seekDecoder(t, padded).Length(); err != nil || n != int64(len(want)/2) {
+		t.Errorf("Length = %d, %v; want %d", n, err, len(want)/2)
+	}
+	const target = 100000
+	requireLanding(t, seekDecoder(t, padded), target)
+	for _, exact := range []bool{false, true} {
+		wantAt, wantRest := seekRead(t, stream, target, exact)
+		if at, rest := seekRead(t, padded, target, exact); at != wantAt || !bytes.Equal(rest, wantRest) {
+			t.Errorf("seek (exact %v) = %d, then %d bytes; want %d, then %d", exact, at, len(rest), wantAt, len(wantRest))
+		}
+	}
+}

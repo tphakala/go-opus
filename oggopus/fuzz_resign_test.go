@@ -34,7 +34,7 @@ func resignPages(data []byte) []byte {
 // hold a whole page: the conditions are the ones parsePage checks before the
 // checksum.
 func signPage(b []byte) int {
-	if len(b) < pageHeaderFixedLen || string(b[:4]) != capturePattern || b[4] != pageVersion || b[26] == 0 {
+	if len(b) < pageHeaderFixedLen || string(b[:4]) != capturePattern || b[4] != pageVersion {
 		return 0
 	}
 	hdrLen := pageHeaderFixedLen + int(b[26])
@@ -104,13 +104,17 @@ func TestResignPagesKeepsMutatedPagesValid(t *testing.T) {
 		})
 	}
 
-	badVersion, zeroSegs := bytes.Clone(stream), bytes.Clone(stream)
+	noSegs := bytes.Clone(stream)
+	noSegs[last+26] = 0
+	if got, _, _ := pageMetaOf(t, resignPages(noSegs)); !slices.Equal(got, offs) {
+		t.Fatalf("a page left without segments: %d of %d pages parse after resignPages", len(got), len(offs))
+	}
+
+	badVersion := bytes.Clone(stream)
 	badVersion[last+4] = pageVersion + 1
-	zeroSegs[last+26] = 0
 	for name, data := range map[string][]byte{
 		"last page cut short": stream[:len(stream)-1],
 		"bad version":         badVersion,
-		"zero segment count":  zeroSegs,
 		"no pages":            []byte("OggS garbage that is not a page at all"),
 		"empty":               {},
 	} {

@@ -181,6 +181,7 @@ func TestInitialGranuleHostile(t *testing.T) {
 		invalid bool  // Length and the seeks return an error that is not ErrSeekUnsupported (RFC 7845 section 4.5 forbids the stream)
 		length  int64 // the Length when it succeeds
 		decoded int64 // samples per channel Read yields
+		lands   bool  // a seek to the last sample lands on a page
 	}{
 		{
 			// The first page puts the initial granule 2^40 above the final granule,
@@ -271,12 +272,37 @@ func TestInitialGranuleHostile(t *testing.T) {
 			decoded: allDecoded(7),
 		},
 		{
-			// -1 means no position, so the final one is the first page's.
+			// -1 means no position, so nothing is trimmed.
 			name:    "no granule on the end page after a granule-bearing page",
 			pages:   []hostilePage{{3, 3 * pkt}, {2, granuleNone}},
 			eos:     true,
-			length:  allDecoded(3),
-			decoded: allDecoded(3),
+			length:  allDecoded(5),
+			decoded: allDecoded(5),
+		},
+		{
+			name:    "no granule on the end page and the page before it, initial offset",
+			pages:   []hostilePage{{3, 3*pkt + 1<<40}, {2, granuleNone}, {2, granuleNone}},
+			eos:     true,
+			length:  allDecoded(7),
+			decoded: allDecoded(7),
+		},
+		{
+			// The count starts at the first page: the second page's position does not
+			// describe its packets.
+			name:    "no granule on the end page after a short granule",
+			pages:   []hostilePage{{3, 3 * pkt}, {3, 5000}, {2, granuleNone}},
+			eos:     true,
+			length:  allDecoded(8),
+			decoded: allDecoded(8),
+		},
+		{
+			// A seek to the last sample lands on the first page.
+			name:    "no granule on the end page of a longer stream",
+			pages:   []hostilePage{{64, 64 * pkt}, {64, 128 * pkt}, {2, granuleNone}},
+			eos:     true,
+			length:  allDecoded(130),
+			decoded: allDecoded(130),
+			lands:   true,
 		},
 		{
 			name:    "smallest granule on the first of two pages",
@@ -316,6 +342,19 @@ func TestInitialGranuleHostile(t *testing.T) {
 				for _, seek := range []func(int64) (int64, error){d.SeekToSample, d.SeekToSampleExact} {
 					if _, err := seek(0); err == nil || errors.Is(err, ErrSeekUnsupported) != row.wantErr {
 						t.Fatalf("seek err = %v, want ErrSeekUnsupported: %v", err, row.wantErr)
+					}
+				}
+			}
+			if row.lands {
+				requireLanding(t, seekDecoder(t, stream), row.decoded-1)
+			}
+			if !row.wantErr && !row.invalid {
+				for _, target := range []int64{0, row.decoded - 1} {
+					for _, exact := range []bool{false, true} {
+						got, rest := seekRead(t, stream, target, exact)
+						if n := int64(len(rest) / 2); got != target || got+n != row.decoded {
+							t.Fatalf("seek(%d, exact %v) = %d, then %d samples; want %d in all", target, exact, got, n, row.decoded)
+						}
 					}
 				}
 			}

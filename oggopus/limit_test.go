@@ -471,6 +471,7 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 		return &byteCountingReader{r: io.MultiReader(bytes.NewReader(prefix), bytes.NewReader(first),
 			&repeatReader{page: cont, n: pages - 1}, bytes.NewReader(tail))}
 	}
+	noSegs := emptyPage(0, granuleNone, 0x1234, 1)
 	pages := maxHeaderSpan/maxPageBodyLen + 16
 	atCeiling := maxHeaderSpan / maxPageBodyLen // full pages of a header packet of maxHeaderSpan bytes, less the tail
 	tests := []struct {
@@ -484,6 +485,7 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 		// Without flagContinued every page drops the previous fragment; the span
 		// must still add up, or this stream would restart the count forever.
 		{"OpusTags never ends, pages not continued", endless(headPage, full(0, "OpusTags"), full(0, ""), pages, nil), len(headPage), true},
+		{"pages without segments never end", endless(headPage, noSegs, noSegs, maxHeaderSpan/len(noSegs)+16, nil), len(headPage), true},
 		{"OpusTags of maxHeaderSpan bytes", endless(headPage, full(0, "OpusTags"), full(flagContinued, ""),
 			atCeiling, tailPage(maxHeaderSpan%maxPageBodyLen)), len(headPage), false},
 		{"OpusTags of maxHeaderSpan+1 bytes", endless(headPage, full(0, "OpusTags"), full(flagContinued, ""),

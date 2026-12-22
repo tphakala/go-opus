@@ -1006,6 +1006,16 @@ func FuzzDecoderSeek(f *testing.F) {
 	for _, target := range []int64{1000, 2540, math.MaxInt64 - 313} {
 		f.Add(chain, target)
 	}
+	// An end-of-stream page without a granule position, one without segments, one
+	// that ends an empty packet, and the flag on the OpusTags page.
+	unplaced := hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {3, 5000}, {2, granuleNone}}, 312, true)
+	noEnd := hostileStream(f, pkts, []hostilePage{{3, 3 * 960}, {2, 4500}}, 312, false)
+	f.Add(unplaced, int64(1000))
+	f.Add(append(bytes.Clone(noEnd), emptyPage(flagEOS, 4000, 0x1234, 4)...), int64(1000))
+	f.Add(hostileStream(f, [][]byte{pkts[0], {}}, []hostilePage{{1, 960}, {1, granuleNone}}, 312, true), int64(100))
+	offs, _, _ := pageMetaOf(f, noEnd)
+	noEnd[offs[1]+5] |= byte(flagEOS)
+	f.Add(resignPages(noEnd), int64(1000))
 	f.Add(goldenHeadPage(), int64(3))
 	f.Add([]byte("OggS garbage"), int64(-1))
 
@@ -1054,7 +1064,7 @@ func fuzzSeek(data []byte, target int64) {
 				// SeekToSampleExact reproduces sequential decoding, which learns the
 				// limit only when it reads the end-of-stream page, too late to trim
 				// what the earlier pages hold beyond it.
-				if !exact && errors.Is(err, io.EOF) && lerr == nil && serr == nil && d.idx.eos {
+				if !exact && errors.Is(err, io.EOF) && lerr == nil && serr == nil && d.idx.trimmed {
 					// Compared in samples: Length minus the position can be near the
 					// largest int64, so a byte count of it does not fit.
 					if samples := drained / int64(2*d.Info().Channels); samples > max(length-got, 0) {
@@ -1107,15 +1117,15 @@ func checkExactSeek(d *Decoder, data []byte, target, got int64) {
 	}
 }
 
-// TestLengthFinalGranuleOnPageWithoutPacket pins which page gives the final
-// granule position of a stream that ends with an end-of-stream page, when a page
-// on which no packet completes carries a position. Read, Length and the seeks
-// all ignore one of zero or more there, also when that page comes before the end
-// page; one below -1 is still taken as the final position, which no length can
-// describe, so Length and the seeks refuse the stream while Read decodes it
-// untrimmed. A page on which a packet completes keeps its position, judged by its
-// lacing, even when its last lacing value starts another packet or its only
-// completed packet is a skipped tail.
+// TestLengthFinalGranuleOnPageWithoutPacket pins what trims and measures a stream
+// in which a page on which no packet completes carries a granule position, or the
+// end-of-stream page has none. Read, Length and the seeks all ignore a position of
+// zero or more on a page that completes nothing, one without segments or with only
+// an empty packet included. Read trims only the packets of the end-of-stream page,
+// so the length is counted when that page completes a packet but has no position
+// (-1), whatever positions earlier pages carry, and when it completes nothing. A
+// position below -1 is still taken as the final one, which no length can describe,
+// so Length and the seeks refuse the stream while Read decodes it untrimmed.
 func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	pkt := filled(600) // lacing [255 255 90]
 	type rawPage struct {
@@ -1128,6 +1138,7 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	// rest continues the packet a page with lacing [255] starts, completes it and
 	// one more, and ends the stream with no granule position of its own.
 	rest := rawPage{flagContinued | flagEOS, granuleNone, []byte{255, 90, 255, 255, 90}, slices.Concat(pkt[255:], pkt)}
+	two := rawPage{segs: three.segs[:6], body: three.body[:1200]}
 	rows := []struct {
 		name        string
 		pages       []rawPage
@@ -1144,8 +1155,8 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 		{
 			name:    "non-negative position on a page that completes nothing, before the end page",
 			pages:   []rawPage{three, {0, 4000, []byte{255}, pkt[:255]}, rest},
-			length:  3*960 - 312,
-			decoded: 3*960 - 312,
+			length:  5*960 - 312,
+			decoded: 5*960 - 312,
 		},
 		{
 			name:        "negative position on a page that completes nothing, before the end page",
@@ -1154,26 +1165,82 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			decoded:     5*960 - 312,
 		},
 		{
-			// 4000 lies past the end of the completed packet (3840), so the trim
-			// shows in Read. From 312 (the pre-skip) to 3840, the granule position
-			// of the last sample delivered before the end page, the trim cuts all
-			// of the end page's packets and Read yields 3528 whichever page's
-			// position the reader takes. A position from 0 to 311 gives a negative
-			// total, which trims nothing.
+			// The end page completes two packets and has no position, so the
+			// position of the page before it must not trim them.
 			name:    "position on a page that completes a packet and starts another",
 			pages:   []rawPage{three, {0, 4000, []byte{255, 255, 90, 255}, slices.Concat(pkt, pkt[:255])}, rest},
-			length:  4000 - 312,
-			decoded: 4000 - 312,
+			length:  6*960 - 312,
+			decoded: 6*960 - 312,
 		},
 		{
 			// The page continues a packet when none is pending, so its bytes are a
 			// skipped tail and no packet is queued, yet a lacing value ends on it.
-			// rest is continued too, so only its last packet decodes: 3528 samples
-			// untrimmed, trimmed to 3500-312.
+			// rest is continued too, so only its last packet decodes, and its lack of
+			// a position leaves that packet whole: the 3500 must not trim it.
 			name:    "position on a continued page whose only lacing end closes a skipped tail",
 			pages:   []rawPage{three, {flagContinued, 3500, []byte{50}, filled(50)}, rest},
+			length:  4*960 - 312,
+			decoded: 4*960 - 312,
+		},
+		{
+			name:    "end page without segments repeating the last position",
+			pages:   []rawPage{three, {gran: 3 * 960, flags: flagEOS}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "end page without segments at a lower position",
+			pages:   []rawPage{three, {gran: 2000, flags: flagEOS}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "short position on the last audio page, end page without segments",
+			pages:   []rawPage{three, {0, 4500, two.segs, two.body}, {gran: granuleNone, flags: flagEOS}},
+			length:  5*960 - 312,
+			decoded: 5*960 - 312,
+		},
+		{
+			name:    "trimmed end page, then a page without segments",
+			pages:   []rawPage{three, {flagEOS, 4500, two.segs, two.body}, {gran: granuleNone}},
+			length:  4500 - 312,
+			decoded: 4500 - 312,
+		},
+		{
+			name:        "position below -1 on an end page without segments",
+			pages:       []rawPage{three, {gran: -5, flags: flagEOS}},
+			unsupported: true,
+			decoded:     3*960 - 312,
+		},
+		{
+			name:    "end page that ends a packet of 255 bytes",
+			pages:   []rawPage{three, {flagEOS, 3500, []byte{255, 0}, pkt[:255]}},
 			length:  3500 - 312,
 			decoded: 3500 - 312,
+		},
+		{
+			name:    "end page with only the closing zero of a packet of 255 bytes",
+			pages:   []rawPage{three, {0, granuleNone, []byte{255}, pkt[:255]}, {flagContinued | flagEOS, 3500, []byte{0}, nil}},
+			length:  3500 - 312,
+			decoded: 3500 - 312,
+		},
+		{
+			name:    "end page with an empty packet and no position",
+			pages:   []rawPage{three, {flagEOS, granuleNone, []byte{0}, nil}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "end page with an empty packet at a lower position",
+			pages:   []rawPage{three, {flagEOS, 2000, []byte{0}, nil}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "empty packet before audio",
+			pages:   []rawPage{three, {0, 5 * 960, slices.Concat([]byte{0}, two.segs), two.body}, {gran: granuleNone, flags: flagEOS}},
+			length:  5*960 - 312,
+			decoded: 5*960 - 312,
 		},
 	}
 	for _, row := range rows {
@@ -1181,7 +1248,9 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			// limitStream with no packets writes the two header pages only.
 			out := bytes.NewBuffer(limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), nil, maxPageSegments, false))
 			for i, pg := range row.pages {
-				if err := writePage(out, pg.flags, pg.gran, 0x1234, uint32(2+i), pg.segs, pg.body); err != nil {
+				if len(pg.segs) == 0 {
+					out.Write(emptyPage(pg.flags, pg.gran, 0x1234, uint32(2+i)))
+				} else if err := writePage(out, pg.flags, pg.gran, 0x1234, uint32(2+i), pg.segs, pg.body); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1426,9 +1495,9 @@ func TestLengthRejectsBadFirstAudioPage(t *testing.T) {
 // first audio page is checked before anything is measured, so a stream whose pages
 // lack a position gets that page's error, and only a stream in which nothing
 // completes has length 0. Length is called twice, since a rejection is cached. Read
-// decodes a stream whose audio pages lack a position without an end trim, whatever
-// the header pages carry, but a position on an OpusTags page where an audio packet
-// ends still trims.
+// decodes a stream whose end-of-stream page lacks a position without an end trim,
+// whatever the header pages carry, also when an audio packet ends on the OpusTags
+// page.
 func TestLengthWithNothingToMeasure(t *testing.T) {
 	_, pkts := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 48000, 64000)))
 	head, tags := testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal()
@@ -1440,6 +1509,7 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 	// drops it.
 	whole = limitStream(t, head, tags, [][]byte{filled(600), filled(600)}, 2, true)
 	fragmentOnly, _ := croppedAt(t, whole, func(_ *page, before int) bool { return before == 2 })
+	headers := limitStream(t, head, tags, nil, maxPageSegments, false)
 	// onTags writes granule on the OpusTags page and no position on the end-of-stream
 	// page after it. Each page has at most segs lacing values, so the audio starts on
 	// the OpusTags page when segs is above 1.
@@ -1485,8 +1555,11 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 		},
 		{name: "OpusTags page above 0", stream: onTags(812, 1, filled(100)), errText: "no granule position", decoded: 960 - 312},
 		{name: "audio only starts on the OpusTags page", stream: onTags(812, 2, filled(600)), unsupported: true, decoded: 960 - 312},
-		{name: "audio ends on the OpusTags page", stream: onTags(960, 2, filled(100), filled(100), filled(100)), unsupported: true, decoded: 960 - 312},
+		{name: "audio ends on the OpusTags page", stream: onTags(960, 2, filled(100), filled(100), filled(100)), unsupported: true, decoded: 3*960 - 312},
 		{name: "no packet completes", stream: noPacket},
+		{name: "position 0 on the only page, no pre-skip", stream: hostileStream(t, pkts, []hostilePage{{3, 0}}, 0, true)},
+		{name: "only an end page without segments", stream: append(bytes.Clone(headers), emptyPage(flagEOS, 0, 0x1234, 2)...)},
+		{name: "end page without segments before the audio", stream: slices.Concat(headers, emptyPage(flagEOS, 0, 0x1234, 2), whole[len(headers):])},
 		{name: "only a dropped fragment completes", stream: fragmentOnly},
 	}
 	for _, row := range rows {
@@ -1816,17 +1889,28 @@ func TestLengthReadsOnlyTheTail(t *testing.T) {
 	if len(stream) < 8*scanWindow {
 		t.Fatalf("stream is %d bytes; the test needs more than 8 scan windows (%d)", len(stream), 8*scanWindow)
 	}
-	src := newFlaky(stream)
-	d, err := NewDecoder(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src.bytesRead = 0
-	if _, err := d.Length(); err != nil {
-		t.Fatal(err)
-	}
-	if limit := 3 * scanWindow; src.bytesRead > limit {
-		t.Fatalf("Length read %d bytes of a %d byte stream, want at most %d", src.bytesRead, len(stream), limit)
+	// A page after the audio without a packet makes Length count from the page before
+	// the last audio page.
+	emptyEnd := repage(t, stream, &repageOpts{noEOS: true})
+	offs, _, serials := pageMetaOf(t, emptyEnd)
+	emptyEnd = append(emptyEnd, emptyPage(flagEOS, granuleNone, serials[0], uint32(len(offs)))...)
+	for _, row := range []struct {
+		name    string
+		stream  []byte
+		windows int
+	}{{"audio on the end page", stream, 3}, {"end page without segments", emptyEnd, 5}} {
+		src := newFlaky(row.stream)
+		d, err := NewDecoder(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src.bytesRead = 0
+		if _, err := d.Length(); err != nil {
+			t.Fatal(err)
+		}
+		if limit := row.windows * scanWindow; src.bytesRead > limit {
+			t.Fatalf("%s: Length read %d bytes of a %d byte stream, want at most %d", row.name, src.bytesRead, len(row.stream), limit)
+		}
 	}
 }
 

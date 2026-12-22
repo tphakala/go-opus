@@ -1,5 +1,10 @@
 package oggopus
 
+import (
+	"encoding/binary"
+	"testing"
+)
+
 // goldenHeadPage returns the byte-exact OpusHead BOS page used by the CRC and
 // page golden tests. Its bytes (including the CRC field) were produced by an
 // independent Python implementation of the Ogg framing and CRC, so a match
@@ -28,6 +33,39 @@ func goldenHeadPage() []byte {
 		0x00, 0x00, // output gain 0
 		0x00, // mapping family 0
 	}
+}
+
+// emptyPage returns a page without segments, which writePage refuses to write.
+func emptyPage(flags headerType, granule int64, serial, sequence uint32) []byte {
+	b := make([]byte, pageHeaderFixedLen)
+	copy(b, capturePattern)
+	b[5] = byte(flags)
+	binary.LittleEndian.PutUint64(b[6:14], uint64(granule))
+	binary.LittleEndian.PutUint32(b[14:18], serial)
+	binary.LittleEndian.PutUint32(b[18:22], sequence)
+	signPage(b)
+	return b
+}
+
+// withEmptyPages returns stream with a page without segments after every page but
+// the last, and the pages numbered again.
+func withEmptyPages(tb testing.TB, stream []byte) []byte {
+	tb.Helper()
+	offs, _, serials := pageMetaOf(tb, stream)
+	var out []byte
+	for i, off := range offs {
+		end := len(stream)
+		if i+1 < len(offs) {
+			end = offs[i+1]
+		}
+		at := len(out)
+		out = append(out, stream[off:end]...)
+		binary.LittleEndian.PutUint32(out[at+18:], uint32(2*i))
+		if i+1 < len(offs) {
+			out = append(out, emptyPage(0, granuleNone, serials[i], uint32(2*i+1))...)
+		}
+	}
+	return resignPages(out)
 }
 
 // testHead is a canonical mono OpusHead for tests.
