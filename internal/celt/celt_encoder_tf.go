@@ -100,7 +100,8 @@ func tfAnalysis(m *celtMode, length, isTransient int, tfRes []int, lambda int,
 			narrow = 1
 		}
 		band := tmp[:N:len(tmp)]
-		L1 = tfCopyL1(band, X[tfChan*N0+(int(m.eBands[i])<<LM):][:N])
+		xOff := tfChan*N0 + int(m.eBands[i])<<LM
+		L1 = tfCopyL1(band, X[xOff:xOff+N:len(X)])
 		// (The C's commented-out "just add the right channel if we're in stereo"
 		// block at :700-702 is not code.)
 		if isTransient != 0 {

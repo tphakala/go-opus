@@ -378,7 +378,8 @@ func celtPreemphasis(pcmp []int16, pcmOff int, inp []int32, N, CC, upsample int,
 		// len(inp), so a short inp panics instead of being written into spare capacity.
 		ib := inp[:N:len(inp)]
 		if CC == 1 {
-			for i, v := range pcmp[pcmOff:][:len(ib)] {
+			pc := pcmp[pcmOff:]
+			for i, v := range pc[:len(ib):len(pc)] {
 				ib[i] = int32(v)<<sigShift - m
 				// coef0*(v<<12) >> 15 without the shift up: exact for every int16 v.
 				m = int32(coef0) * int32(v) >> (15 - sigShift)
@@ -459,7 +460,7 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 		var unmask int32
 		var norm int32
 		var maxE int16
-		transientHighPass(tmp, in[c*length:][:length], inShift)
+		transientHighPass(tmp, in[c*length:(c+1)*length:len(in)], inShift)
 		// First few samples are bad because we don't propagate the memory.
 		for i := 0; i < 12; i++ {
 			tmp[i] = 0
@@ -532,7 +533,7 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 func transientHighPass(tmp []int16, in []int32, inShift int) {
 	s := inShift & 31
 	var mem0, mem1 int32
-	for i, v := range in[:len(tmp)] {
+	for i, v := range in[:len(tmp):len(in)] {
 		x := v >> s
 		y := mem0 + x
 		mem0 = mem1 + y - x<<1
@@ -806,7 +807,7 @@ func toneDetect(in []int32, CC, N int, toneishness *int32, Fs int32, sc *scratch
 		}
 	} else {
 		xs := x[:N:len(x)]
-		for i, v := range in[:len(xs)] {
+		for i, v := range in[:len(xs):len(in)] {
 			xs[i] = int16((v + 1<<(sigShift+1)) >> (sigShift + 2))
 		}
 	}
@@ -889,7 +890,7 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 	} else if enabled != 0 && complexity >= 5 {
 		pitchBuf := alloc(&st.sc.pitchBuf, (maxPeriod+N)>>1) // VARDECL(opus_val16, pitch_buf)
 		if CC == 1 {
-			pitchDownsample2(prefilterMem[:maxPeriod], in[overlap:][:N], pitchBuf, &st.sc)
+			pitchDownsample2(prefilterMem[:maxPeriod:len(prefilterMem)], in[overlap:overlap+N:len(in)], pitchBuf, &st.sc)
 		} else {
 			fillPre()
 			// C's `const celt_sig *pre[2]` (:1410) is a stack pointer array; a fixed
@@ -981,7 +982,10 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 		st.prefilterPeriod = fixedmath.IMAX(st.prefilterPeriod, combfilterMinperiod)
 		copy(in[c*(N+overlap):c*(N+overlap)+overlap:len(in)], st.inMem[c*overlap:c*overlap+overlap])
 		if filter {
-			before[c] = sumAbsShifted(in[c*(N+overlap)+overlap:][:N], 12)
+			// The new samples of this channel. Bounded by len, so a short in panics
+			// instead of being read into its spare capacity.
+			x := in[c*(N+overlap)+overlap : c*(N+overlap)+overlap+N : len(in)]
+			before[c] = sumAbsShifted(x, 12)
 			if offset != 0 {
 				combFilter(in, c*(N+overlap)+overlap, pre, preBase[c]+maxPeriod,
 					st.prefilterPeriod, st.prefilterPeriod, offset,
@@ -992,7 +996,7 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 				st.prefilterPeriod, pitchIndex, N-offset,
 				-st.prefilterGain, -gain1,
 				st.prefilterTapset, prefilterTapset, overlap, mode.window)
-			after[c] = sumAbsShifted(in[c*(N+overlap)+overlap:][:N], 12)
+			after[c] = sumAbsShifted(x, 12)
 		}
 		c++
 		if c >= CC {
@@ -1047,9 +1051,9 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 		copy(st.inMem[c*overlap:c*overlap+overlap:len(st.inMem)], in[c*(N+overlap)+N:c*(N+overlap)+N+overlap])
 		// The C takes the new samples from pre. Without a filter in still holds them, and
 		// pre may not have been filled.
-		src := in[c*(N+overlap)+overlap:][:N]
+		src := in[c*(N+overlap)+overlap : c*(N+overlap)+overlap+N : len(in)]
 		if filter {
-			src = pre[preBase[c]+maxPeriod:][:N]
+			src = pre[preBase[c]+maxPeriod : preBase[c]+maxPeriod+N : len(pre)]
 		}
 		if N > maxPeriod {
 			copy(prefilterMem[c*maxPeriod:c*maxPeriod+maxPeriod:len(prefilterMem)], src[N-maxPeriod:])

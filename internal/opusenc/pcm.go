@@ -124,7 +124,7 @@ func DCReject(in []int16, cutoffHz int32, out []int16, hpMem *[4]int32, length, 
 	// The C first clamps the input to 65535, "to avoid any wrap-around" (:491). That cannot
 	// act on 16-bit input, only under ENABLE_RES24, and is left out.
 	if channels == 1 {
-		hpMem[0] = dcRejectMono(out[:length:len(out)], in[:length], hpMem[0], shift)
+		hpMem[0] = dcRejectMono(out[:length:len(out)], in[:length:len(in)], hpMem[0], shift)
 		return
 	}
 	sh := shift & 31
@@ -147,7 +147,7 @@ func DCReject(in []int16, cutoffHz int32, out []int16, hpMem *[4]int32, length, 
 func dcRejectMono(out, in []int16, m int32, shift int) int32 {
 	sh := shift & 31
 	rnd := int32(1) << sh >> 1
-	in = in[:len(out)]
+	in = in[:len(out):len(in)]
 	for i, v := range in {
 		y := int32(v)<<14 - m
 		m += (y + rnd) >> sh

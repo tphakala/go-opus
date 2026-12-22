@@ -96,9 +96,12 @@ func findBestPitch(xcorr []int32, y []int16, yOff, len_, maxPitch int, bestPitch
 	// yshift is 0 in the coarse search and at most 13 in the fine one; the mask lets the
 	// compiler see that.
 	ys := yshift & 31
-	xcorr = xcorr[:maxPitch]
-	yOut := y[yOff:][:len(xcorr)]
-	yIn := y[yOff+len_:][:len(xcorr)]
+	// Bounded by len, so a short xcorr or y panics instead of being read into its spare
+	// capacity.
+	xcorr = xcorr[:maxPitch:len(xcorr)]
+	yOut, yIn := y[yOff:], y[yOff+len_:]
+	yOut = yOut[:len(xcorr):len(yOut)]
+	yIn = yIn[:len(xcorr):len(yIn)]
 	for i := range xcorr {
 		if xcorr[i] > 0 {
 			xcorr16 := fixedmath.EXTRACT16(fixedmath.VSHR32(xcorr[i], xshift))
