@@ -461,6 +461,18 @@ func TestNonSeekableDurationGuard(t *testing.T) {
 	}
 }
 
+// TestTotalSamplesWithoutPacketOnEndPage pins that an end-of-stream page on which
+// no audio packet ends gives no sample count, whatever position it carries: the
+// packets before it are not trimmed to it.
+func TestTotalSamplesWithoutPacketOnEndPage(t *testing.T) {
+	stream := hostileStream(t, synthPackets(3), []hostilePage{{3, 3 * 960}}, 312, false)
+	stream = append(stream, emptyPage(flagEOS, 2000, 0x1234, 3)...)
+	cr, _ := readContainer(t, bytes.NewReader(stream))
+	if total, ok := cr.totalSamples(); ok || !cr.sawEOS {
+		t.Fatalf("totalSamples = %d, %v (end of stream seen: %v); want no count", total, ok, cr.sawEOS)
+	}
+}
+
 // assertPageStructure checks the invariants the go-flac seekability lesson calls
 // for: header pages at granule 0, BOS on the first page, EOS on the last, and a
 // non-decreasing granule progression across audio pages.

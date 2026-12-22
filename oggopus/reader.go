@@ -39,9 +39,9 @@ type containerReader struct {
 	// rewritten for every page.
 	arena []byte
 
-	// finalGranule is the granule position of the end-of-stream page, and -1 until
-	// sawEOS is set. The end trim cuts the packets of that page to it; a negative one
-	// (-1 means none) trims nothing.
+	// finalGranule is the granule position of the end-of-stream page when an audio
+	// packet ends on it, and -1 otherwise. The end trim cuts the packets of that page
+	// to it; a negative one (-1 means none) trims nothing.
 	finalGranule int64
 	sawEOS       bool
 
@@ -499,11 +499,13 @@ func (cr *containerReader) endPage(pg *page, hdrs int) {
 		}
 	}
 	// Read trims only the packets of the end-of-stream page, so only that page's
-	// position is kept. An earlier one must not trim the packets of an end-of-stream
-	// page that has none.
+	// position is kept, and only when it has packets. An earlier one must not trim the
+	// packets of an end-of-stream page that has no position.
 	if pg.flags&flagEOS != 0 {
 		cr.sawEOS = true
-		cr.finalGranule = pg.granule
+		if audioEnded {
+			cr.finalGranule = pg.granule
+		}
 	}
 }
 
