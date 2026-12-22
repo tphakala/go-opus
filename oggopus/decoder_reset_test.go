@@ -15,6 +15,7 @@ import (
 func TestResetMatchesFreshDecoder(t *testing.T) {
 	mono := seekFixture(t, 1, 20, 48000, 64000)
 	stereo := seekFixture(t, 2, 20, 48000, 64000)
+	family1, shortFamily1 := family1Stream(t, 40), family1Stream(t, 30)
 	ms2 := func(streams, coupled int, mapping ...byte) []byte {
 		return msStream(t, 1, 2, streams, coupled, mapping, 40)
 	}
@@ -36,12 +37,7 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 	landedAndRead := func(target int64, exact bool) func(t *testing.T, d *Decoder) {
 		return func(t *testing.T, d *Decoder) {
 			t.Helper()
-			if _, err := d.Length(); err != nil {
-				t.Fatalf("Length: %v", err)
-			}
-			if _, have, err := d.chooseLanding(target - seekPreRoll); err != nil || !have {
-				t.Fatalf("a seek to %d has no landing page (have %v, err %v): the row would rewind instead of landing", target, have, err)
-			}
+			requireLanding(t, d, target)
 			if _, err := d.SeekToSample(target); err != nil {
 				t.Fatalf("SeekToSample(%d): %v", target, err)
 			}
@@ -79,13 +75,13 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 	}{
 		{"mono->mono", mono, mono, 0, nil},
 		{"stereo->stereo partial", stereo, stereo, 5000, nil},
-		{"family1->family1", family1Stream(t, 40), family1Stream(t, 30), 5000, nil},
+		{"family1->family1", family1, shortFamily1, 5000, nil},
 		{"mono->stereo", mono, stereo, 0, nil},
 		{"stereo->family1 2ch", stereo, ms2(2, 0, 0, 1), 5000, nil},
 		{"family1 2 streams->1 coupled stream", ms2(2, 0, 0, 1), ms2(1, 1, 0, 1), 5000, nil},
 		{"family1 mapping 0,1->1,0", ms2(2, 0, 0, 1), ms2(2, 0, 1, 0), 5000, nil},
 		{"stereo->stereo after seek", stereo, stereo, 0, seekedAndRead},
-		{"family1->family1 after seek", family1Stream(t, 40), family1Stream(t, 30), 0, seekedAndRead},
+		{"family1->family1 after seek", family1, shortFamily1, 0, seekedAndRead},
 		{"stereo->stereo after landing seek", land, stereo, 0, landedAndRead(100000, false)},
 		{"stereo->stereo after exact seek", land, stereo, 0, landedAndRead(100000, true)},
 		{"mono after latched ErrPacketTooLarge", oversizeFirst, mono, 0, readUntil(ErrPacketTooLarge)},
@@ -96,7 +92,7 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 				t.Fatalf("WriteTo = %v, want an error wrapping ErrDecodeLimit", err)
 			}
 		}},
-		{"family1 after a mid-stream decode error", family1CorruptStream(t), family1Stream(t, 30), 0, readUntil(opus.ErrInvalidPacket)},
+		{"family1 after a mid-stream decode error", family1CorruptStream(t), shortFamily1, 0, readUntil(opus.ErrInvalidPacket)},
 		// A 20 ms stereo packet decodes to 3840 bytes, so 300000 bytes is past the first 40
 		// SILK packets, the transition pairs and the long SILK packets, into the hybrid
 		// run. A partial read of 20000 bytes passed even with a codec reset that did
@@ -105,6 +101,10 @@ func TestResetMatchesFreshDecoder(t *testing.T) {
 		// stereo is end-trimmed, so an initial granule that survived Reset would cut
 		// samples from its tail.
 		{"offset->plain after landing seek", landOffset, stereo, 0, landedAndRead(100000, false)},
+		// The codec is reused, so the gain has to be set again for the new stream, to 0
+		// too.
+		{"gain->no gain", withOutputGain(mono, -3072), mono, 5000, nil},
+		{"family1 no gain->gain", family1, withOutputGain(shortFamily1, -3072), 5000, nil},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

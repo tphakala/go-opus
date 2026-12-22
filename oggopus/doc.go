@@ -4,7 +4,8 @@
 //
 // Decode output is always 48 kHz interleaved little-endian int16 PCM
 // (OutputSampleRate), independent of the encoded stream's original input rate;
-// Info.InputSampleRate is informational only.
+// Info.InputSampleRate is informational only. The output gain in OpusHead is
+// applied (RFC 7845 section 5.1). R128 gain tags are not; Decoder.Tags returns them.
 //
 // # Limits
 //

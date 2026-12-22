@@ -152,6 +152,18 @@ func repage(t *testing.T, stream []byte, o *repageOpts) []byte {
 	return out
 }
 
+// requireLanding fails the test unless a SeekToSample to target lands on a page
+// rather than rewinding, which is what a row about landings has to exercise.
+func requireLanding(tb testing.TB, d *Decoder, target int64) {
+	tb.Helper()
+	if _, err := d.Length(); err != nil {
+		tb.Fatalf("Length: %v", err)
+	}
+	if _, have, err := d.chooseLanding(target - seekPreRoll); err != nil || !have {
+		tb.Fatalf("a seek to %d has no landing page (have %v, err %v)", target, have, err)
+	}
+}
+
 // seekFixture encodes n samples per channel of tone-plus-chirp content.
 func seekFixture(t *testing.T, ch, frameMS, n, bitrate int) []byte {
 	t.Helper()

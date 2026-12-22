@@ -37,7 +37,7 @@ type Info struct {
 	InputSampleRate  uint32 // original source rate recorded in OpusHead (informational; 0 if unspecified); NOT the decode output rate
 	OutputSampleRate uint32 // rate of the decoded PCM in Hz; always 48000 (OutputSampleRate)
 	PreSkip          int    // samples to discard at the start, at 48 kHz
-	OutputGain       int16  // Q7.8 gain in dB applied on decode
+	OutputGain       int16  // gain in units of 1/256 dB (Q7.8), already applied to the decoded PCM
 }
 
 // Tag is one OpusTags user comment: a field name and its value, carried in the
@@ -305,6 +305,7 @@ func (d *Decoder) init(r io.Reader, reuse *containerReader, reuseDec frameDecode
 		}
 		return err
 	}
+	dec.setGain(cr.head.outputGain) // zero too: a reused codec still has the previous stream's gain
 	// 120 ms of decoded PCM, so fill never grows pcmBuf once decoding has started.
 	if need := 2 * maxFrameSamples48k * int(cr.head.channels); cap(d.pcmBuf) < need {
 		d.pcmBuf = make([]byte, 0, need)
@@ -376,7 +377,8 @@ func (d *Decoder) Tags() []Tag {
 
 // Read fills p with interleaved little-endian int16 PCM at 48 kHz, applying the
 // pre-skip drop, the end-trim, and the OpusHead output gain. It returns io.EOF
-// when the stream is exhausted.
+// when the stream is exhausted. A stream in which no page that ends an audio packet
+// has a granule position is not end-trimmed.
 //
 // The output rate is always 48000 (OutputSampleRate), whatever OpusHead's
 // informational input rate says; label decoded PCM with Info().OutputSampleRate,

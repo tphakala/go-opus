@@ -43,9 +43,13 @@ type frameDecoder interface {
 	// (channels interleaved). The returned PCM aliases an internal buffer and
 	// stays valid only until the next decodeFrame call; Decoder.fill copies it.
 	decodeFrame(packet []byte) (pcm []int16, err error)
-	// reset returns the decoder to its initial state, as if freshly built, so a
-	// seek decodes from a new position without cross-packet state left over from
-	// the previous one, and Decoder.Reset can reuse the codec for a new stream.
+	// setGain sets the output gain, OpusHead's Q7.8 dB value, that decodeFrame
+	// applies. Decoder.init calls it for every stream.
+	setGain(gain int16)
+	// reset returns the decoder to its initial state, as if freshly built but for
+	// the gain, which it keeps, so a seek decodes from a new position without
+	// cross-packet state left over from the previous one, and Decoder.Reset can
+	// reuse the codec for a new stream.
 	reset()
 	// fits reports whether the decoder was built for a layout identical to head's,
 	// so that a reset decoder can stand in for newFrameDecoder(head). It must
@@ -162,6 +166,9 @@ func (d *opusFrameDecoder) decodeFrame(packet []byte) ([]int16, error) {
 	return d.buf[:n*d.channels], nil
 }
 
+// setGain sets the output gain; see opus.Decoder.SetGain.
+func (d *opusFrameDecoder) setGain(gain int16) { d.dec.SetGain(gain) }
+
 // reset clears the cross-packet decoder state; see opus.Decoder.Reset.
 func (d *opusFrameDecoder) reset() { d.dec.Reset() }
 
@@ -198,6 +205,9 @@ func (d *opusMSFrameDecoder) decodeFrame(packet []byte) ([]int16, error) {
 	}
 	return d.buf[:n*d.channels], nil
 }
+
+// setGain sets the output gain; see opus.MultistreamDecoder.SetGain.
+func (d *opusMSFrameDecoder) setGain(gain int16) { d.dec.SetGain(gain) }
 
 // reset clears the cross-packet decoder state; see opus.MultistreamDecoder.Reset.
 func (d *opusMSFrameDecoder) reset() { d.dec.Reset() }

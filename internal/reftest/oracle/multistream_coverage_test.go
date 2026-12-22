@@ -70,15 +70,7 @@ func TestMultistreamExoticFrameSizesDifferential(t *testing.T) {
 				if err != nil {
 					t.Fatalf("MSSurroundEncodeSeq: %v", err)
 				}
-				cDec, err := NewCMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-				if err != nil {
-					t.Fatalf("NewCMSDecoder: %v", err)
-				}
-				defer cDec.Destroy()
-				gDec, err := opusdec.NewMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-				if err != nil {
-					t.Fatalf("opusdec.NewMSDecoder: %v", err)
-				}
+				cDec, gDec := newMSPair(t, Fs, channels, layout, 0)
 				for i, pkt := range packets {
 					decodeMSPair(t, fmt.Sprintf("ch%d/fs%d/pkt%d", channels, frameSize, i), cDec, gDec, channels, pkt)
 				}
@@ -143,20 +135,13 @@ func TestMultistreamFECDifferential(t *testing.T) {
 	}
 	t.Logf("%d/%d packets SILK/hybrid (LBRR-capable)", lbrrCapable, len(packets))
 
-	cDec, err := NewCMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-	if err != nil {
-		t.Fatalf("NewCMSDecoder: %v", err)
-	}
-	defer cDec.Destroy()
-	gDec, err := opusdec.NewMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-	if err != nil {
-		t.Fatalf("opusdec.NewMSDecoder: %v", err)
-	}
-
-	decodeMSPair(t, "fec-seed", cDec, gDec, channels, packets[0])
-	for i := 1; i < len(packets); i++ {
-		decodeMSPairFEC(t, fmt.Sprintf("fec-recover%d", i-1), cDec, gDec, channels, packets[i])
-		decodeMSPair(t, fmt.Sprintf("post-fec%d", i), cDec, gDec, channels, packets[i])
+	for _, gain := range []int16{0, 1536} {
+		cDec, gDec := newMSPair(t, Fs, channels, layout, gain)
+		decodeMSPair(t, fmt.Sprintf("gain%d/fec-seed", gain), cDec, gDec, channels, packets[0])
+		for i := 1; i < len(packets); i++ {
+			decodeMSPairFEC(t, fmt.Sprintf("gain%d/fec-recover%d", gain, i-1), cDec, gDec, channels, packets[i])
+			decodeMSPair(t, fmt.Sprintf("gain%d/post-fec%d", gain, i), cDec, gDec, channels, packets[i])
+		}
 	}
 }
 
@@ -198,15 +183,7 @@ func TestMultistreamDTXDifferential(t *testing.T) {
 				t.Fatalf("DTX produced no short packets (min len %d); leg would not exercise DTX", minLen)
 			}
 
-			cDec, err := NewCMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-			if err != nil {
-				t.Fatalf("NewCMSDecoder: %v", err)
-			}
-			defer cDec.Destroy()
-			gDec, err := opusdec.NewMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-			if err != nil {
-				t.Fatalf("opusdec.NewMSDecoder: %v", err)
-			}
+			cDec, gDec := newMSPair(t, Fs, channels, layout, 0)
 			for i, pkt := range packets {
 				decodeMSPair(t, fmt.Sprintf("ch%d/dtx-pkt%d", channels, i), cDec, gDec, channels, pkt)
 			}
@@ -247,15 +224,7 @@ func TestMultistreamMixedMappingDifferential(t *testing.T) {
 	}
 	outCh := len(outMapping)
 
-	cDec, err := NewCMSDecoder(Fs, outCh, layout.Streams, layout.Coupled, outMapping)
-	if err != nil {
-		t.Fatalf("NewCMSDecoder: %v", err)
-	}
-	defer cDec.Destroy()
-	gDec, err := opusdec.NewMSDecoder(Fs, outCh, layout.Streams, layout.Coupled, outMapping)
-	if err != nil {
-		t.Fatalf("opusdec.NewMSDecoder: %v", err)
-	}
+	cDec, gDec := newMSPair(t, Fs, outCh, MSLayout{layout.Streams, layout.Coupled, outMapping}, 0)
 	for i, pkt := range packets {
 		decodeMSPair(t, fmt.Sprintf("mixmap/pkt%d", i), cDec, gDec, outCh, pkt)
 	}
@@ -300,15 +269,7 @@ func TestMultistreamCorruptionParity(t *testing.T) {
 	for ci, cp := range trials {
 		// Fresh decoders per trial: a rejected packet must not leave shared state that
 		// perturbs the next trial's parity.
-		cDec, err := NewCMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-		if err != nil {
-			t.Fatalf("NewCMSDecoder: %v", err)
-		}
-		gDec, err := opusdec.NewMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-		if err != nil {
-			cDec.Destroy()
-			t.Fatalf("opusdec.NewMSDecoder: %v", err)
-		}
+		cDec, gDec := newMSPair(t, Fs, channels, layout, 0)
 
 		cBuf := make([]int16, msMaxPerCh*channels)
 		gBuf := make([]int16, msMaxPerCh*channels)
@@ -333,7 +294,6 @@ func TestMultistreamCorruptionParity(t *testing.T) {
 				t.Fatalf("%s: final-range mismatch", label)
 			}
 		}
-		cDec.Destroy()
 	}
 
 	// Positive control: at least one truncation must have exercised the reject path,

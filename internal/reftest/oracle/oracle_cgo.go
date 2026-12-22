@@ -208,6 +208,14 @@ func (d *Decoder) Reset() error {
 	return nil
 }
 
+// SetGain applies OPUS_SET_GAIN: the output gain in units of 1/256 dB.
+func (d *Decoder) SetGain(gain int16) error {
+	if code := C.oracle_decoder_set_gain(d.dec, C.opus_int32(gain)); code != C.OPUS_OK {
+		return fmt.Errorf("OPUS_SET_GAIN: %w", errString(code))
+	}
+	return nil
+}
+
 // Close frees the decoder. Safe to call once; the pointer is nilled.
 func (d *Decoder) Close() {
 	if d.dec != nil {

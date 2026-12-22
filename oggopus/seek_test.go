@@ -959,9 +959,7 @@ func FuzzDecoderSeek(f *testing.F) {
 		if got, err := d.Length(); err != nil || got != length {
 			f.Fatalf("seed: Length = %d, %v; want %d", got, err, length)
 		}
-		if _, have, err := d.chooseLanding(targets[0] - seekPreRoll); err != nil || !have {
-			f.Fatalf("seed: no landing page for target %d (have %v, err %v)", targets[0], have, err)
-		}
+		requireLanding(f, d, targets[0])
 		for _, target := range targets {
 			f.Add(stream, target)
 		}
@@ -1427,7 +1425,10 @@ func TestLengthRejectsBadFirstAudioPage(t *testing.T) {
 // usable granule position, or no packet completes that the reader returns. The
 // first audio page is checked before anything is measured, so a stream whose pages
 // lack a position gets that page's error, and only a stream in which nothing
-// completes has length 0. Length is called twice, since a rejection is cached.
+// completes has length 0. Length is called twice, since a rejection is cached. Read
+// decodes a stream whose audio pages lack a position without an end trim, whatever
+// the header pages carry, but a position on an OpusTags page where an audio packet
+// ends still trims.
 func TestLengthWithNothingToMeasure(t *testing.T) {
 	_, pkts := readContainer(t, bytes.NewReader(seekFixture(t, 1, 20, 48000, 64000)))
 	head, tags := testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal()
@@ -1439,6 +1440,20 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 	// drops it.
 	whole = limitStream(t, head, tags, [][]byte{filled(600), filled(600)}, 2, true)
 	fragmentOnly, _ := croppedAt(t, whole, func(_ *page, before int) bool { return before == 2 })
+	// onTags writes granule on the OpusTags page and no position on the end-of-stream
+	// page after it. Each page has at most segs lacing values, so the audio starts on
+	// the OpusTags page when segs is above 1.
+	onTags := func(granule int64, segs int, audio ...[]byte) []byte {
+		p := &pager{t: t, serial: 0x1234, max: segs, bogus: granule}
+		p.add(head, 0)
+		p.flush(false)
+		p.add(tags, granuleNone)
+		for _, pkt := range audio {
+			p.add(pkt, granuleNone)
+		}
+		p.flush(true)
+		return p.out.Bytes()
+	}
 
 	rows := []struct {
 		name        string
@@ -1462,6 +1477,15 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 			unsupported: true,
 			decoded:     3*960 - 312,
 		},
+		{
+			name:    "header pages at 0, no pre-skip",
+			stream:  hostileStream(t, pkts, []hostilePage{{3, granuleNone}}, 0, true),
+			errText: "no granule position",
+			decoded: 3 * 960,
+		},
+		{name: "OpusTags page above 0", stream: onTags(812, 1, filled(100)), errText: "no granule position", decoded: 960 - 312},
+		{name: "audio only starts on the OpusTags page", stream: onTags(812, 2, filled(600)), unsupported: true, decoded: 960 - 312},
+		{name: "audio ends on the OpusTags page", stream: onTags(960, 2, filled(100), filled(100), filled(100)), unsupported: true, decoded: 960 - 312},
 		{name: "no packet completes", stream: noPacket},
 		{name: "only a dropped fragment completes", stream: fragmentOnly},
 	}

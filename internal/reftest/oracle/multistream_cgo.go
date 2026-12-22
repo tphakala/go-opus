@@ -206,6 +206,15 @@ func (d *CMSDecoder) FinalRange() uint32 {
 	return uint32(C.oracle_ms_dec_final_range(d.st))
 }
 
+// SetGain applies OPUS_SET_GAIN to every stream: the output gain in units of
+// 1/256 dB.
+func (d *CMSDecoder) SetGain(gain int16) error {
+	if code := C.oracle_ms_dec_set_gain(d.st, C.int32_t(gain)); code != 0 {
+		return fmt.Errorf("OPUS_SET_GAIN: error %d", int(code))
+	}
+	return nil
+}
+
 // Destroy frees the C decoder.
 func (d *CMSDecoder) Destroy() {
 	C.oracle_ms_dec_destroy(d.st)

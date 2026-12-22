@@ -59,10 +59,31 @@ func decodeMSPair(t *testing.T, label string, cDec *CMSDecoder, gDec *opusdec.Op
 	}
 }
 
+// newMSPair returns a C and a Go multistream decoder for layout with the output gain
+// set on both.
+func newMSPair(t *testing.T, Fs, channels int, layout MSLayout, gain int16) (*CMSDecoder, *opusdec.OpusMSDecoder) {
+	t.Helper()
+	cDec, err := NewCMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
+	if err != nil {
+		t.Fatalf("NewCMSDecoder: %v", err)
+	}
+	t.Cleanup(cDec.Destroy)
+	gDec, err := opusdec.NewMSDecoder(int32(Fs), channels, layout.Streams, layout.Coupled, layout.Mapping)
+	if err != nil {
+		t.Fatalf("opusdec.NewMSDecoder: %v", err)
+	}
+	if err := cDec.SetGain(gain); err != nil {
+		t.Fatal(err)
+	}
+	gDec.SetGain(gain)
+	return cDec, gDec
+}
+
 // TestMultistreamSurroundDifferential drives every standard family-1 surround
 // layout (1..8 channels) end to end: encode a sequence with the C surround
-// encoder, then decode each packet through the C and Go multistream decoders and
-// assert they agree bit-for-bit. A PLC packet is injected mid-sequence.
+// encoder, then decode each packet through the C and Go multistream decoders, with
+// and without an output gain, and assert they agree bit-for-bit. A PLC packet is
+// injected mid-sequence.
 func TestMultistreamSurroundDifferential(t *testing.T) {
 	const (
 		Fs        = 48000
@@ -80,22 +101,15 @@ func TestMultistreamSurroundDifferential(t *testing.T) {
 				t.Fatalf("implausible layout: streams=%d coupled=%d", layout.Streams, layout.Coupled)
 			}
 
-			cDec, err := NewCMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-			if err != nil {
-				t.Fatalf("NewCMSDecoder: %v", err)
-			}
-			defer cDec.Destroy()
-			gDec, err := opusdec.NewMSDecoder(Fs, channels, layout.Streams, layout.Coupled, layout.Mapping)
-			if err != nil {
-				t.Fatalf("opusdec.NewMSDecoder: %v", err)
-			}
-
-			for i, pkt := range packets {
-				decodeMSPair(t, fmt.Sprintf("ch%d/pkt%d", channels, i), cDec, gDec, channels, pkt)
-				// Inject a PLC (lost) packet after the third frame; both decoders
-				// must conceal identically before resuming on real packets.
-				if i == 2 {
-					decodeMSPair(t, fmt.Sprintf("ch%d/plc", channels), cDec, gDec, channels, nil)
+			for _, gain := range []int16{0, -3072} {
+				cDec, gDec := newMSPair(t, Fs, channels, layout, gain)
+				for i, pkt := range packets {
+					decodeMSPair(t, fmt.Sprintf("gain%d/pkt%d", gain, i), cDec, gDec, channels, pkt)
+					// Inject a PLC (lost) packet after the third frame; both decoders
+					// must conceal identically before resuming on real packets.
+					if i == 2 {
+						decodeMSPair(t, fmt.Sprintf("gain%d/plc", gain), cDec, gDec, channels, nil)
+					}
 				}
 			}
 		})
@@ -145,15 +159,7 @@ func TestMultistreamCustomMappingDifferential(t *testing.T) {
 			}
 
 			outCh := len(tc.outMapping)
-			cDec, err := NewCMSDecoder(Fs, outCh, layout.Streams, layout.Coupled, tc.outMapping)
-			if err != nil {
-				t.Fatalf("NewCMSDecoder: %v", err)
-			}
-			defer cDec.Destroy()
-			gDec, err := opusdec.NewMSDecoder(Fs, outCh, layout.Streams, layout.Coupled, tc.outMapping)
-			if err != nil {
-				t.Fatalf("opusdec.NewMSDecoder: %v", err)
-			}
+			cDec, gDec := newMSPair(t, Fs, outCh, MSLayout{layout.Streams, layout.Coupled, tc.outMapping}, 0)
 
 			for i, pkt := range packets {
 				decodeMSPair(t, fmt.Sprintf("%s/pkt%d", tc.name, i), cDec, gDec, outCh, pkt)
