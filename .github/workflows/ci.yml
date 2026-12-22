@@ -105,9 +105,10 @@ jobs:
       # DTX frame energy's counter. Runs on both arches;
       # test-armv6 runs it for the 32-bit ARM kernels. The second run checks that
       # SIMD_DISABLE=all turns the in-tree spreading histogram, FFT stage, MDCT
-      # rotation and tf analysis kernels off. The dispatch tests expect what simd's CPU flags say, so TestSIMDFallbackForced
-      # has to check that the flags are clear, and TestSIMDDispatchEnabled that the
-      # first run has SIMD_DISABLE unset and SSE2 or NEON set.
+      # rotation, tf analysis and PVQ search kernels off. The dispatch tests expect what
+      # simd's CPU flags say, so TestSIMDFallbackForced has to check that the flags are
+      # clear, and TestSIMDDispatchEnabled that the first run has SIMD_DISABLE unset and
+      # SSE2 or NEON set.
       # TestSpreadingHistShortSlicePanics runs there too, so the kernel-off path is
       # checked on arm64 as well (forcego runs on amd64 only).
       - name: Verify the SIMD dispatchers reach their vector kernels
@@ -137,8 +138,8 @@ jobs:
   # differential suites (pitch/haar1/band-gain/comb/downshift/norm in internal/celt and
   # the frame energy in internal/opusenc) cover the fallback on a
   # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages, MDCT
-  # rotations, the haar step of the tf analysis) read the same simd flags, so this leg
-  # also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
+  # rotations, the haar step of the tf analysis, the PVQ search) read the same simd flags,
+  # so this leg also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
   # the go test cache does not track, so a cached SIMD result would defeat the
   # leg. TestSIMDFallbackForced asserts the features really were cleared, so a
   # green run that quietly kept running SIMD fails instead of passing hollow.
@@ -233,13 +234,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user qemu-user-binfmt
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # Only this target's kernels write the PVQ search state and the MDCT fold into
-      # pooled scratch, so the poison run on amd64 does not cover them.
+      # Only this target's kernels write the MDCT fold into pooled scratch, and its PVQ
+      # search lays its state out in its own way, so the poison run on amd64 does not
+      # cover them.
       - name: Run codec tests with the scratch poison harness on an emulated ARM1176
         run: go test -tags poison -count=1 -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./opus/
-      # The fuzz job runs on amd64, which has none of these kernels. FuzzTfL1Kernels,
-      # FuzzTransientPasses and FuzzMDCT run in both jobs and reach the ARMv6 tf and
-      # transient kernels and the MDCT fold here. Go does not
+      # The fuzz job runs on amd64, which has none of these kernels. FuzzPvqSearchKernel,
+      # FuzzTfL1Kernels, FuzzTransientPasses and FuzzMDCT run in both jobs and reach the
+      # ARMv6 PVQ search, tf and transient kernels and the MDCT fold here. Go does not
       # instrument 32-bit ARM, so these runs have no coverage guidance. The fuzz workers
       # are started through binfmt_misc and not through -exec, so QEMU_CPU sets their CPU.
       - name: Fuzz the ARMv6 encoder kernels on an emulated ARM1176
@@ -564,6 +566,8 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzCeltMaxabs16$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz PVQ position search differential
         run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the PVQ search kernels against the Go search
+        run: go test -run='^$' -fuzz='^FuzzPvqSearchKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz MDCT rotations against the frozen reference
