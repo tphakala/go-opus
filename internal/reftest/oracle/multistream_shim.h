@@ -126,9 +126,9 @@ static int oracle_ms_surround_encode_seq_opts(
     return 0;
 }
 
-/* oracle_ms_dec_create / _decode / _final_range / _destroy expose a stateful C
- * multistream decoder over a void* handle (avoids cgo incomplete-type friction).
- * The layout is explicit so the test can decode with a custom mapping. */
+/* oracle_ms_dec_create / _decode / _final_range / _set_gain / _destroy expose a
+ * stateful C multistream decoder over a void* handle (avoids cgo incomplete-type
+ * friction). The layout is explicit so the test can decode with a custom mapping. */
 static void *oracle_ms_dec_create(int Fs, int channels, int streams,
     int coupled, const unsigned char *mapping, int *err)
 {
@@ -148,6 +148,11 @@ static uint32_t oracle_ms_dec_final_range(void *st)
     opus_uint32 r = 0;
     opus_multistream_decoder_ctl((OpusMSDecoder *)st, OPUS_GET_FINAL_RANGE(&r));
     return (uint32_t)r;
+}
+
+static int oracle_ms_dec_set_gain(void *st, int32_t gain)
+{
+    return opus_multistream_decoder_ctl((OpusMSDecoder *)st, OPUS_SET_GAIN(gain));
 }
 
 static void oracle_ms_dec_destroy(void *st)

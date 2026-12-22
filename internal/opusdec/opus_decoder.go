@@ -30,6 +30,7 @@ package opusdec
 
 import (
 	"github.com/tphakala/go-opus/internal/celt"
+	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/packet"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 	"github.com/tphakala/go-opus/internal/silk"
@@ -278,6 +279,12 @@ func (st *OpusDecoder) ResetState() {
 	st.streamChannels = st.channels
 	st.frameSize = int(st.Fs) / 400
 }
+
+// SetGain is opus_decoder_ctl(OPUS_SET_GAIN) (opus_decoder.c:1157): the output
+// gain in Q7.8 dB that opusDecodeFrame applies. An int16 holds exactly the range
+// the C accepts, so there is no OPUS_BAD_ARG case. ResetState keeps the gain:
+// decode_gain sits before OPUS_DECODER_RESET_START.
+func (st *OpusDecoder) SetGain(gain int16) { st.decodeGain = int(gain) }
 
 // FinalRange returns st->rangeFinal (OPUS_GET_FINAL_RANGE): the range-coder state
 // after the last decoded frame, the per-packet bit-exactness check.
@@ -698,12 +705,17 @@ func (st *OpusDecoder) opusDecodeFrame(data []byte, pcm []int16, frameSize, deco
 		}
 	}
 
-	/* decode_gain (OPUS_SET_GAIN, opus_decoder.c:681-695) is omitted: the public
-	   API exposes no gain control, so st->decode_gain is always 0 and the gain
-	   multiply is a no-op. */
-
+	// OPUS_SET_GAIN (opus_decoder.c:681-695). The test for zero is part of the
+	// result, not a shortcut: the factor celt_exp2 gives for a gain of 0 is 65532,
+	// not 65536. A nested call scales the audio it returns, so the transition audio
+	// crossfaded in above is scaled a second time here, as in the C.
 	if st.decodeGain != 0 {
-		return opusInternalError // unreachable: no API sets decode_gain
+		gain := fixedmath.Celt_exp2(fixedmath.EXTRACT16(
+			fixedmath.MULT16_16_P15(fixedmath.QCONST16(6.48814081e-4, 25), int16(st.decodeGain))))
+		for i := 0; i < frameSize*st.channels; i++ {
+			x := fixedmath.MULT16_32_P16(pcm[i], gain)
+			pcm[i] = fixedmath.EXTRACT16(fixedmath.SATURATE(x, 32767))
+		}
 	}
 
 	if length <= 1 {

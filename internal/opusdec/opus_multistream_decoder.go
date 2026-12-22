@@ -405,3 +405,11 @@ func (st *OpusMSDecoder) ResetState() {
 		dec.ResetState()
 	}
 }
+
+// SetGain is opus_multistream_decoder_ctl(OPUS_SET_GAIN): set the output gain of
+// every stream (opus_multistream_decoder.c:521).
+func (st *OpusMSDecoder) SetGain(gain int16) {
+	for _, dec := range st.decoders {
+		dec.SetGain(gain)
+	}
+}

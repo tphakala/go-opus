@@ -21,8 +21,8 @@ import (
 //
 // The zero value is not ready for use; create one with NewDecoder. Calling a
 // method on it does not panic: a method with an error result returns an error,
-// Reset does nothing, and every other method returns the zero value of its
-// result type.
+// Reset and SetGain do nothing, and every other method returns the zero value of
+// its result type.
 type Decoder struct {
 	sampleRate int
 	channels   int
@@ -111,9 +111,26 @@ func (d *Decoder) LastPacketDuration() int {
 	return d.dec.LastPacketDuration()
 }
 
+// SetGain sets the output gain the decoder applies to all the PCM it produces,
+// concealed and FEC audio included, from the next call on. gain is in units of
+// 1/256 dB (Q7.8), the unit of OPUS_SET_GAIN and of the output gain field in an
+// OpusHead or an MP4 dOps box, whose value can be passed as it is. The scaled
+// samples are clipped to the range -32767 to 32767, and the most negative gains mute
+// the output. The default of 0 leaves the output unchanged. Reset keeps the gain.
+//
+// The gain follows libopus bit for bit, including at a switch between CELT and
+// another mode without redundancy, where the concealed audio that is faded into the
+// new frame is scaled twice.
+func (d *Decoder) SetGain(gain int16) {
+	if d.dec == nil {
+		return
+	}
+	d.dec.SetGain(gain)
+}
+
 // Reset clears cross-packet decoder state (SILK and CELT overlap-add, energy
 // prediction, post-filter, LTP, resampler and transition memory) while keeping
-// the configured sample rate and channel count, mirroring
+// the configured sample rate, channel count and output gain, mirroring
 // opus_decoder_ctl(OPUS_RESET_STATE).
 func (d *Decoder) Reset() {
 	if d.dec == nil {

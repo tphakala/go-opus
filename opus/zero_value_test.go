@@ -93,6 +93,8 @@ func acceptedArg(t *testing.T, typ reflect.Type) reflect.Value {
 		return reflect.ValueOf(make([]byte, 1276)) // the largest single-frame packet
 	case reflect.TypeFor[int]():
 		return reflect.ValueOf(5) // a valid complexity
+	case reflect.TypeFor[int16]():
+		return reflect.ValueOf(int16(-256)) // an output gain of -1 dB
 	}
 	t.Fatalf("no argument for parameter type %v; extend acceptedArg", typ)
 	return reflect.Value{}

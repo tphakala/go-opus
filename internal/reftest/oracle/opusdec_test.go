@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/tphakala/go-opus/internal/opustest"
 	"github.com/tphakala/go-opus/opus"
 )
 
@@ -90,14 +91,21 @@ var sineTab = func() [256]int16 {
 func decodePair(t *testing.T, cDec *Decoder, gDec *opus.Decoder, channels int, pkt []byte, decodeFEC bool) (cPCM, gPCM []int16, cRng, gRng uint32) {
 	t.Helper()
 	const maxPerCh = 5760
+	return decodePairInto(t, cDec, gDec, channels, maxPerCh, pkt, decodeFEC)
+}
 
-	cOut, err := cDec.Decode(pkt, maxPerCh, decodeFEC)
+// decodePairInto is decodePair with a frame_size of perCh samples per channel, which
+// is how much a PLC or FEC call produces.
+func decodePairInto(t *testing.T, cDec *Decoder, gDec *opus.Decoder, channels, perCh int, pkt []byte, decodeFEC bool) (cPCM, gPCM []int16, cRng, gRng uint32) {
+	t.Helper()
+
+	cOut, err := cDec.Decode(pkt, perCh, decodeFEC)
 	if err != nil {
 		t.Fatalf("C decode: %v", err)
 	}
 	cRng = cDec.FinalRange()
 
-	gBuf := make([]int16, maxPerCh*channels)
+	gBuf := make([]int16, perCh*channels)
 	var n int
 	var gerr error
 	if decodeFEC {
@@ -303,4 +311,117 @@ func TestOpusDecodeFECDifferential(t *testing.T) {
 		}
 		t.Logf("fec-recovery: %d FEC reconstructions matched bit-identical (PCM+range)", recoveries)
 	})
+}
+
+// TestOpusDecodeGainDifferential checks the output gain (OPUS_SET_GAIN) against the C
+// at every step of one call sequence, for each of opustest.Gains, mono and stereo, at
+// 48 and 16 kHz. The first part takes its SILK, CELT and hybrid packets from separate
+// encoders, so a switch to or from CELT carries no redundancy: opus_decode_frame then
+// conceals 5 ms through a nested call, which scales them, and scales them again with
+// the frame they are faded into. The second part takes its packets from one encoder
+// that switches mode, which emits the redundancy frames, and starts with a change of
+// the gain in the middle of the stream. Losses of 2.5, 20 and 60 ms and FEC recoveries
+// fall in every mode of the first part. The last part checks that both decoders keep
+// the gain across OPUS_RESET_STATE.
+func TestOpusDecodeGainDifferential(t *testing.T) {
+	const (
+		frameSize = 960 // 20 ms at the encoder's 48 kHz
+		group     = 3   // packets in a row from one mode
+	)
+	script := []modeStep{ // named as opus.Mode prints
+		{"SILK", oModeSilkOnly, oBandwidthWideband},
+		{"CELT", oModeCeltOnly, oBandwidthFullband},
+		{"Hybrid", oModeHybrid, oBandwidthFullband},
+		{"CELT", oModeCeltOnly, oBandwidthFullband},
+	}
+	nFrames := 4 * group * len(script)
+	for _, channels := range []int{1, 2} {
+		pcm := genPCM(nFrames, frameSize, channels)
+		newEnc := func(fec bool) *OpusEncoder {
+			t.Helper()
+			enc, err := NewOpusEncoder(48000, channels, 40000, 10, fec)
+			if err != nil {
+				t.Fatalf("NewOpusEncoder: %v", err)
+			}
+			t.Cleanup(enc.Close)
+			return enc
+		}
+		perMode := map[string]*OpusEncoder{"SILK": newEnc(true), "CELT": newEnc(true), "Hybrid": newEnc(true)}
+		one := newEnc(false)
+		separate, switching := make([][]byte, nFrames), make([][]byte, nFrames)
+		for i := range nFrames {
+			step := script[i/group%len(script)]
+			encode := func(enc *OpusEncoder) []byte {
+				t.Helper()
+				pkt, err := enc.Encode(pcm[i*frameSize*channels:(i+1)*frameSize*channels], frameSize, step.mode, step.bandwidth)
+				if err != nil || len(pkt) == 0 {
+					t.Fatalf("encode frame %d (%s) = %d bytes, %v", i, step.name, len(pkt), err)
+				}
+				return pkt
+			}
+			separate[i], switching[i] = encode(perMode[step.name]), encode(one)
+			if mode, _, _, _ := opus.ParseTOC(separate[i][0]); mode.String() != step.name {
+				t.Fatalf("frame %d is %v, want %s: the sequence has no transition here", i, mode, step.name)
+			}
+		}
+
+		for _, rate := range []int{48000, 16000} {
+			for _, g := range opustest.Gains {
+				t.Run(fmt.Sprintf("ch%d/%dHz/gain%d", channels, rate, g.DB256), func(t *testing.T) {
+					cDec, err := NewDecoder(rate, channels)
+					if err != nil {
+						t.Fatalf("C NewDecoder: %v", err)
+					}
+					defer cDec.Close()
+					gDec, err := opus.NewDecoder(rate, channels)
+					if err != nil {
+						t.Fatalf("Go NewDecoder: %v", err)
+					}
+					setGain := func(gain int16) {
+						t.Helper()
+						if err := cDec.SetGain(gain); err != nil {
+							t.Fatal(err)
+						}
+						gDec.SetGain(gain)
+					}
+					setGain(g.DB256)
+					check := func(label string, perCh int, pkt []byte, fec bool) {
+						t.Helper()
+						c, goPCM, cRng, gRng := decodePairInto(t, cDec, gDec, channels, perCh, pkt, fec)
+						assertPCMEqual(t, label, c, goPCM)
+						if cRng != gRng {
+							t.Fatalf("%s: final-range mismatch C=%d Go=%d", label, cRng, gRng)
+						}
+					}
+					ms20 := rate / 50
+					check("loss before any packet", ms20, nil, false)
+					for i, pkt := range separate {
+						if i%5 == 2 {
+							check(fmt.Sprintf("FEC before packet %d", i), ms20, pkt, true)
+						}
+						check(fmt.Sprintf("packet %d", i), 6*ms20, pkt, false)
+						switch i % 7 {
+						case 1:
+							check(fmt.Sprintf("2.5 ms loss after packet %d", i), ms20/8, nil, false)
+						case 3:
+							check(fmt.Sprintf("20 ms loss after packet %d", i), ms20, nil, false)
+						case 5:
+							check(fmt.Sprintf("60 ms loss after packet %d", i), 3*ms20, nil, false)
+						}
+					}
+					setGain(-1 - g.DB256) // the opposite extreme for the extremes, 0 for -1
+					for i, pkt := range switching {
+						check(fmt.Sprintf("switching packet %d", i), 6*ms20, pkt, false)
+					}
+					if err := cDec.Reset(); err != nil {
+						t.Fatal(err)
+					}
+					gDec.Reset()
+					for i, pkt := range separate[:2*group] {
+						check(fmt.Sprintf("packet %d after a reset", i), 6*ms20, pkt, false)
+					}
+				})
+			}
+		}
+	}
 }

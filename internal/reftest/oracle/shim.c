@@ -158,6 +158,11 @@ int oracle_decoder_reset(OpusDecoder *dec)
     return opus_decoder_ctl(dec, OPUS_RESET_STATE);
 }
 
+int oracle_decoder_set_gain(OpusDecoder *dec, opus_int32 gain)
+{
+    return opus_decoder_ctl(dec, OPUS_SET_GAIN(gain));
+}
+
 int oracle_packet_get_nb_frames(const unsigned char *data, int len)
 {
     return opus_packet_get_nb_frames(data, (opus_int32)len);

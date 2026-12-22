@@ -21,8 +21,8 @@ import (
 //
 // The zero value is not ready for use; create one with NewMultistreamDecoder. Calling a
 // method on it does not panic: a method with an error result returns an error,
-// Reset does nothing, and every other method returns the zero value of its
-// result type.
+// Reset and SetGain do nothing, and every other method returns the zero value of
+// its result type.
 type MultistreamDecoder struct {
 	sampleRate int
 	channels   int
@@ -162,8 +162,18 @@ func (d *MultistreamDecoder) LastPacketDuration() int {
 	return d.dec.LastPacketDuration()
 }
 
+// SetGain sets the output gain of every stream, in units of 1/256 dB; see
+// Decoder.SetGain.
+func (d *MultistreamDecoder) SetGain(gain int16) {
+	if d.dec == nil {
+		return
+	}
+	d.dec.SetGain(gain)
+}
+
 // Reset clears cross-packet state in every stream decoder while keeping the
-// configured layout, mirroring opus_multistream_decoder_ctl(OPUS_RESET_STATE).
+// configured layout and output gain, mirroring
+// opus_multistream_decoder_ctl(OPUS_RESET_STATE).
 func (d *MultistreamDecoder) Reset() {
 	if d.dec == nil {
 		return

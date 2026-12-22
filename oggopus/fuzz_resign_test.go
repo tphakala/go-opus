@@ -53,6 +53,16 @@ func signPage(b []byte) int {
 	return total
 }
 
+// withOutputGain returns a copy of stream whose OpusHead carries the output gain
+// gain. The stream must start with an OpusHead page.
+func withOutputGain(stream []byte, gain int16) []byte {
+	out := bytes.Clone(stream)
+	const gainOffset = pageHeaderFixedLen + 1 + 16 // one lacing value, then OpusHead byte 16
+	binary.LittleEndian.PutUint16(out[gainOffset:], uint16(gain))
+	signPage(out)
+	return out
+}
+
 // TestResignPagesKeepsMutatedPagesValid pins what FuzzDecoderSeek relies on: a
 // byte changed inside a page fails the page check, and after resignPages every
 // page parses again with the change in place. A page that parsePage rejects

@@ -14,9 +14,10 @@
 // opusDecodeFrame is the transition machine: it routes each frame to CELT-only,
 // SILK-only or hybrid decode, decodes the 5 ms CELT redundancy frames at
 // SILK<->CELT and hybrid boundaries with their smooth crossovers, runs the mode
-// transition crossfades, and drives the opus-level PLC (data==NULL) and FEC/LBRR
-// (decode_fec) paths. opusDecodeNative is the packet parse + multi-frame loop +
-// FEC entry. The public opus package wraps this internal core.
+// transition crossfades, drives the opus-level PLC (data==NULL) and FEC/LBRR
+// (decode_fec) paths, and applies the output gain (OPUS_SET_GAIN).
+// opusDecodeNative is the packet parse + multi-frame loop + FEC entry. The public
+// opus package wraps this internal core.
 //
 // opusDecodeFrame's stack buffers (C ALLOCs) are fixed-size arrays declared in
 // the branch that needs them, so each recursive call for a transition owns its

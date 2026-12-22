@@ -150,8 +150,23 @@ func TestDecoderCELTAllocatesNothing(t *testing.T) {
 // silkAllocStep is one call of the SILK and hybrid allocation sequence.
 type silkAllocStep struct {
 	packet []byte // nil or empty for a lost packet
-	lossMS int    // concealed duration of a lost packet (20 or 5 ms); 0 decodes into the whole buffer
+	lossMS int    // concealed duration of a lost packet; 0 decodes into the whole buffer
 	fec    bool   // conceal the lost frame before packet from its in-band FEC first
+}
+
+// noisePacket encodes 20 ms of 48 kHz stereo noise, uniform in [-amp, amp).
+func noisePacket(t *testing.T, enc *opus.Encoder, r *rand.Rand, amp int) []byte {
+	t.Helper()
+	pcm := make([]int16, 960*2)
+	for i := range pcm {
+		pcm[i] = int16(r.IntN(2*amp) - amp)
+	}
+	buf := make([]byte, 4000)
+	n, err := enc.Encode(pcm, buf)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	return buf[:n]
 }
 
 // silkAllocSteps returns a fixed SILK, hybrid and CELT call sequence that reaches
@@ -187,18 +202,7 @@ func silkAllocSteps(t *testing.T) []silkAllocStep {
 	if err != nil {
 		t.Fatalf("NewEncoder: %v", err)
 	}
-	encBuf := make([]byte, 4000)
-	celt := func() []byte {
-		pcm := make([]int16, 960*2)
-		for i := range pcm {
-			pcm[i] = int16(r.IntN(20000) - 10000)
-		}
-		nb, err := enc.Encode(pcm, encBuf)
-		if err != nil {
-			t.Fatalf("Encode: %v", err)
-		}
-		return bytes.Clone(encBuf[:nb])
-	}
+	celt := func() []byte { return noisePacket(t, enc, r, 10000) }
 	silk := func(minLen, maxLen int) []byte { return opustest.RandomPacket(r, opustest.SILK, minLen, maxLen) }
 	hybrid := func(minLen, maxLen int) []byte { return opustest.RandomPacket(r, opustest.Hybrid, minLen, maxLen) }
 	shortSILK := func() []byte { return silk(2, 2) }
@@ -271,6 +275,7 @@ func TestDecoderSILKHybridAllocatesNothing(t *testing.T) {
 			pcm := make([]int16, rate/1000*120*ch) // 120 ms
 			fecPCM := pcm[:3*rate/50*ch]           // 60 ms covers any SILK packet
 			requireDecodeAllocatesNothing(t, rate, ch, fmt.Sprintf("%d steps", len(steps)), func(d *opus.Decoder) error {
+				d.SetGain(-3072)
 				return decodeSILKSteps(d, steps, rate, ch, pcm, fecPCM)
 			})
 		})
@@ -347,6 +352,7 @@ func TestMultistreamDecoderSILKHybridAllocatesNothing(t *testing.T) {
 	requireAllocatesNothing(t, func() (*opus.MultistreamDecoder, error) {
 		return opus.NewMultistreamDecoder(rate, ch, 2, 1, []byte{0, 2, 1})
 	}, fmt.Sprintf("%d steps", len(steps)), func(d *opus.MultistreamDecoder) error {
+		d.SetGain(-3072)
 		return decodeSILKSteps(d, steps, rate, ch, pcm, fecPCM)
 	})
 }

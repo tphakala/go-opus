@@ -72,6 +72,10 @@ int oracle_decoder_last_packet_duration(OpusDecoder *dec);
  * encoder's reset lives on the CP9 handle (oracle_topenc_reset). */
 int oracle_decoder_reset(OpusDecoder *dec);
 
+/* OPUS_SET_GAIN on a decoder (src/opus_decoder.c:1157), in units of 1/256 dB.
+ * Returns an OPUS_* code. */
+int oracle_decoder_set_gain(OpusDecoder *dec, opus_int32 gain);
+
 /* opus_packet_get_nb_frames (src/opus_decoder.c:1273) and
  * opus_packet_get_nb_samples (:1289), the two pure packet-inspection functions the
  * public opus.PacketFrames / opus.PacketDuration mirror. Both return a NEGATIVE

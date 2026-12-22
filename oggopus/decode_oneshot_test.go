@@ -294,6 +294,7 @@ func TestDecodeInterleavedReleasesSource(t *testing.T) {
 type stubFrameDecoder struct{}
 
 func (stubFrameDecoder) decodeFrame([]byte) ([]int16, error) { return nil, errors.New("stub") }
+func (stubFrameDecoder) setGain(int16)                       {}
 func (stubFrameDecoder) reset()                              {}
 func (stubFrameDecoder) fits(opusHead) bool                  { return true }
 func (stubFrameDecoder) close()                              {}
