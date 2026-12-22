@@ -178,6 +178,25 @@ func limitNorm(x []int32, limit float64) {
 	}
 }
 
+// TestPvqSearchStaysInScratch checks that opPvqSearch asks for all the scratch its kernels
+// write, padding included. A kernel that overran the window would not change the result. K is
+// 1, since a larger one can send a band to opPvqSearchGo, which asks for less after the kernel.
+func TestPvqSearchStaysInScratch(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3a))
+	for n := 2; n <= 40; n++ {
+		buf := sentinelBuf(2 * (n + 8)) // more than any search asks for
+		sc := &scratch{pvqY: buf}
+		x := make([]int32, n)
+		fillPvqBand(r, x, 1)
+		opPvqSearch(x, make([]int32, n), 1, n, sc)
+		for i, v := range buf[len(sc.pvqY):] {
+			if v != simdSentinel {
+				t.Fatalf("N=%d: the search asked for %d values and wrote value %d", n, len(sc.pvqY), len(sc.pvqY)+i)
+			}
+		}
+	}
+}
+
 func FuzzPvqSearchKernel(f *testing.F) {
 	f.Add(fuzzBand(8), uint8(35), uint8(0))
 	f.Add(fuzzBand(24), uint8(8), uint8(3))
