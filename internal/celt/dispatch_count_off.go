@@ -19,7 +19,7 @@ package celt
 // spreading histogram, FFT stages, MDCT rotations) the counter sits on the vector side of it, so a
 // threshold retune or a lost CPU check that silently demoted every call into the
 // scalar fallback drops the count to zero and turns the -tags dispatchcount test red.
-// For the branch-free wrappers (band-gain, pitch and the fine pitch search sum,
+// For the branch-free wrappers (band-gain, pitch and the shifted sum,
 // maxabs, and the FFT downshift past its no-op guard) the counter proves only
 // that the dispatcher is exercised; see the header of dispatch_count_test.go for
 // exactly what each kind of counter does and does not guarantee.

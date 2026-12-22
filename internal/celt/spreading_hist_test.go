@@ -86,16 +86,13 @@ func spreadingHistPatterns(r *rand.Rand, n int) [][]int32 {
 	return pats
 }
 
-// TestSpreadingHistMatchesGeneric pins the dispatched spreadingHist (the NEON or
-// SSE2 kernel on arm64/amd64) to the pure-Go spreadingHistGeneric across every N
-// tail remainder and the adversarial patterns above. It skips where the kernel is
-// off: other GOARCHes, and SIMD_DISABLE=all. spreadingHistGeneric itself is pinned
-// to libopus by TestSpreadingDecisionMatchesC, so a green kernel here is
+// TestSpreadingHistMatchesGeneric pins the dispatched spreadingHist to the C-shaped
+// spreadingHistGeneric across every N tail remainder and the adversarial patterns
+// above. It covers the NEON or SSE2 kernel on arm64/amd64, and spreadingHistGo where
+// the kernel is off: other GOARCHes, and SIMD_DISABLE=all. spreadingHistGeneric itself
+// is pinned to libopus by TestSpreadingDecisionMatchesC, so a green run here is
 // transitively bit-exact against C.
 func TestSpreadingHistMatchesGeneric(t *testing.T) {
-	if !hasSpreadingHistAsm {
-		t.Skip("spreading histogram kernel is off: spreadingHist is spreadingHistGeneric")
-	}
 	r := rand.New(rand.NewSource(0x533D))
 	for _, n := range spreadingHistNs {
 		for pi, x := range spreadingHistPatterns(r, n) {
@@ -125,7 +122,7 @@ func TestSpreadingHistMatchesGeneric(t *testing.T) {
 // not cap(x), on every GOARCH and on both paths: an x one element short must panic
 // with and without SIMD_DISABLE, and an exact fit must not. CI also runs it with the
 // kernel off (the forcego leg on amd64, the dispatch step's SIMD_DISABLE run on both
-// arches) and on the 386 and ARMv6 legs, where spreadingHistGeneric alone would read
+// arches) and on the 386 and ARMv6 legs, where the Go form alone would read
 // the spare capacity. N = 0 must return zeros without indexing x, nil or empty.
 func TestSpreadingHistShortSlicePanics(t *testing.T) {
 	for _, x := range [][]int32{nil, make([]int32, 0, 4)} {
@@ -146,12 +143,12 @@ func TestSpreadingHistShortSlicePanics(t *testing.T) {
 	}
 }
 
-// FuzzSpreadingHist pins the dispatched kernel to the pure-Go reference over
-// coverage-guided int32 inputs, the convention pitch_simd_test.go establishes for
-// every SIMD kernel in this package (FuzzCeltInnerProd / FuzzXcorrKernel). It is a
-// self-comparison where the kernel is off (other GOARCHes, or SIMD_DISABLE=all);
-// the value is on arm64/amd64, where it explores the int32^N domain far past the
-// fixed patterns.
+// FuzzSpreadingHist pins the dispatched kernel and spreadingHistGo to the C-shaped
+// reference over coverage-guided int32 inputs, the convention pitch_simd_test.go
+// establishes for every SIMD kernel in this package (FuzzCeltInnerProd /
+// FuzzXcorrKernel). It explores the int32^N domain far past the fixed patterns. Where
+// the kernel is off (other GOARCHes, or SIMD_DISABLE=all) both comparisons run
+// spreadingHistGo.
 func FuzzSpreadingHist(f *testing.F) {
 	f.Add([]byte{0x00, 0x00, 0x00, 0x00}, 1)
 	f.Add([]byte{0xff, 0xff, 0xff, 0x7f}, 1) // MaxInt32: x>>10 overflows int16
@@ -170,7 +167,7 @@ func FuzzSpreadingHist(f *testing.F) {
 		if nn < 0 {
 			nn = -nn
 		}
-		nn = nn%n + 1
+		nn = min(nn%n+1, math.MaxInt16) // the C holds N in 16 bits
 		x := make([]int32, n)
 		for i := 0; i < n; i++ {
 			x[i] = int32(uint32(xb[4*i]) | uint32(xb[4*i+1])<<8 | uint32(xb[4*i+2])<<16 | uint32(xb[4*i+3])<<24)
@@ -179,6 +176,9 @@ func FuzzSpreadingHist(f *testing.F) {
 		a0, a1, a2 := spreadingHist(x, nn)
 		if g0 != a0 || g1 != a1 || g2 != a2 {
 			t.Fatalf("n=%d nn=%d: generic=(%d,%d,%d) kernel=(%d,%d,%d)", n, nn, g0, g1, g2, a0, a1, a2)
+		}
+		if a0, a1, a2 := spreadingHistGo(x[:nn]); g0 != a0 || g1 != a1 || g2 != a2 {
+			t.Fatalf("n=%d nn=%d: generic=(%d,%d,%d) Go=(%d,%d,%d)", n, nn, g0, g1, g2, a0, a1, a2)
 		}
 	})
 }

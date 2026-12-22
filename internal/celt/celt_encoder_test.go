@@ -1,6 +1,7 @@
 package celt
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -66,31 +67,39 @@ func TestNewEncoderRateDomain(t *testing.T) {
 // TestToneLpcGolden pins the window and the lags of the three correlations in toneLpc.
 // The wanted coefficients are those of the C loop. The refc test
 // TestCeltencToneDetectMatchesC needs libopus, so it does not run on 386 or 32-bit ARM.
+// The second half reaches the same delay the way toneDetect does, through delays 1 and 2
+// on one toneCorr, and pins the sums carried over from the shorter delays.
 func TestToneLpcGolden(t *testing.T) {
 	x := make([]int16, 243)
 	for i, v := range randI32(1, len(x)) {
 		x[i] = int16(v >> 22)
 	}
 	var lpc [2]int32
-	fail := toneLpc(x, len(x), 4, lpc[:])
-	if want := [2]int32{-35200167, -21518558}; fail != 0 || lpc != want {
+	want := [2]int32{-35200167, -21518558}
+	if fail := toneLpc(x, len(x), 4, lpc[:], new(toneCorr)); fail != 0 || lpc != want {
 		t.Errorf("toneLpc = %d, lpc %v, want 0, lpc %v", fail, lpc, want)
+	}
+	var corr toneCorr
+	toneLpc(x, len(x), 1, lpc[:], &corr)
+	toneLpc(x, len(x), 2, lpc[:], &corr)
+	if fail := toneLpc(x, len(x), 4, lpc[:], &corr); fail != 0 || lpc != want {
+		t.Errorf("toneLpc after delays 1 and 2 = %d, lpc %v, want 0, lpc %v", fail, lpc, want)
 	}
 }
 
-// TestL1MetricMatchesScalar compares the branchless sum with the C expression. LM 0
-// makes the bias term zero. Full-range input tells an absolute value taken before the
-// shift, or narrowed to 16 bits, from the right one. tfAnalysis passes a buffer that is
-// longer than most bands, so the window ends before the buffer does.
-func TestL1MetricMatchesScalar(t *testing.T) {
-	const n = 160
-	x := randI32(1, n+16)
-	var want int32
-	for _, v := range x[:n] {
-		want += fixedmath.ABS32(fixedmath.SHR32(v, normShift-14))
-	}
-	if got := l1Metric(x, n, 0, 0); got != want {
-		t.Errorf("l1Metric = %d, want %d", got, want)
+// TestSumAbsShiftedMatchesScalar compares the branchless sum with the C expression, at the
+// shifts of l1_metric and run_prefilter. Full-range input tells an absolute value taken
+// before the shift, or narrowed to 16 bits, from the right one.
+func TestSumAbsShiftedMatchesScalar(t *testing.T) {
+	x := randI32(1, 160)
+	for _, shift := range []int{normShift - 14, 12} {
+		var want int32
+		for _, v := range x {
+			want += fixedmath.ABS32(fixedmath.SHR32(v, shift))
+		}
+		if got := sumAbsShifted(x, shift); got != want {
+			t.Errorf("shift %d: %d, want %d", shift, got, want)
+		}
 	}
 }
 
@@ -110,5 +119,82 @@ func TestPitchDecimate2MatchesGeneralLoop(t *testing.T) {
 	want := PitchDownsample(x4, n, 2, 4)
 	if !slices.Equal(got, want) {
 		t.Errorf("factor 2:\n got %v\nwant %v", got, want)
+	}
+}
+
+// TestPitchDownsample2MatchesPitchDownsample pins the seam: the sample at the start of the
+// second piece takes its left neighbour from the first. It also checks that the scale comes
+// from the peak of both pieces. The four sizes are the frame lengths of the 48 kHz encoder.
+func TestPitchDownsample2MatchesPitchDownsample(t *testing.T) {
+	const na = combfilterMaxperiod
+	for _, nb := range []int{120, 240, 480, 960} {
+		for _, bits := range []uint{8, 20, 30, 32} {
+			x := randI32(int64(nb), na+nb)
+			for i := range x {
+				x[i] >>= 32 - bits
+			}
+			got := make([]int16, (na+nb)/2)
+			pitchDownsample2(x[:na], x[na:], got, &scratch{})
+			if want := PitchDownsample([][]int32{x}, len(got), 1, 2); !slices.Equal(got, want) {
+				t.Errorf("nb %d, %d bits: pieces and whole differ", nb, bits)
+			}
+		}
+	}
+}
+
+// TestRunPrefilterMemoryWithoutFilter pins what a frame without a filter leaves behind: in
+// is unchanged past the overlap, and prefilterMem is the end of the history and the new
+// samples. runPrefilter does not fill pre for such a frame, so memory taken from pre would
+// be stale. No encode has an N above the maximum period, which takes a branch of its own.
+func TestRunPrefilterMemoryWithoutFilter(t *testing.T) {
+	const overlap = 120
+	for _, cc := range []int{1, 2} {
+		for _, n := range []int{120, 960, combfilterMaxperiod + 6} {
+			st := NewEncoder(48000, cc)
+			mem := randI32(1, cc*combfilterMaxperiod)
+			in := randI32(2, cc*(n+overlap))
+			var want []int32
+			for c := range cc {
+				h := slices.Concat(mem[c*combfilterMaxperiod:][:combfilterMaxperiod], in[c*(n+overlap)+overlap:][:n])
+				want = append(want, h[n:]...)
+			}
+			wantIn := slices.Clone(in)
+			for c := range cc {
+				clear(wantIn[c*(n+overlap):][:overlap])
+			}
+			var pitch, qgain int
+			var gain int16
+			st.runPrefilter(in, mem, cc, n, 0, &pitch, &gain, &qgain, 0, 0, 0, 100, 0, 0)
+			if !slices.Equal(mem, want) {
+				t.Errorf("channels %d, N %d: prefilterMem is not the end of the unfiltered input", cc, n)
+			}
+			if !slices.Equal(in, wantIn) {
+				t.Errorf("channels %d, N %d: in changed without a filter", cc, n)
+			}
+		}
+	}
+}
+
+// TestNormalizeToneInputMatchesScalar compares normalizeToneInput with the C expression at
+// amplitudes over the whole int16 range, so that a wrong shift in the energy sum changes the
+// scale. An error there leaves the packets of ordinary signals alone.
+func TestNormalizeToneInputMatchesScalar(t *testing.T) {
+	const n = 960
+	for amp := int32(1); amp <= math.MaxInt16; amp += amp/4 + 1 {
+		x := make([]int16, n)
+		energy := int32(n)
+		for i, v := range randI32(int64(amp), n) {
+			x[i] = int16(v % (amp + 1))
+			energy = fixedmath.ADD32(energy, fixedmath.SHR32(fixedmath.MULT16_16(x[i], x[i]), 10))
+		}
+		want := slices.Clone(x)
+		if shift := 5 - (28-fixedmath.Celt_ilog2(energy))/2; shift > 0 {
+			for i, v := range x {
+				want[i] = int16(fixedmath.PSHR32(int32(v), shift))
+			}
+		}
+		if normalizeToneInput(x, n); !slices.Equal(x, want) {
+			t.Errorf("amplitude %d: wrong scale", amp)
+		}
 	}
 }

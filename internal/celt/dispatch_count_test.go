@@ -192,7 +192,7 @@ func TestPitchDispatchObserved(t *testing.T) {
 		t.Fatal("celtInnerProd N=0 incremented past the empty-input guard")
 	}
 
-	// Same for celtInnerProdShifted, the fine pitch search sum.
+	// Same for celtInnerProdShifted, the shifted sum.
 	beforeS := innerProdShiftDispatches.Load()
 	_ = celtInnerProdShifted(x, 0, y, 0, 480, 2)
 	if innerProdShiftDispatches.Load() == beforeS {

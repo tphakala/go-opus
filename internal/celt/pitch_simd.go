@@ -1,13 +1,14 @@
-// The two hot pitch kernels (celt_inner_prod and xcorr_kernel) and the fine pitch
-// search sum are backed by github.com/tphakala/simd/i16 (i16.DotProduct, i16.XCorr
-// and i16.DotProductShifted) on every architecture: a single portable file
+// The two hot pitch kernels (celt_inner_prod and xcorr_kernel) and the shifted sums
+// of the pitch search and the tone detection are backed by
+// github.com/tphakala/simd/i16 (i16.DotProduct, i16.XCorr and
+// i16.DotProductShifted) on every architecture: a single portable file
 // with no build tags. The library carries the per-arch assembly (SMLAL/SMLAL2
 // on arm64, PMADDWD/AVX2 on amd64, SMLAD on linux/arm from GOARM=6) and a
 // pure-Go fallback elsewhere, so there is no in-tree assembly and no cgo.
 //
 // All three library functions accumulate each result in a *wrapping* int32,
 // exactly as MAC16_16 does (i16.DotProductShifted shifts each exact product
-// before it adds it, as the fine search does), and document that property as a
+// before it adds it, as those sums do), and document that property as a
 // guarantee: wrapping addition is associative and commutative modulo 2^32, so
 // every SIMD lane grouping and horizontal reduction is bit-identical to the
 // scalar loop for all inputs, including operands engineered to overflow
@@ -40,13 +41,15 @@ func celtInnerProd(x []int16, xOff int, y []int16, yOff, N int) int32 {
 	return i16.DotProduct(x[xOff:xOff+N], y[yOff:yOff+N])
 }
 
-// celtInnerProdShifted is the fine-search sum of pitch_search (pitch.c:379):
+// celtInnerProdShifted is the shifted sum of pitch_search (pitch.c:382),
+// find_best_pitch (pitch.c:69) and normalize_tone_input (celt_encoder.c:1281):
 // sum_j SHR32(MULT16_16(x[xOff+j], y[yOff+j]), shift), accumulated in a wrapping
 // int32. i16.DotProductShifted shifts each product before it adds it, exactly as
 // the C does, and sums in a wrapping int32, so the reasoning of celtInnerProd holds;
 // at shift 0 it is celtInnerProd. celtInnerProdShiftedGeneric in pitch_ref.go is the
 // C loop. For N > 0, shift must be in [0, 31]: simd panics outside it, where the C
-// shift is undefined. pitch_search passes shift 0 or an even shift of at most 12.
+// shift is undefined. pitch_search passes shift 0 or an even shift of at most 12,
+// find_best_pitch 0 to 13, normalize_tone_input 10.
 //
 // The N <= 0 return comes before the index checks, which would read x[xOff-1], and
 // before simd, which checks the shift even for empty input. The index checks bound

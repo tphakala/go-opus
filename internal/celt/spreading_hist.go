@@ -23,8 +23,8 @@ const (
 // are order-independent (no cross-position dependency beyond the three sums), so
 // this is safe to reassociate and to vectorize. It is dispatched per architecture
 // (spreading_hist_{arm64,amd64,noasm}.go); on arm64 and amd64 the kernel also
-// depends on simd's CPU flags, so SIMD_DISABLE=all selects this reference. This
-// file holds the shared constants and the pure-Go reference.
+// depends on simd's CPU flags, so SIMD_DISABLE=all selects spreadingHistGo. This
+// file holds the shared constants, the pure-Go form and the C-shaped reference.
 //
 // spreadingHistGeneric is bit-exact against C spreading_decision through
 // TestSpreadingDecisionMatchesC, and is the oracle the SIMD kernels are checked
@@ -49,4 +49,22 @@ func spreadingHistGeneric(x []int32, N int) (t0, t1, t2 int) {
 		}
 	}
 	return
+}
+
+// spreadingHistGo is spreadingHistGeneric for 1 to 32767 values (the C holds N in 16
+// bits; a band has at most 176), with N moved into the thresholds and without branches:
+// x2N < thr is q*N < thr, which for a positive N is q < ceil(thr/N). Every target without
+// a kernel, or with it switched off, runs this form.
+func spreadingHistGo(x []int32) (t0, t1, t2 int) {
+	n := int32(len(x))
+	l0, l1, l2 := (spreadThr0+n-1)/n, (spreadThr1+n-1)/n, (spreadThr2+n-1)/n
+	var c0, c1, c2 uint32
+	for _, v := range x {
+		xj := int32(int16(v >> (normShift - 14)))
+		q := int32(int16(xj * xj >> 15))
+		c0 += uint32(q-l0) >> 31
+		c1 += uint32(q-l1) >> 31
+		c2 += uint32(q-l2) >> 31
+	}
+	return int(c0), int(c1), int(c2)
 }

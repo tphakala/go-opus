@@ -12,32 +12,39 @@ import (
 // `#ifdef FUZZING` block at celt_encoder.c:815-820 is therefore dead and is not
 // ported.
 
-// l1Metric is l1_metric (celt_encoder.c:650): the (biased) L1 norm of a band,
-// used to score a candidate time-frequency split.
+// l1Metric is the end of l1_metric (celt_encoder.c:650): it biases the L1 norm of a band
+// towards good frequency resolution, to score a candidate time-frequency split. sum is
+// the loop over tmp, which tfCopyL1 and tfHaar1L1 run together with the pass that
+// produces tmp.
 //
-// Type note: C's ABS16 (arch.h:227) and EXTEND32 (arch.h:310) are type-agnostic
-// macros, and here they are applied to SHR32(tmp[i], NORM_SHIFT-14), which is an
-// opus_val32 because tmp is celt_norm (int32 in v1.6). So NO 16-bit narrowing
-// happens on that path and the Go port must take the absolute value in 32 bits:
+// Type note on that loop: C's ABS16 (arch.h:227) and EXTEND32 (arch.h:310) are
+// type-agnostic macros, and there they are applied to SHR32(tmp[i], NORM_SHIFT-14),
+// which is an opus_val32 because tmp is celt_norm (int32 in v1.6). So NO 16-bit
+// narrowing happens on that path, and sumAbsShifted takes the absolute value in 32 bits:
 // fixedmath.ABS16 takes an int16 and would silently truncate the value.
 //
 // MAC16_32_Q15 (fixed_generic.h:183) has no OPUS_FAST_INT64 variant: it is
 // always the two-part MULT16_16 decomposition, whose (opus_val16) casts are what
 // narrows LM*bias to 16 bits. int16(int32(LM)*int32(bias)) reproduces that cast.
-func l1Metric(tmp []int32, N, LM int, bias int16) int32 {
-	var L1 int32
-	L1 = 0
-	// The capacity limit makes N > len(tmp) panic; tmp[:N] alone goes up to cap.
-	for _, v := range tmp[:N:len(tmp)] {
-		// ABS32 written without a branch. Go compiles ABS32 to one on 32-bit ARM, and
-		// the signs of the coefficients are hard to predict.
-		v = fixedmath.SHR32(v, normShift-14)
-		sign := v >> 31
-		L1 += (v ^ sign) - sign
-	}
+func l1Metric(sum int32, LM int, bias int16) int32 {
 	// When in doubt, prefer good freq resolution.
-	L1 = fixedmath.MAC16_32_Q15(L1, int16(int32(LM)*int32(bias)), L1)
-	return L1
+	return fixedmath.MAC16_32_Q15(sum, int16(int32(LM)*int32(bias)), sum)
+}
+
+// tfCopyL1 copies a band to dst (celt_encoder.c:699) and returns the sum of l1_metric
+// over it.
+func tfCopyL1(dst, src []int32) int32 {
+	// Bounded by len, so a short dst panics instead of being written into spare capacity.
+	dst = dst[:len(src):len(dst)]
+	copy(dst, src)
+	return sumAbsShifted(dst, normShift-14)
+}
+
+// tfHaar1L1 is haar1(tmp, N>>k, 1<<k) followed by the sum of l1_metric
+// (celt_encoder.c:728-730) over x, whose length is N.
+func tfHaar1L1(x []int32, k int) int32 {
+	haar1(x, len(x)>>k, 1<<k)
+	return sumAbsShifted(x, normShift-14)
 }
 
 // tfAnalysis is tf_analysis (celt_encoder.c:663): it picks, per band, the
@@ -93,20 +100,21 @@ func tfAnalysis(m *celtMode, length, isTransient int, tfRes []int, lambda int,
 		if (int(m.eBands[i+1]) - int(m.eBands[i])) == 1 {
 			narrow = 1
 		}
-		copy(tmp[:N:len(tmp)], X[tfChan*N0+(int(m.eBands[i])<<LM):])
+		band := tmp[:N:len(tmp)]
+		L1 = tfCopyL1(band, X[tfChan*N0+(int(m.eBands[i])<<LM):][:N])
 		// (The C's commented-out "just add the right channel if we're in stereo"
 		// block at :700-702 is not code.)
 		if isTransient != 0 {
-			L1 = l1Metric(tmp, N, LM, bias)
+			L1 = l1Metric(L1, LM, bias)
 		} else {
-			L1 = l1Metric(tmp, N, 0, bias)
+			L1 = l1Metric(L1, 0, bias)
 		}
 		bestL1 = L1
 		// Check the -1 case for transients.
 		if isTransient != 0 && narrow == 0 {
-			copy(tmp1[:N:len(tmp1)], tmp[:N])
-			haar1(tmp1, N>>LM, 1<<LM)
-			L1 = l1Metric(tmp1, N, LM+1, bias)
+			band1 := tmp1[:N:len(tmp1)]
+			copy(band1, band)
+			L1 = l1Metric(tfHaar1L1(band1, LM), LM+1, bias)
 			if L1 < bestL1 {
 				bestL1 = L1
 				bestLevel = -1
@@ -126,9 +134,7 @@ func tfAnalysis(m *celtMode, length, isTransient int, tfRes []int, lambda int,
 				B = k + 1
 			}
 
-			haar1(tmp, N>>k, 1<<k)
-
-			L1 = l1Metric(tmp, N, B, bias)
+			L1 = l1Metric(tfHaar1L1(band, k), B, bias)
 
 			if L1 < bestL1 {
 				bestL1 = L1

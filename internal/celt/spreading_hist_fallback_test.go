@@ -10,9 +10,9 @@ import (
 // TestSpreadingHistFallbackMatchesGeneric runs spreadingHist with its kernel flag
 // cleared, the state SIMD_DISABLE=all leaves it in, and pins the result to
 // spreadingHistGeneric over the same inputs as TestSpreadingHistMatchesGeneric.
-// It checks the fallback wiring (argument order, the N it passes) in an ordinary
-// test run, where the flag is otherwise set on every amd64 and arm64 machine. It
-// changes a package variable, so it must not run in parallel.
+// It checks spreadingHistGo, the fallback, and the N it is given in an ordinary test
+// run, where the flag is otherwise set on every amd64 and arm64 machine. It changes a
+// package variable, so it must not run in parallel.
 func TestSpreadingHistFallbackMatchesGeneric(t *testing.T) {
 	saved := hasSpreadingHistAsm
 	hasSpreadingHistAsm = false
