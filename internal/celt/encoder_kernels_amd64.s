@@ -173,21 +173,16 @@ DATA pvqTab<>+0xa0(SB)/8, $0x0000000100000000
 DATA pvqTab<>+0xa8(SB)/8, $0x0000000300000002
 DATA pvqTab<>+0xb0(SB)/8, $0x0000000500000004
 DATA pvqTab<>+0xb8(SB)/8, $0x0000000700000006
-// 0xc0: signs -1 for the low half, +1 for the high one
-DATA pvqTab<>+0xc0(SB)/8, $0x0001FFFF0001FFFF
-DATA pvqTab<>+0xc8(SB)/8, $0x0001FFFF0001FFFF
-DATA pvqTab<>+0xd0(SB)/8, $0x0001FFFF0001FFFF
-DATA pvqTab<>+0xd8(SB)/8, $0x0001FFFF0001FFFF
-// 0xe0: seven zeros, 2<<16, seven zeros (and one of padding)
+// 0xc0: seven zeros, 2<<16, seven zeros (and one of padding)
+DATA pvqTab<>+0xc0(SB)/8, $0
+DATA pvqTab<>+0xc8(SB)/8, $0
+DATA pvqTab<>+0xd0(SB)/8, $0
+DATA pvqTab<>+0xd8(SB)/8, $0x0002000000000000
 DATA pvqTab<>+0xe0(SB)/8, $0
 DATA pvqTab<>+0xe8(SB)/8, $0
 DATA pvqTab<>+0xf0(SB)/8, $0
-DATA pvqTab<>+0xf8(SB)/8, $0x0002000000000000
-DATA pvqTab<>+0x100(SB)/8, $0
-DATA pvqTab<>+0x108(SB)/8, $0
-DATA pvqTab<>+0x110(SB)/8, $0
-DATA pvqTab<>+0x118(SB)/8, $0
-GLOBL pvqTab<>(SB), RODATA|NOPTR, $0x120
+DATA pvqTab<>+0xf8(SB)/8, $0
+GLOBL pvqTab<>(SB), RODATA|NOPTR, $0x100
 
 // func pvqScaleAVX2(x, sx, w *int32, n, shift int) (sum int32)
 TEXT ·pvqScaleAVX2(SB), NOSPLIT, $0-44
@@ -368,11 +363,13 @@ update:
     VPBROADCASTD (DI)(AX*4), Y3
     VPADDD Y2, Y15, Y15
     VPADDD Y3, Y14, Y14
+    // y += 2 there, as a store of the whole group: the next pulse loads it again, and a
+    // load of 32 bytes would have to wait for a store of 4.
     MOVL AX, BX
     ANDL $7, BX
     SUBL BX, AX
     NEGQ BX
-    VMOVDQU 0xfc(R10)(BX*4), Y2
+    VMOVDQU 0xdc(R10)(BX*4), Y2
     VPADDD (DI)(AX*4), Y2, Y2
     VMOVDQU Y2, (DI)(AX*4)
     DECL R12
@@ -430,8 +427,8 @@ group:
     ADDQ $8, BX
     CMPQ BX, R8
     JNE  group
-    VPSHUFB Y13, Y1, Y0
-    VPSIGNW 0xc0(R10), Y0, Y0     // num | den<<16
+    VPSIGNW Y12, Y1, Y0
+    VPSHUFB Y13, Y0, Y0           // num | den<<16
     VMOVDQU Y4, index-32(SP)
     JMP  pairs
 

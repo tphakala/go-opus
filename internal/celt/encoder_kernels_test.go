@@ -90,11 +90,7 @@ func TestPvqSearchMatchesGo(t *testing.T) {
 				x[i] = int32(1+r.Intn(3)) * int32(1-2*r.Intn(2)) << 18
 			}
 		},
-		func(x []int32) {
-			for i := range x {
-				x[i] = 1 << 20
-			}
-		},
+		func(x []int32) { copy(x, edgeFill([]int32{1 << 20}, len(x))) },
 		// A sum of at most K, which the search replaces by a pulse at 0 with the sign of x[0].
 		func(x []int32) {
 			for i := range x {
@@ -130,10 +126,7 @@ func TestPvqSearchFlatBandMatchesGo(t *testing.T) {
 	spilled := false
 	for _, norm := range []float64{1.41, 0.70} {
 		for n := 33; n <= 80; n++ {
-			src := make([]int32, n)
-			for i := range src {
-				src[i] = int32(math.Ldexp(norm, normShift) / math.Sqrt(float64(n)))
-			}
+			src := edgeFill([]int32{int32(math.Ldexp(norm, normShift) / math.Sqrt(float64(n)))}, n)
 			src[0] = -src[0]
 			for k := n/2 + 1; k <= celtMaxPulses; k++ {
 				iy := checkPvqSearch(t, src, k, sc)
@@ -153,10 +146,7 @@ func TestPvqSearchTieKeepsLowest(t *testing.T) {
 	for _, n := range []int{8, 9, 15, 16, 17, 24, 31, 40} {
 		for i := range n {
 			for j := i + 1; j < n; j++ {
-				src := make([]int32, n)
-				for l := range src {
-					src[l] = 1 << 18
-				}
+				src := edgeFill([]int32{1 << 18}, n)
 				src[i], src[j] = 1<<22, 1<<22
 				want := make([]int32, n)
 				want[i] = 1
@@ -165,10 +155,7 @@ func TestPvqSearchTieKeepsLowest(t *testing.T) {
 				}
 			}
 		}
-		src, want := make([]int32, n), make([]int32, n)
-		for i := range src {
-			src[i] = 1 << 20
-		}
+		src, want := edgeFill([]int32{1 << 20}, n), make([]int32, n)
 		for k := 1; k <= n; k++ {
 			want[k-1] = 1
 			if iy := checkPvqSearch(t, src, k, sc); !slices.Equal(iy, want) {

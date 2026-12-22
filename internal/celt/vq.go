@@ -326,14 +326,14 @@ func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {
 		return int16(opPvqSearchARMv6(&X[:N:len(X)][0], &iy[:N:len(iy)][0], &w[0], K, N))
 	}
 	if hasEncoderKernels64 && N >= 8 && uint(K-1) < celtMaxPulses {
-		observeEncoderKernelDispatch(kernelPvqSearch)
 		return opPvqSearch64(X[:N:len(X)], iy[:N:len(iy)], K, sc)
 	}
 	return opPvqSearchGo(X, iy, K, N, sc)
 }
 
 // opPvqSearch64 is opPvqSearchGo on the NEON and AVX2 kernels, for a band of 8 values or
-// more. The shift and the reciprocal stay in Go: they are scalar, and brittle to round.
+// more. The shift and the reciprocal, the same expressions as there, stay in Go: they are
+// scalar, and brittle to round.
 func opPvqSearch64(X, iy []int32, K int, sc *scratch) int16 {
 	N := len(X)
 	w := alloc(&sc.pvqY, 2*((N+7)&^7))
@@ -350,6 +350,7 @@ func opPvqSearch64(X, iy []int32, K int, sc *scratch) int16 {
 		}
 		rcp = int(fixedmath.EXTRACT16(fixedmath.MULT16_32_Q16(int16(K), fixedmath.Celt_rcp(sum))))
 	}
+	observeEncoderKernelDispatch(kernelPvqSearch)
 	return int16(pvqPulsesKernel(&w[0], &iy[0], N, K, rcp))
 }
 

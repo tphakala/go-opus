@@ -463,15 +463,15 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 
 // TestEncoderKernel64DispatchObserved checks the shapes where the gates of the AVX2 and NEON
 // kernels differ from the ARMv6 ones: tfHaar1L1 takes whole groups of eight, at strides up
-// to 8, and the PVQ search bands of eight values or more.
+// to 8, and the PVQ search bands of eight values or more whose scaled sum exceeds K.
 func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	if cpu.ARM.ARMv6 {
 		t.Skip("the ARMv6 kernels take every whole comb and a search of two values or more")
 	}
 	sc := &scratch{}
 	haar := func(n, k int) func() { return func() { tfHaar1L1(make([]int32, n), k) } }
-	search := func(n, k int) func() {
-		return func() { opPvqSearch(edgeFill([]int32{1 << 20}, n), make([]int32, n), k, n, sc) }
+	search := func(n, k int, x int32) func() {
+		return func() { opPvqSearch(edgeFill([]int32{x}, n), make([]int32, n), k, n, sc) }
 	}
 	for _, c := range []struct {
 		name   string
@@ -484,9 +484,10 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"haar1 of 8, stride 4", kernelTfHaar1L1, haar(8, 2), 1},
 		{"haar1 of 12, stride 1", kernelTfHaar1L1, haar(12, 0), 0},
 		{"haar1 of 32, stride 16", kernelTfHaar1L1, haar(32, 4), 0},
-		{"PVQ search, N 7", kernelPvqSearch, search(7, 4), 0},
-		{"PVQ search, N 8, K 1", kernelPvqSearch, search(8, 1), 1},
-		{"PVQ search, N 8, K 128", kernelPvqSearch, search(8, 128), 1},
+		{"PVQ search, N 7", kernelPvqSearch, search(7, 4, 1<<20), 0},
+		{"PVQ search, N 8, K 1", kernelPvqSearch, search(8, 1, 1<<20), 1},
+		{"PVQ search, N 8, K 128", kernelPvqSearch, search(8, 128, 1<<20), 1},
+		{"PVQ search, N 8, K 8, silence", kernelPvqSearch, search(8, 8, 0), 0},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {
