@@ -527,9 +527,10 @@ func transientAnalysis(in []int32, length, C int, tfEstimate *int16, tfChan *int
 
 // transientHighPass is the high-pass filter of transient_analysis (celt_encoder.c:324-347),
 // (1 - 2z^-1 + z^-2) / (1 - z^-1 + .5z^-2). in holds at least len(tmp) samples. The clamp
-// of the C's SROUND16 is left out because it cannot act: inShift puts x in
+// of the C's SROUND16 is left out because it cannot act on a celt_sig: inShift puts x in
 // [-32768, 32767], the absolute impulse response adds up to 10/3, and with the rounding of
-// y>>1 that keeps |tmp| at 27307 or less.
+// y>>1 that keeps |tmp| at 27307 or less. Only a sample of MinInt32, whose magnitude
+// celtMaxabs32 cannot return, would break that; a frame stays below 1<<28.
 func transientHighPass(tmp []int16, in []int32, inShift int) {
 	s := inShift & 31
 	var mem0, mem1 int32

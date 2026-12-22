@@ -29,7 +29,8 @@ const (
 // spreadingHistGeneric is the C loop, and the oracle the SIMD kernels and
 // spreadingHistGo are checked against in TestSpreadingHistMatchesGeneric. What
 // spreadingHist runs is compared with C spreading_decision itself in
-// TestSpreadingDecisionMatchesC. Callers pass N with N <= len(x).
+// TestSpreadingDecisionMatchesC. Callers pass N with N <= len(x) and N <= 32767,
+// since the C narrows N to 16 bits.
 func spreadingHistGeneric(x []int32, N int) (t0, t1, t2 int) {
 	if N <= 0 {
 		return 0, 0, 0

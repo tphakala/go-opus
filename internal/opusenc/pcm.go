@@ -142,8 +142,9 @@ func DCReject(in []int16, cutoffHz int32, out []int16, hpMem *[4]int32, length, 
 }
 
 // dcRejectMono is the loop of DCReject for one channel; it returns the new memory.
-// SATURATE limits to +-32767, so -32768 is out of range too. Only full-scale input gets
-// there, which is why the clamp sits behind one test.
+// SATURATE limits to +-32767, so -32768 is out of range too. y gets there when a loud
+// signal swings away from the DC estimate, which is rare, so the clamp sits behind one
+// test.
 func dcRejectMono(out, in []int16, m int32, shift int) int32 {
 	sh := shift & 31
 	rnd := int32(1) << sh >> 1

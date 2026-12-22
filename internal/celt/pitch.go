@@ -208,8 +208,8 @@ func pitchDownsample(x [][]int32, xLp []int16, len_, C, factor int, sc *scratch)
 }
 
 // pitchDownsample2 is pitchDownsample at factor 2 for one channel whose signal lies in two
-// pieces, both of an even length of 2 or more: run_prefilter's history and its new samples,
-// which spares the copy into pre.
+// pieces, both of an even length of 2 or more and without a MinInt32: run_prefilter's
+// history and its new samples, which spares the copy into pre.
 func pitchDownsample2(a, b []int32, xLp []int16, sc *scratch) {
 	na, nb := len(a)/2, len(b)/2
 	maxabs := max(1, celtMaxabs32(a, 0, len(a)), celtMaxabs32(b, 0, len(b)))
