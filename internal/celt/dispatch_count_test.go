@@ -29,8 +29,9 @@ import (
 //     a shape above the branch (counter MUST move) and one below it (counter must
 //     NOT move), so the counter is proven to track the branch, not merely the call.
 //     This is the case issue #72 was filed for and it is fully closed here.
-//     The in-tree kernels branch on the CPU instead of on a shape: the PVQ counter
-//     must move once per pulse when simd reports the ARMv6 kernels, and the spreading
+//     The in-tree kernels branch on the CPU instead of on a shape: the encoder
+//     kernels' counters must move once per call when simd reports the ARMv6 kernels
+//     (most of them also turn down the shapes they do not take), and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
 //     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
@@ -219,25 +220,6 @@ func TestPitchDispatchObserved(t *testing.T) {
 	}
 }
 
-// TestPvqArgmaxDispatchObserved has something to check on 32-bit ARM only, and there both
-// with and without SIMD_DISABLE=all. Elsewhere the kernel does not exist. The expected
-// count comes from simd's CPU flag; TestSIMDFallbackForced checks that SIMD_DISABLE=all
-// clears that flag.
-func TestPvqArgmaxDispatchObserved(t *testing.T) {
-	const N, K = 16, 4 // K <= N/2: no pre-search, so the greedy loop places all K pulses
-	want := uint64(0)
-	if cpu.ARM.ARMv6 {
-		want = K
-	}
-	before := pvqArgmaxDispatches.Load()
-	X := make([]int32, N)
-	X[3] = 1 << normShift
-	opPvqSearch(X, make([]int32, N), K, N, &scratch{})
-	if got := pvqArgmaxDispatches.Load() - before; got != want {
-		t.Fatalf("pvqArgmaxAsm ran for %d of %d pulses, want %d (cpu.Info() = %q)", got, K, want, cpu.Info())
-	}
-}
-
 // TestSpreadingHistDispatchObserved checks that the spreading histogram kernel runs once
 // per call where simd reports SSE2 (amd64) or NEON (arm64), and never on other GOARCHes or
 // with SIMD_DISABLE=all. cpu.X86 is filled only on amd64 and cpu.ARM64 only on arm64,
@@ -381,6 +363,97 @@ func TestMDCTRotationDispatchObserved(t *testing.T) {
 			if got := c.c.Load() - before[i]; got != c.want {
 				t.Errorf("shift %d stride %d: %s kernel ran %d times, want %d (cpu.Info() = %q)",
 					s.shift, s.stride, c.name, got, c.want, cpu.Info())
+			}
+		}
+	}
+}
+
+// TestEncoderKernelDispatchObserved checks that each ARMv6 encoder kernel runs once per call
+// where simd reports the ARMv6 kernels, never elsewhere or with SIMD_DISABLE=all, and not
+// for a shape its dispatcher has to keep from it. These are left out: the Go path panics on
+// icwrs with n = 1, on computeBandEnergies with an end above nbEBands and on the fold with
+// an overlap up to N2 that is not a multiple of 4, it does not return from expRotation with
+// a stride of 0, and no FFT table has an odd N2 for the fold. The expected counts come from
+// simd's CPU flag; TestSIMDFallbackForced checks that SIMD_DISABLE=all clears that flag.
+func TestEncoderKernelDispatchObserved(t *testing.T) {
+	const N = 16
+	m := &mode48000_960
+	sc := &scratch{}
+	band := func(n int) []int32 {
+		x := make([]int32, n)
+		x[n/2] = 1 << normShift
+		return x
+	}
+	frame := make([]int32, 960+m.overlap)
+	for i := range frame {
+		frame[i] = int32(i*7919) % (1 << 20)
+	}
+	type counts map[encoderKernel]uint64
+	for _, c := range []struct {
+		name string
+		run  func()
+		want counts
+	}{
+		{"PVQ search", func() { opPvqSearch(band(N), make([]int32, N), 4, N, sc) }, counts{kernelPvqSearch: 1}},
+		{"PVQ search, K 0", func() { opPvqSearch(band(N), make([]int32, N), 0, N, sc) }, nil},
+		{"PVQ search, one value", func() { opPvqSearch(band(1), make([]int32, 1), 1, 1, sc) }, nil},
+		{"PVQ search, K 129", func() { opPvqSearch(band(N), make([]int32, N), 129, N, sc) }, nil},
+		{"stereo angle of a split", func() { StereoItheta(band(N), band(N), 0, N) }, counts{kernelStereoItheta: 1}},
+		{"stereo angle of two channels", func() { StereoItheta(band(N), band(N), 1, N) }, nil},
+		{"stereo angle, empty", func() { StereoItheta(nil, nil, 0, 0) }, nil},
+		{"band energies", func() {
+			computeBandEnergies(m, make([]int32, 2*120), make([]int32, 2*m.nbEBands), m.nbEBands, 2, 0, 0)
+		}, counts{kernelBandEnergies: 2}},
+		{"band energies, no bands", func() { computeBandEnergies(m, nil, nil, 0, 1, 0, 0) }, nil},
+		{"rotation", func() { expRotation(band(N), N, 1, 2, 2, spreadNormal) }, counts{kernelExpRotation: 1}},
+		{"rotation, half as many pulses as values", func() { expRotation(band(N), N, 1, 2, N/2, spreadNormal) }, nil},
+		{"rotation, spread none", func() { expRotation(band(N), N, 1, 2, 2, spreadNone) }, nil},
+		{"rotation, stride 3", func() { expRotation(band(15), 15, 1, 3, 2, spreadNormal) }, nil},
+		{"rotation, stride above the length", func() { expRotation(band(8), 8, 1, 16, 1, spreadNormal) }, nil},
+		{"pulse index", func() { icwrs(4, []int32{1, 0, -1, 0}) }, counts{kernelIcwrs: 1}},
+		{"whitening filter", func() { celtFir5(make([]int16, N), make([]int16, 5), N) }, counts{kernelCeltFir5: 1}},
+		{"whitening filter, odd length", func() { celtFir5(make([]int16, N), make([]int16, 5), N-1) }, nil},
+		{"whitening filter, empty", func() { celtFir5(nil, make([]int16, 5), 0) }, nil},
+		{"transient passes, lengths the kernels do not take", func() {
+			transientHighPass(make([]int16, 15), frame, 0)
+			transientForward(make([]int16, 14), 0, 4)
+			transientBackward(make([]int16, 15))
+		}, nil},
+		{"transient passes, empty", func() {
+			transientHighPass(nil, nil, 0)
+			transientForward(nil, 0, 4)
+			transientBackward(nil)
+		}, nil},
+		{"transient analysis", func() { TransientAnalysis(frame[:240], 240, 1, 0, -1, 0) },
+			counts{kernelTransientHighPass: 1, kernelTransientForward: 1, kernelTransientBackward: 1}},
+		{"transient analysis, weak transients", func() { TransientAnalysis(frame[:240], 240, 1, 1, -1, 0) },
+			counts{kernelTransientHighPass: 1, kernelTransientBackward: 1}},
+		{"L1 of a band", func() { tfCopyL1(make([]int32, N), band(N)) }, counts{kernelTfCopyL1: 1}},
+		{"L1 after haar1", func() { tfHaar1L1(band(N), 3) }, counts{kernelTfHaar1L1: 1}},
+		{"L1 after haar1, half a comb", func() { tfHaar1L1(band(N+8), 3) }, nil},
+		{"L1 after haar1, empty", func() { tfHaar1L1(nil, 3) }, nil},
+		{"MDCT fold", func() {
+			cltMDCTForward(&m.mdct, frame, make([]int32, 960), m.window, m.overlap, 0, 1, sc)
+		}, counts{kernelMDCTFold: 1}},
+		{"MDCT without an overlap", func() {
+			cltMDCTForward(&m.mdct, frame, make([]int32, 960), nil, 0, 0, 1, sc)
+		}, nil},
+		{"MDCT with an overlap above N2", func() { // N2 is 120 at shift 3
+			cltMDCTForward(&m.mdct, frame, make([]int32, 960), make([]int16, 240), 240, 3, 1, sc)
+		}, nil},
+	} {
+		var before [numEncoderKernels]uint64
+		for k := range before {
+			before[k] = encoderKernelDispatches[k].Load()
+		}
+		c.run()
+		for k := range before {
+			want := uint64(0)
+			if cpu.ARM.ARMv6 {
+				want = c.want[encoderKernel(k)]
+			}
+			if got := encoderKernelDispatches[k].Load() - before[k]; got != want {
+				t.Errorf("%s: kernel %d ran %d times, want %d (cpu.Info() = %q)", c.name, k, got, want, cpu.Info())
 			}
 		}
 	}

@@ -127,6 +127,18 @@ func TestShortSlicePanics(t *testing.T) {
 		{"expRotation1Stride1 X", 16, simdSentinel, func(s []int32, n int) {
 			expRotation1Stride1(s, n, 23170, 23170)
 		}},
+		{"expRotation X", 16, simdSentinel, func(s []int32, n int) {
+			expRotation(s, n, 1, 1, 2, spreadNormal)
+		}},
+		{"opPvqSearch X", 16, simdSentinel, func(s []int32, n int) {
+			opPvqSearch(s, make([]int32, n), 3, n, &scratch{})
+		}},
+		{"opPvqSearch iy", 16, simdSentinel, func(s []int32, n int) {
+			opPvqSearch(make([]int32, n), s, 3, n, &scratch{})
+		}},
+		{"computeBandEnergies bandE", m.nbEBands, simdSentinel, func(s []int32, n int) {
+			computeBandEnergies(m, make([]int32, m.shortMdctSize), s, n, 1, 0, 0)
+		}},
 		{"combFilter passthrough y", 32, simdSentinel, func(s []int32, n int) {
 			combFilter(s, 0, make([]int32, n), 0, 20, 20, n, 0, 0, 0, 0, 0, nil)
 		}},
@@ -191,6 +203,16 @@ func TestShortSlicePanics(t *testing.T) {
 	for _, r := range rows {
 		opustest.ProbeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
 	}
+	opustest.ProbeShort(t, "celtFir5 x", 16, 15, int16(0x5AD), func(s []int16, n int) {
+		celtFir5(s, make([]int16, 5), n)
+	})
+	// The fold only reads in and window, but it must not read their spare capacity either.
+	opustest.ProbeShort(t, "cltMDCTForward in", 960+m.overlap, 960+m.overlap-1, simdSentinel, func(s []int32, n int) {
+		cltMDCTForward(&m.mdct, s, make([]int32, 960), m.window, m.overlap, 0, 1, &scratch{})
+	})
+	opustest.ProbeShort(t, "cltMDCTForward window", m.overlap, m.overlap-1, int16(0x5AD), func(s []int16, n int) {
+		cltMDCTForward(&m.mdct, make([]int32, 960+m.overlap), make([]int32, 960), s, n, 0, 1, &scratch{})
+	})
 
 	// Apart from the table because its slice is int16.
 	opustest.ProbeShort(t, "pitchDownsample2 xLp", 180, 179, int16(0x5A5A), func(s []int16, n int) {

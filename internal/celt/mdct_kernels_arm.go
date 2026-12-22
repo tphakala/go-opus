@@ -5,7 +5,8 @@ package celt
 import "github.com/tphakala/simd/cpu"
 
 // hasMDCTKernels selects the ARMv6 kernels of the MDCT rotations (mdct_kernels_arm.s).
-// simd sets it on every linux/arm build from GOARM=6 and clears it under SIMD_DISABLE.
+// simd sets it on every linux/arm build from GOARM=6 and clears it under SIMD_DISABLE. The
+// fold in the same file goes by hasEncoderKernels.
 var hasMDCTKernels = cpu.ARM.ARMv6
 
 // bytesPerComplex is the step of one column in the strided pointers of the kernels.
@@ -65,3 +66,10 @@ func imdctPreRotateARMv6(dst, p, q *int32, tw, perm []int16, step, shift int) (d
 
 //go:noescape
 func postRotateARMv6(p, q, a *int32, tw []int16, step, shift int)
+
+// mdctFoldARMv6 is the window, shuffle and fold of cltMDCTForward for an overlap =
+// len(window) that is a multiple of 4, at least 4 and at most n2, which is even. f holds n2
+// values and in n2+overlap.
+//
+//go:noescape
+func mdctFoldARMv6(f, in []int32, window []int16, n2 int)

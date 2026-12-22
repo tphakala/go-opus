@@ -34,9 +34,6 @@ func checkPvqArgmax(t *testing.T, name string, c *pvqArgmaxCase) int {
 	if got := pvqArgmaxGo(c.X, c.y, c.xy, c.yy, c.rshift); got != want {
 		t.Fatalf("%s: n=%d rshift=%d: pvqArgmaxGo = %d, want %d\n%+v", name, len(c.X), c.rshift, got, want, *c)
 	}
-	if got := pvqArgmaxAsm(c.X, c.y, c.xy, c.yy, c.rshift); got != want {
-		t.Fatalf("%s: n=%d rshift=%d: pvqArgmaxAsm = %d, want %d\n%+v", name, len(c.X), c.rshift, got, want, *c)
-	}
 	return want
 }
 
