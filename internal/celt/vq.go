@@ -314,9 +314,10 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 // the (int16-truncated) running sum of squares that normalise_residual consumes.
 //
 // On ARMv6 opPvqSearchARMv6 runs the whole search for every N and K of the pulse cache. With
-// NEON or AVX2 opPvqSearch64 runs it for a band of 8 values or more. opPvqSearchGo does the
-// rest. All agree for a band norm below 2.8 (1.0 is 2^normShift), which is not checked here;
-// the encoder stays below 1.49.
+// NEON or AVX2 opPvqSearch64 runs it for K of 1 to 128 on a band of 8 values or more, except
+// a band too small to project, which goes back to opPvqSearchGo. opPvqSearchGo does the
+// rest. All agree for a band norm below 2.8 (1.0 is 2^normShift) and up to 32760 values.
+// Neither is checked here; the encoder stays below 1.49 and at 176 values or fewer.
 //
 // The ENABLE_QEXT op_pvq_search_N2 / _extra refine variants are excluded.
 func opPvqSearch(X []int32, iy []int32, K, N int, sc *scratch) int16 {

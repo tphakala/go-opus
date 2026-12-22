@@ -463,7 +463,8 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 
 // TestEncoderKernel64DispatchObserved checks the shapes where the gates of the AVX2 and NEON
 // kernels differ from the ARMv6 ones: tfHaar1L1 takes whole groups of eight, at strides up
-// to 8, and the PVQ search bands of eight values or more whose scaled sum exceeds K.
+// to 8, and the PVQ search bands of eight values or more, less those with K above N/2 and a
+// scaled sum of at most K.
 func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	if cpu.ARM.ARMv6 {
 		t.Skip("the ARMv6 kernels take every whole comb and a search of two values or more")
