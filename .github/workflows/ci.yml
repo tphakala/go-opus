@@ -246,7 +246,7 @@ jobs:
           QEMU_CPU: arm1176
         run: |
           for target in FuzzPvqSearchKernel FuzzStereoIthetaKernel FuzzBandEnergiesKernel FuzzExpRotationKernel FuzzIcwrsKernel FuzzCeltFir5Kernel FuzzTfL1Kernels FuzzTransientPasses FuzzMDCT; do
-            go test -run='^$' -fuzz="^$target\$" -fuzztime=5s -exec 'qemu-arm -cpu arm1176' ./internal/celt
+            go test -run='^$' -fuzz="^$target\$" -fuzztime=5s -fuzzminimizetime=1x -exec 'qemu-arm -cpu arm1176' ./internal/celt
           done
       # The second run checks that SIMD_DISABLE turns the in-tree kernels off. The
       # dispatch tests expect what simd's CPU flag says, so
@@ -517,45 +517,51 @@ jobs:
       # Smoke runs, not a substitute for a long local fuzz session. The libopus
       # submodule is not needed: these targets are pure Go, the C reference is
       # build-tagged out.
+      #
+      # Every fuzz command here and in test-armv6 passes -fuzzminimizetime=1x. By
+      # default Go minimizes each input that reaches new code for up to 60 s, which
+      # holds the workers for most of a run this short: FuzzContainerReader ran
+      # 24,145 inputs in 12 s without the flag and 323,551 with it. A crasher is
+      # then saved as it was found, not minimized.
       - name: Fuzz Opus packet parser
-        run: go test -run='^$' -fuzz='^FuzzParsePacket$' -fuzztime=20s ./internal/packet
+        run: go test -run='^$' -fuzz='^FuzzParsePacket$' -fuzztime=20s -fuzzminimizetime=1x ./internal/packet
       - name: Fuzz Opus decode
-        run: go test -run='^$' -fuzz='^FuzzDecode$' -fuzztime=20s ./opus
+        run: go test -run='^$' -fuzz='^FuzzDecode$' -fuzztime=20s -fuzzminimizetime=1x ./opus
       - name: Fuzz Ogg page reader
-        run: go test -run='^$' -fuzz='^FuzzReadPage$' -fuzztime=15s ./oggopus
+        run: go test -run='^$' -fuzz='^FuzzReadPage$' -fuzztime=15s -fuzzminimizetime=1x ./oggopus
       - name: Fuzz OpusHead parser
-        run: go test -run='^$' -fuzz='^FuzzParseOpusHead$' -fuzztime=15s ./oggopus
+        run: go test -run='^$' -fuzz='^FuzzParseOpusHead$' -fuzztime=15s -fuzzminimizetime=1x ./oggopus
       - name: Fuzz OpusTags parser
-        run: go test -run='^$' -fuzz='^FuzzParseOpusTags$' -fuzztime=15s ./oggopus
+        run: go test -run='^$' -fuzz='^FuzzParseOpusTags$' -fuzztime=15s -fuzzminimizetime=1x ./oggopus
       - name: Fuzz Ogg container reader
-        run: go test -run='^$' -fuzz='^FuzzContainerReader$' -fuzztime=15s ./oggopus
+        run: go test -run='^$' -fuzz='^FuzzContainerReader$' -fuzztime=15s -fuzzminimizetime=1x ./oggopus
       - name: Fuzz Ogg Opus decoder seek
-        run: go test -run='^$' -fuzz='^FuzzDecoderSeek$' -fuzztime=15s ./oggopus
+        run: go test -run='^$' -fuzz='^FuzzDecoderSeek$' -fuzztime=15s -fuzzminimizetime=1x ./oggopus
       - name: Fuzz multistream decode
-        run: go test -run='^$' -fuzz='^FuzzMultistreamDecode$' -fuzztime=15s ./opus
+        run: go test -run='^$' -fuzz='^FuzzMultistreamDecode$' -fuzztime=15s -fuzzminimizetime=1x ./opus
       - name: Fuzz xcorr SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzXcorrKernel$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzXcorrKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz comb filter SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzCombFilterConst$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzCombFilterConst$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz haar1 SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzHaar1$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzHaar1$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz band-gain SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzBandGainRequant$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzBandGainRequant$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz spreading histogram SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzSpreadingHist$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzSpreadingHist$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz inner product SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz DTX frame energy SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzComputeFrameEnergy$' -fuzztime=15s ./internal/opusenc
+        run: go test -run='^$' -fuzz='^FuzzComputeFrameEnergy$' -fuzztime=15s -fuzzminimizetime=1x ./internal/opusenc
       - name: Fuzz max-abs 32-bit SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzCeltMaxabs32$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzCeltMaxabs32$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz max-abs 16-bit SIMD differential
-        run: go test -run='^$' -fuzz='^FuzzCeltMaxabs16$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzCeltMaxabs16$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz PVQ position search differential
-        run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
-        run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz MDCT rotations against the frozen reference
-        run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz transient analysis passes against the C-shaped reference
-        run: go test -run='^$' -fuzz='^FuzzTransientPasses$' -fuzztime=15s ./internal/celt
+        run: go test -run='^$' -fuzz='^FuzzTransientPasses$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
