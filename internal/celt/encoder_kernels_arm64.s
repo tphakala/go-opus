@@ -8,7 +8,7 @@
 //
 // The scale is MULT32_32_Q31, int32(x*k >> 31), truncated. SQDMULH returns the high half
 // of the doubled product, 2*x*k >> 32, which is the same bits. It saturates only for two
-// operands of MinInt32, and k is sqrt2Inv31.
+// operands of MinInt32, which k never is.
 //
 // SQDMULH is a WORD because the Go assembler has no mnemonic for it. Each has the decoded
 // GNU form in its trailing comment, checked by TestAsmWordEncodings.

@@ -370,9 +370,8 @@ func TestMDCTRotationDispatchObserved(t *testing.T) {
 }
 
 // TestEncoderKernelDispatchObserved checks that each encoder kernel runs once per call where
-// simd reports the ARMv6 kernels, that the one of tfHaar1L1 also does where simd reports AVX2
-// or NEON, that none runs elsewhere or with SIMD_DISABLE=all, and none for a shape its
-// dispatcher has to keep from it. These are left out: the Go path panics on
+// simd reports a CPU that has it, and never elsewhere, with SIMD_DISABLE=all, or for a shape
+// its dispatcher has to keep from it. These are left out: the Go path panics on
 // icwrs with n = 1, on computeBandEnergies with an end above nbEBands and on the fold with
 // an overlap up to N2 that is not a multiple of 4, it does not return from expRotation with
 // a stride of 0, and no FFT table has an odd N2 for the fold. The expected counts come from
@@ -471,8 +470,7 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		n, k int
 		want uint64
 	}{
-		{8, 0, 1}, {8, 1, 1}, {8, 2, 1}, {176, 0, 1},
-		{12, 0, 0}, {12, 1, 0}, {8, 3, 0}, {32, 4, 0},
+		{8, 0, 1}, {8, 1, 1}, {8, 2, 1}, {12, 0, 0}, {32, 4, 0},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {

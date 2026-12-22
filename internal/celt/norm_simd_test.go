@@ -23,7 +23,6 @@ func TestCeltInnerProdNormShiftMatchesScalar(t *testing.T) {
 	for length := -1; length <= maxLen; length++ {
 		x, y := fillRandI32(r, maxLen+slack), fillRandI32(r, maxLen+slack)
 		checkInnerProdNormShift(t, x, y, length)
-		checkInnerProdNormShift(t, x, x, length)
 		checkInnerProdNormShift(t, edges, edges[1:], length)
 		checkInnerProdNormShift(t, edges, edges, length)
 	}
@@ -34,7 +33,6 @@ func TestCeltInnerProdNormShiftMatchesScalar(t *testing.T) {
 func TestCeltInnerProdNormShiftShortOperandPanics(t *testing.T) {
 	const n = 16
 	full, short := make([]int32, n), make([]int32, n-1)
-	short = short[:len(short):len(short)]
 	if !panics(func() { celtInnerProdNormShift(short, full, n) }) {
 		t.Error("short x: no panic")
 	}

@@ -1,11 +1,14 @@
 package celt
 
-import "math/rand"
+import (
+	"encoding/binary"
+	"math/rand"
+)
 
 // Shared int32 fixtures for the SIMD differential suites, so the sentinel fill,
-// the edge-cycling buffer, the alternating min/max buffer and the random fills are
-// defined once rather than re-spelled across the comb, haar1 and band-gain suites
-// (issue #72). The pitch suite is int16-based and keeps its own fixtures in
+// the edge-cycling buffer, the alternating min/max buffer, the random fills and the fuzz
+// input readers are defined once rather than re-spelled across the comb, haar1,
+// band-gain, norm and encoder kernel suites (issue #72). The pitch suite is int16-based and keeps its own fixtures in
 // pitch_simd_test.go.
 
 // simdSentinel marks the untouched slack of an output buffer. A kernel that writes
@@ -81,4 +84,23 @@ func fillRandI32(r *rand.Rand, n int) []int32 {
 // callers that want a self-contained buffer without threading a *rand.Rand.
 func randI32(seed int64, n int) []int32 {
 	return fillRandI32(rand.New(rand.NewSource(seed)), n)
+}
+
+// fuzzI32 reads up to limit int32 values from data, shifted right by shift%31.
+func fuzzI32(data []byte, limit int, shift uint8) []int32 {
+	x := make([]int32, min(len(data)/4, limit))
+	for i := range x {
+		x[i] = int32(binary.LittleEndian.Uint32(data[4*i:])) >> (shift % 31)
+	}
+	return x
+}
+
+// fuzzBand returns a band of n values with the coefficients of a decaying tone, as a seed.
+func fuzzBand(n int) []byte {
+	b := make([]byte, 4*n)
+	for i := range n {
+		v := int32(1<<normShift) / int32(i+2) * int32(1-i%2*2)
+		binary.LittleEndian.PutUint32(b[4*i:], uint32(v))
+	}
+	return b
 }
