@@ -2,6 +2,7 @@ package oggopus
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -1898,7 +1899,7 @@ func TestLengthReadsOnlyTheTail(t *testing.T) {
 		name    string
 		stream  []byte
 		windows int
-	}{{"audio on the end page", stream, 3}, {"end page without segments", emptyEnd, 5}} {
+	}{{"audio on the end page", stream, 2}, {"end page without segments", emptyEnd, 3}} {
 		src := newFlaky(row.stream)
 		d, err := NewDecoder(src)
 		if err != nil {
@@ -1910,6 +1911,114 @@ func TestLengthReadsOnlyTheTail(t *testing.T) {
 		}
 		if limit := row.windows * scanWindow; src.bytesRead > limit {
 			t.Fatalf("%s: Length read %d bytes of a %d byte stream, want at most %d", row.name, src.bytesRead, len(row.stream), limit)
+		}
+	}
+}
+
+// TestLengthReadsSmallTrailingPagesOnce pins that a long run of tiny pages after
+// the audio does not make Length read the source once per page: the backward scan
+// steps over the pages it already holds.
+func TestLengthReadsSmallTrailingPagesOnce(t *testing.T) {
+	base := repage(t, seekFixture(t, 1, 20, 48000, 64000), &repageOpts{maxSegs: 3, noEOS: true})
+	want := int64(len(streamingDecode(t, base)) / 2)
+	offs, _, serials := pageMetaOf(t, base)
+	noSegs := emptyPage(0, granuleNone, serials[0], 0)
+	var emptyPkt bytes.Buffer
+	if err := writePage(&emptyPkt, 0, granuleNone, serials[0], 0, []byte{0}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct {
+		name string
+		page []byte
+	}{{"without segments", noSegs}, {"with an empty packet", emptyPkt.Bytes()}} {
+		t.Run(row.name, func(t *testing.T) {
+			const pages = 40000
+			tail := bytes.Repeat(row.page, pages)
+			for i := range pages {
+				binary.LittleEndian.PutUint32(tail[i*len(row.page)+18:], uint32(len(offs)+i))
+			}
+			stream := slices.Concat(base, resignPages(tail))
+			src := newFlaky(stream)
+			d, err := NewDecoder(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src.bytesRead = 0
+			if n, err := d.Length(); err != nil || n != want {
+				t.Fatalf("Length = %d, %v; want %d", n, err, want)
+			}
+			// The backward scan and the count of the packets each pass over the tail.
+			if limit := 2*len(stream) + 4*scanWindow; src.bytesRead > limit {
+				t.Fatalf("Length read %d bytes of a %d byte stream, want at most %d", src.bytesRead, len(stream), limit)
+			}
+		})
+	}
+}
+
+// TestFindBackwardIgnoresTheCache compares findBackward with the page list of a
+// source that mixes tiny pages, pages of the largest size and junk, for bounds on
+// and next to every page edge, starting without a cached window and with one at
+// every half page length.
+func TestFindBackwardIgnoresTheCache(t *testing.T) {
+	var src []byte
+	var pages []pageRef
+	add := func(segs []byte, body int) {
+		var b bytes.Buffer
+		if err := writePage(&b, 0, 960, 7, uint32(len(pages)), segs, make([]byte, body)); err != nil {
+			t.Fatal(err)
+		}
+		pages = append(pages, pageRef{off: int64(len(src)), end: int64(len(src) + b.Len())})
+		src = append(src, b.Bytes()...)
+	}
+	tiny := func() { add([]byte{10}, 10) }
+	largest := func() { add(bytes.Repeat([]byte{maxSegmentLen}, maxPageSegments), maxPageBodyLen) }
+	tiny()
+	largest()
+	largest()
+	tiny()
+	tiny()
+	src = append(src, fakeCaptures(3*scanWindow)...) // longer than a window without a page
+	tiny()
+	largest()
+	src = append(src, fakeCaptures(5000)...)
+	tiny()
+	largest()
+	largest()
+	tiny()
+
+	size := int64(len(src))
+	floors := []int64{1, pages[5].off}
+	ends := make([]int64, 0, 3+5*len(pages))
+	ends = append(ends, size, pages[4].end+scanWindow, pages[4].end+2*scanWindow)
+	for _, p := range pages {
+		ends = append(ends, p.off, p.off+1, p.end-1, p.end, p.end+1)
+	}
+	sc := &pageScanner{rs: bytes.NewReader(src)}
+	for _, floor := range floors {
+		for _, end := range ends {
+			if end > size {
+				continue
+			}
+			var want pageRef
+			found := false
+			for _, p := range pages {
+				if p.off >= floor && p.end <= end {
+					want, found = p, true
+				}
+			}
+			for at := int64(-maxPageLen / 2); at < size; at += maxPageLen / 2 {
+				sc.valid = false
+				if at >= 0 {
+					if _, err := sc.window(at); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got, ok, err := sc.findBackward(floor, end)
+				if err != nil || ok != found || got.off != want.off || got.end != want.end {
+					t.Fatalf("floor %d, end %d, window cached at %d: page [%d, %d), %v, %v; want [%d, %d), %v",
+						floor, end, at, got.off, got.end, ok, err, want.off, want.end, found)
+				}
+			}
 		}
 	}
 }

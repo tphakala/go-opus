@@ -176,10 +176,15 @@ func (s *pageScanner) findForward(from, bound int64) (ref pageRef, ok bool, err 
 }
 
 // findBackward returns the last CRC-valid page that starts at or after floor and
-// ends at or before end, or ok false.
+// ends at or before end, or ok false. It searches the cached window first when that
+// covers the bytes before end, so stepping back over pages one by one reads each
+// part of the source about once.
 func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err error) {
+	start := max(floor, end-scanWindow)
+	if s.valid && s.off < end && end <= s.off+int64(s.n) {
+		start = max(floor, s.off)
+	}
 	for end > floor {
-		start := max(floor, end-scanWindow)
 		buf, err := s.window(start)
 		if err != nil {
 			return pageRef{}, false, err
@@ -208,8 +213,11 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 			return pageRef{}, false, nil
 		}
 		// Step back, overlapping by the largest page so a page straddling the
-		// window edge is seen whole by the next window.
-		end = start + maxPageLen - 1
+		// window edge is seen whole by the next window. end never grows: a cached
+		// window can start less than a page before it. The new start is below the
+		// old one, so every step but the first reads a new window.
+		end = min(end, start+maxPageLen-1)
+		start = max(floor, end-scanWindow)
 	}
 	return pageRef{}, false, nil
 }
