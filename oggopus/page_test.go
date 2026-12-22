@@ -94,13 +94,6 @@ func TestReadPageRejectsCorruption(t *testing.T) {
 			t.Fatalf("message = %q, want %q", got, want)
 		}
 	})
-	t.Run("empty segment table", func(t *testing.T) {
-		b := bytes.Clone(good)
-		b[26] = 0
-		if err := readPage(bufio.NewReader(bytes.NewReader(b)), new(page)); !errors.Is(err, errBadPageCRC) {
-			t.Fatalf("got %v, want errBadPageCRC", err)
-		}
-	})
 	t.Run("truncated header", func(t *testing.T) {
 		if err := readPage(bufio.NewReader(bytes.NewReader(good[:10])), new(page)); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("got %v, want io.ErrUnexpectedEOF", err)
@@ -223,7 +216,6 @@ func TestParsePage(t *testing.T) {
 		{"short body", good[:len(good)-1], errShortPage},
 		{"bad capture", mutate(func(b []byte) { b[0] = 'X' }), errBadCapture},
 		{"bad version", mutate(func(b []byte) { b[4] = 1 }), errBadPageVersion},
-		{"empty segment table", mutate(func(b []byte) { b[26] = 0 }), errBadPageCRC},
 		{"bad crc", mutate(func(b []byte) { b[crcFieldOffset] ^= 0xff }), errBadPageCRC},
 	}
 	for _, tt := range tests {

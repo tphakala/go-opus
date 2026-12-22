@@ -183,18 +183,13 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 	start := max(floor, end-scanWindow)
 	if s.valid && s.off < end && end <= s.off+int64(s.n) {
 		start = max(floor, s.off)
+	} else {
+		s.valid = false // it does not reach end, so read afresh from start
 	}
 	for end > floor {
 		buf, err := s.window(start)
 		if err != nil {
 			return pageRef{}, false, err
-		}
-		if int64(len(buf)) < end-start && !s.eof {
-			// A cached window can end before end; read afresh from start.
-			s.valid = false
-			if buf, err = s.window(start); err != nil {
-				return pageRef{}, false, err
-			}
 		}
 		n := min(int64(len(buf)), end-start)
 		buf = buf[:n]
@@ -681,7 +676,7 @@ func (d *Decoder) measureLength(idx seekIndex) (_ seekIndex, cache bool, err err
 	var final int64
 	var prev pageRef // the granule-bearing page before the final one
 	haveFinal, havePrev := false, false
-	endsEOS, last := false, true // endsEOS: the link's last page carries the end-of-stream flag
+	endsEOS := false // the link's last page carries the end-of-stream flag
 	for end := idx.linkEnd; end > idx.audioStart && !idx.trimmed && !havePrev; {
 		p, ok, err := sc.findBackward(idx.audioStart, end)
 		if err != nil {
@@ -694,8 +689,8 @@ func (d *Decoder) measureLength(idx seekIndex) (_ seekIndex, cache bool, err err
 		if p.serial != d.cr.serial {
 			continue
 		}
-		if last {
-			endsEOS, last = p.eos, false
+		if p.end == idx.linkEnd {
+			endsEOS = p.eos
 		}
 		switch {
 		case p.hasGranule && haveFinal:
@@ -808,40 +803,30 @@ func (d *Decoder) initialOffset(idx seekIndex) (g0 int64, found, cache bool, err
 	}
 	br := bufio.NewReader(io.LimitReader(d.rs, idx.linkEnd-idx.audioStart))
 	cr := d.cr.auxReader(br)
-	for {
-		pg := &cr.pg
-		if err := readPage(br, pg); err != nil {
-			if errors.Is(err, io.EOF) {
-				return 0, false, false, nil
-			}
-			return 0, false, false, err
+	// Reading the first packet leaves every packet of its page in the queue.
+	if _, err := cr.nextPacket(); err != nil {
+		if errors.Is(err, io.EOF) {
+			return 0, false, false, nil
 		}
-		if err := cr.processPage(pg); err != nil {
-			return 0, false, false, err
-		}
-		if len(cr.queue) == 0 {
-			if cr.sawEOS {
-				return 0, false, false, nil // Read stops here, before any packet
-			}
-			continue
-		}
-		g0, sum, fault := initialGranule(pg.granule, pg.flags&flagEOS != 0, cr.queue)
-		switch fault {
-		case initOK:
-			return g0, true, false, nil
-		case initNoGranule:
-			return 0, true, true, errors.New("oggopus: first audio page completes a packet but has no granule position")
-		case initBadPacket:
-			for _, pkt := range cr.queue {
-				if _, err := packetSamples48k(pkt); err != nil {
-					return 0, true, true, fmt.Errorf("%w: %w", ErrSeekUnsupported, err)
-				}
-			}
-			return 0, true, true, fmt.Errorf("%w: a packet on the first audio page has no readable duration", ErrSeekUnsupported)
-		case initBelowSamples:
-			return 0, true, true, fmt.Errorf("oggopus: invalid initial granule position %d for %d samples on the first audio page (RFC 7845 section 4.5)", pg.granule, sum)
-		}
+		return 0, false, false, err
 	}
+	pg := &cr.pg
+	g0, sum, fault := initialGranule(pg.granule, pg.flags&flagEOS != 0, cr.queue)
+	switch fault {
+	case initOK:
+	case initNoGranule:
+		return 0, true, true, errors.New("oggopus: first audio page completes a packet but has no granule position")
+	case initBadPacket:
+		for _, pkt := range cr.queue {
+			if _, err := packetSamples48k(pkt); err != nil {
+				return 0, true, true, fmt.Errorf("%w: %w", ErrSeekUnsupported, err)
+			}
+		}
+		return 0, true, true, fmt.Errorf("%w: a packet on the first audio page has no readable duration", ErrSeekUnsupported)
+	case initBelowSamples:
+		return 0, true, true, fmt.Errorf("oggopus: invalid initial granule position %d for %d samples on the first audio page (RFC 7845 section 4.5)", pg.granule, sum)
+	}
+	return g0, true, false, nil
 }
 
 // samplePos converts the granule position g of a granule-bearing page into the

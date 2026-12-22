@@ -39,9 +39,9 @@ type containerReader struct {
 	// rewritten for every page.
 	arena []byte
 
-	// finalGranule is the granule position the end trim uses once sawEOS is set: that
-	// of the last page noteGranule took one from, or -1 before there is one. It is
-	// -1 too when that page has none, and then nothing is trimmed.
+	// finalGranule is the granule position of the end-of-stream page, and -1 until
+	// sawEOS is set. The end trim cuts the packets of that page to it; a negative one
+	// (-1 means none) trims nothing.
 	finalGranule int64
 	sawEOS       bool
 
@@ -66,9 +66,10 @@ type containerReader struct {
 	// audio.
 	headers int
 	// headerSpan counts the header bytes seen, kept or dropped, since the previous
-	// header packet completed, plus the header of every page without segments. It is reset only on completion, not when a page that
-	// does not continue the packet drops a dangling fragment: resetting there would
-	// let pages that each drop the last restart the count forever.
+	// header packet completed, plus the header of every page without segments. It is
+	// reset only on completion, not when a page that does not continue the packet
+	// drops a dangling fragment: resetting there would let pages that each drop the
+	// last restart the count forever.
 	headerSpan int
 	// partialCut records that the header packet in partial lost bytes to the
 	// maxHeaderPacketLen cut. resetPartial clears it with partial, so neither an
@@ -114,8 +115,7 @@ const (
 	// a picture copied from a FLAC file fits. opusfile and ffmpeg set no fixed
 	// ceiling (ffmpeg libavformat/oggdec.c:306-314 doubles a buffer up to
 	// UINT_MAX/2), so this is a policy bound above realistic tags. Dropped fragments
-	// of a truncated header count toward it, and so do the 27 bytes of a page
-	// without segments (see containerReader.headerSpan).
+	// of a truncated header count toward it (see containerReader.headerSpan).
 	maxHeaderSpan = 32 << 20
 )
 
@@ -498,24 +498,11 @@ func (cr *containerReader) endPage(pg *page, hdrs int) {
 			cr.initialGranule = g0
 		}
 	}
-	// The position of a page on which only header packets end says nothing about the
-	// audio.
-	if hdrs == 0 || audioEnded {
-		cr.noteGranule(pg)
-	}
+	// Read trims only the packets of the end-of-stream page, so only that page's
+	// position is kept. An earlier one must not trim the packets of an end-of-stream
+	// page that has none.
 	if pg.flags&flagEOS != 0 {
 		cr.sawEOS = true
-	}
-}
-
-// noteGranule keeps in finalGranule the position of the last page on which an
-// audio packet ends, -1 included, so an end-of-stream page that ends a packet but
-// has no position leaves the stream untrimmed. A position of zero or more on a
-// page where no packet ends is ignored, as the seek index ignores it (RFC 7845
-// section 4.4 end-trims to the most recent page with completed packets). One below
-// -1 is kept on any page.
-func (cr *containerReader) noteGranule(pg *page) {
-	if pg.completesPacket() || pg.granule < granuleNone {
 		cr.finalGranule = pg.granule
 	}
 }

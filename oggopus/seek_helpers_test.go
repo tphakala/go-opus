@@ -21,6 +21,7 @@ type repageOpts struct {
 	trimFinal   int64  // subtract from the final granule, so whole trailing packets are end-trimmed away
 	bogusGran   int64  // granule written on non-final pages that complete no packet (RFC 3533 says -1)
 	firstNone   bool   // write granule -1 on the first audio page although packets complete on it
+	eosEmpty    bool   // end with an EOS page of granule -1 without segments; set it with noEOS
 	noEOS       bool   // end the stream without an end-of-stream page; the last granule is the cumulative total minus trimFinal
 }
 
@@ -145,6 +146,9 @@ func repage(t *testing.T, stream []byte, o *repageOpts) []byte {
 		p.flush(true)
 	} else {
 		p.flush(!o.noEOS)
+	}
+	if o.eosEmpty {
+		p.out.Write(emptyPage(flagEOS, granuleNone, p.serial, p.seq))
 	}
 	out := p.out.Bytes()
 	out = append(out, o.chain...)

@@ -237,9 +237,7 @@ func TestListValidators(t *testing.T) {
 // (a nil page, RFC 3533 section 4) against ffmpeg and opusdec: both yield as many
 // samples as Read and Length report.
 func TestExternalEmptyEndPage(t *testing.T) {
-	stream := repage(t, seekFixture(t, 1, 20, 48000, 64000), &repageOpts{maxSegs: 3, noEOS: true})
-	offs, _, serials := pageMetaOf(t, stream)
-	stream = append(stream, emptyPage(flagEOS, granuleNone, serials[0], uint32(len(offs)))...)
+	stream := repage(t, seekFixture(t, 1, 20, 48000, 64000), &repageOpts{maxSegs: 3, noEOS: true, eosEmpty: true})
 	want := len(streamingDecode(t, stream))
 	if n, err := seekDecoder(t, stream).Length(); err != nil || n != int64(want/2) {
 		t.Fatalf("Length = %d, %v; want %d", n, err, want/2)

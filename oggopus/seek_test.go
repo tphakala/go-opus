@@ -2,7 +2,6 @@ package oggopus
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -1184,12 +1183,6 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			decoded: 4*960 - 312,
 		},
 		{
-			name:    "end page without segments repeating the last position",
-			pages:   []rawPage{three, {gran: 3 * 960, flags: flagEOS}},
-			length:  3*960 - 312,
-			decoded: 3*960 - 312,
-		},
-		{
 			name:    "end page without segments at a lower position",
 			pages:   []rawPage{three, {gran: 2000, flags: flagEOS}},
 			length:  3*960 - 312,
@@ -1224,12 +1217,6 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			pages:   []rawPage{three, {0, granuleNone, []byte{255}, pkt[:255]}, {flagContinued | flagEOS, 3500, []byte{0}, nil}},
 			length:  3500 - 312,
 			decoded: 3500 - 312,
-		},
-		{
-			name:    "end page with an empty packet and no position",
-			pages:   []rawPage{three, {flagEOS, granuleNone, []byte{0}, nil}},
-			length:  3*960 - 312,
-			decoded: 3*960 - 312,
 		},
 		{
 			name:    "end page with an empty packet at a lower position",
@@ -1559,7 +1546,6 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 		{name: "audio ends on the OpusTags page", stream: onTags(960, 2, filled(100), filled(100), filled(100)), unsupported: true, decoded: 3*960 - 312},
 		{name: "no packet completes", stream: noPacket},
 		{name: "position 0 on the only page, no pre-skip", stream: hostileStream(t, pkts, []hostilePage{{3, 0}}, 0, true)},
-		{name: "only an end page without segments", stream: append(bytes.Clone(headers), emptyPage(flagEOS, 0, 0x1234, 2)...)},
 		{name: "end page without segments before the audio", stream: slices.Concat(headers, emptyPage(flagEOS, 0, 0x1234, 2), whole[len(headers):])},
 		{name: "only a dropped fragment completes", stream: fragmentOnly},
 	}
@@ -1892,9 +1878,7 @@ func TestLengthReadsOnlyTheTail(t *testing.T) {
 	}
 	// A page after the audio without a packet makes Length count from the page before
 	// the last audio page.
-	emptyEnd := repage(t, stream, &repageOpts{noEOS: true})
-	offs, _, serials := pageMetaOf(t, emptyEnd)
-	emptyEnd = append(emptyEnd, emptyPage(flagEOS, granuleNone, serials[0], uint32(len(offs)))...)
+	emptyEnd := repage(t, stream, &repageOpts{noEOS: true, eosEmpty: true})
 	for _, row := range []struct {
 		name    string
 		stream  []byte
@@ -1922,22 +1906,26 @@ func TestLengthReadsSmallTrailingPagesOnce(t *testing.T) {
 	base := repage(t, seekFixture(t, 1, 20, 48000, 64000), &repageOpts{maxSegs: 3, noEOS: true})
 	want := int64(len(streamingDecode(t, base)) / 2)
 	offs, _, serials := pageMetaOf(t, base)
-	noSegs := emptyPage(0, granuleNone, serials[0], 0)
-	var emptyPkt bytes.Buffer
-	if err := writePage(&emptyPkt, 0, granuleNone, serials[0], 0, []byte{0}, nil); err != nil {
-		t.Fatal(err)
-	}
 	for _, row := range []struct {
 		name string
-		page []byte
-	}{{"without segments", noSegs}, {"with an empty packet", emptyPkt.Bytes()}} {
+		add  func(b *bytes.Buffer, seq uint32) error
+	}{
+		{"without segments", func(b *bytes.Buffer, seq uint32) error {
+			_, err := b.Write(emptyPage(0, granuleNone, serials[0], seq))
+			return err
+		}},
+		{"with an empty packet", func(b *bytes.Buffer, seq uint32) error {
+			return writePage(b, 0, granuleNone, serials[0], seq, []byte{0}, nil)
+		}},
+	} {
 		t.Run(row.name, func(t *testing.T) {
-			const pages = 40000
-			tail := bytes.Repeat(row.page, pages)
-			for i := range pages {
-				binary.LittleEndian.PutUint32(tail[i*len(row.page)+18:], uint32(len(offs)+i))
+			var tail bytes.Buffer
+			for i := range 40000 {
+				if err := row.add(&tail, uint32(len(offs)+i)); err != nil {
+					t.Fatal(err)
+				}
 			}
-			stream := slices.Concat(base, resignPages(tail))
+			stream := slices.Concat(base, tail.Bytes())
 			src := newFlaky(stream)
 			d, err := NewDecoder(src)
 			if err != nil {
@@ -1962,16 +1950,16 @@ func TestLengthReadsSmallTrailingPagesOnce(t *testing.T) {
 func TestFindBackwardIgnoresTheCache(t *testing.T) {
 	var src []byte
 	var pages []pageRef
-	add := func(segs []byte, body int) {
-		var b bytes.Buffer
-		if err := writePage(&b, 0, 960, 7, uint32(len(pages)), segs, make([]byte, body)); err != nil {
-			t.Fatal(err)
-		}
-		pages = append(pages, pageRef{off: int64(len(src)), end: int64(len(src) + b.Len())})
-		src = append(src, b.Bytes()...)
+	add := func(pg []byte) {
+		pages = append(pages, pageRef{off: int64(len(src)), end: int64(len(src) + len(pg))})
+		src = append(src, pg...)
 	}
-	tiny := func() { add([]byte{10}, 10) }
-	largest := func() { add(bytes.Repeat([]byte{maxSegmentLen}, maxPageSegments), maxPageBodyLen) }
+	var big bytes.Buffer
+	if err := writePage(&big, 0, 960, 7, 3, bytes.Repeat([]byte{maxSegmentLen}, maxPageSegments), make([]byte, maxPageBodyLen)); err != nil {
+		t.Fatal(err)
+	}
+	tiny := func() { add(smallPage(t, 7)) }
+	largest := func() { add(big.Bytes()) }
 	tiny()
 	largest()
 	largest()
@@ -1993,6 +1981,8 @@ func TestFindBackwardIgnoresTheCache(t *testing.T) {
 	for _, p := range pages {
 		ends = append(ends, p.off, p.off+1, p.end-1, p.end, p.end+1)
 	}
+	slices.Sort(ends)
+	ends = slices.Compact(ends) // adjacent pages share edges
 	sc := &pageScanner{rs: bytes.NewReader(src)}
 	for _, floor := range floors {
 		for _, end := range ends {

@@ -52,20 +52,15 @@ func emptyPage(flags headerType, granule int64, serial, sequence uint32) []byte 
 func withEmptyPages(tb testing.TB, stream []byte) []byte {
 	tb.Helper()
 	offs, _, serials := pageMetaOf(tb, stream)
+	offs = append(offs, len(stream))
 	var out []byte
-	for i, off := range offs {
-		end := len(stream)
-		if i+1 < len(offs) {
-			end = offs[i+1]
-		}
+	for i, serial := range serials {
 		at := len(out)
-		out = append(out, stream[off:end]...)
+		out = append(out, stream[offs[i]:offs[i+1]]...)
 		binary.LittleEndian.PutUint32(out[at+18:], uint32(2*i))
-		if i+1 < len(offs) {
-			out = append(out, emptyPage(0, granuleNone, serials[i], uint32(2*i+1))...)
-		}
+		out = append(out, emptyPage(0, granuleNone, serial, uint32(2*i+1))...)
 	}
-	return resignPages(out)
+	return resignPages(out[:len(out)-pageHeaderFixedLen])
 }
 
 // testHead is a canonical mono OpusHead for tests.
