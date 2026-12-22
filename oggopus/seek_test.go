@@ -1123,9 +1123,11 @@ func checkExactSeek(d *Decoder, data []byte, target, got int64) {
 // zero or more on a page that completes nothing, one without segments or with only
 // an empty packet included. Read trims only the packets of the end-of-stream page,
 // so the length is counted when that page completes a packet but has no position
-// (-1), whatever positions earlier pages carry, and when it completes nothing. A
-// position below -1 is still taken as the final one, which no length can describe,
-// so Length and the seeks refuse the stream while Read decodes it untrimmed.
+// (-1), whatever positions earlier pages carry, and when it completes nothing. In a
+// stream that ends with an end-of-stream page, a position below -1 after the last
+// page that carries a position is still taken as the final one, which no length can
+// describe, so Length and the seeks refuse the stream while Read decodes it
+// untrimmed.
 func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	pkt := filled(600) // lacing [255 255 90]
 	type rawPage struct {
@@ -1205,6 +1207,18 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			pages:       []rawPage{three, {gran: -5, flags: flagEOS}},
 			unsupported: true,
 			decoded:     3*960 - 312,
+		},
+		{
+			name:    "position below -1 before the last page with a position",
+			pages:   []rawPage{{0, 2 * 960, two.segs, two.body}, {gran: -5}, {0, 4 * 960, two.segs, two.body}, {gran: granuleNone, flags: flagEOS}},
+			length:  4*960 - 312,
+			decoded: 4*960 - 312,
+		},
+		{
+			name:    "position below -1 on the last page, no end-of-stream flag",
+			pages:   []rawPage{{0, 2 * 960, two.segs, two.body}, {0, 4 * 960, two.segs, two.body}, {gran: -5}},
+			length:  4*960 - 312,
+			decoded: 4*960 - 312,
 		},
 		{
 			name:    "end page that ends a packet of 255 bytes",
@@ -1962,9 +1976,9 @@ func TestFindBackwardIgnoresTheCache(t *testing.T) {
 	largest := func() { add(big.Bytes()) }
 	tiny()
 	largest()
+	tiny()
+	tiny()
 	largest()
-	tiny()
-	tiny()
 	src = append(src, fakeCaptures(3*scanWindow)...) // longer than a window without a page
 	tiny()
 	largest()
@@ -1976,8 +1990,10 @@ func TestFindBackwardIgnoresTheCache(t *testing.T) {
 
 	size := int64(len(src))
 	floors := []int64{1, pages[5].off}
-	ends := make([]int64, 0, 3+5*len(pages))
-	ends = append(ends, size, pages[4].end+scanWindow, pages[4].end+2*scanWindow)
+	ends := make([]int64, 0, 4+5*len(pages))
+	// The last of these puts the first window one byte into a page of the largest
+	// size, so the next window has to reach exactly to that page's end.
+	ends = append(ends, size, pages[4].end+scanWindow, pages[4].end+2*scanWindow, pages[4].off+1+scanWindow)
 	for _, p := range pages {
 		ends = append(ends, p.off, p.off+1, p.end-1, p.end, p.end+1)
 	}
