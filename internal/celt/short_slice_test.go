@@ -137,6 +137,12 @@ func TestShortSlicePanics(t *testing.T) {
 		{"normScaledown X", 16, simdSentinel, func(s []int32, n int) {
 			normScaledown(s, n, normShift-14)
 		}},
+		{"normaliseResidual X", 16, simdSentinel, func(s []int32, n int) {
+			normaliseResidual(make([]int32, n), s, n, 1, q31one)
+		}},
+		{"normaliseResidual iy", 16, simdSentinel, func(s []int32, n int) {
+			normaliseResidual(s, make([]int32, n), n, 1, q31one)
+		}},
 		{"quantBand lowbandOut", 16, simdSentinel, func(s []int32, n int) {
 			// Band 8 has 16 values at LM 3. Without bits and without fill the band is
 			// cleared, so the folding scale writes zeros over the sentinel.

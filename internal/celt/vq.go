@@ -245,16 +245,34 @@ func ExpRotation(X []int32, length, dir, stride, k, spread int) {
 	expRotation(X, length, dir, stride, k, spread)
 }
 
+// minResidualSIMD is the shortest band that normaliseResidual sends to simd. Below it the two
+// calls take about as long as the loop or longer: at 12 values on an i5-7260U 38 ns against 35,
+// at 16 on it 33 against 38, on a Cortex-A76 46 against 53.
+const minResidualSIMD = 16
+
 // normaliseResidual normalises the decoded integer pulse vector iy to unit norm,
 // writing the result into X. Ryy is the sum of squares from DecodePulses, gain is
 // the band gain (Q31). The ENABLE_QEXT shift path is omitted (shift is always 0
 // here). (vq.c:150)
+//
+// The C shifts each value by VSHR32(..., k+15-NORM_SHIFT). A band has at most 128 pulses, so ryy
+// is at most 2^14 and k at most 7: the shift is always to the left, by 2 to 9 bits, and both
+// paths take it out of the loop. normaliseResidualGeneric (norm_ref.go) is the C loop.
 func normaliseResidual(iy []int32, X []int32, n int, ryy, gain int32) {
 	k := fixedmath.Celt_ilog2(ryy) >> 1
 	t := fixedmath.VSHR32(ryy, 2*(k-7)-15)
 	g := fixedmath.MULT32_32_Q31(fixedmath.Celt_rsqrt_norm32(t), gain)
-	for i := 0; i < n; i++ {
-		X[i] = fixedmath.VSHR32(fixedmath.MULT16_32_Q15(int16(iy[i]), g), k+15-normShift)
+	shift := normShift - 15 - k
+	iy, X = iy[:n:len(iy)], X[:n:len(X)]
+	if n >= minResidualSIMD {
+		observeResidualDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
+		// (iy<<16)*g >> 31 is MULT16_32_Q15(int16(iy), g).
+		i32.GainQ31(X, iy, g, 16, 0)
+		i32.ShiftLeft(X, X, shift)
+		return
+	}
+	for i, v := range iy {
+		X[i] = fixedmath.SHL32(fixedmath.MULT16_32_Q15(int16(v), g), shift&31)
 	}
 }
 

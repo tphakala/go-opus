@@ -32,6 +32,17 @@ func foldScaleGeneric(dst, x []int32, n int, k int16) {
 	}
 }
 
+// normaliseResidualGeneric is normalise_residual (vq.c:150), the scalar reference for
+// normaliseResidual in vq.go.
+func normaliseResidualGeneric(iy, X []int32, n int, ryy, gain int32) {
+	k := fixedmath.Celt_ilog2(ryy) >> 1
+	t := fixedmath.VSHR32(ryy, 2*(k-7)-15)
+	g := fixedmath.MULT32_32_Q31(fixedmath.Celt_rsqrt_norm32(t), gain)
+	for i := 0; i < n; i++ {
+		X[i] = fixedmath.VSHR32(fixedmath.MULT16_32_Q15(int16(iy[i]), g), k+15-normShift)
+	}
+}
+
 // saturateGeneric is the last loop of celt_synthesis (celt_decoder.c:508), the scalar
 // reference for the i32.Clamp call in celtSynthesis (celt_decoder.go).
 func saturateGeneric(x []int32) {

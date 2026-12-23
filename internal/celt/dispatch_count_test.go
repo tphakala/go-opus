@@ -127,6 +127,18 @@ func TestCombDispatchObserved(t *testing.T) {
 	}
 }
 
+// TestResidualDispatchObserved checks that normaliseResidual runs through simd from 16 values
+// up, and in the loop below that. simd is called on every CPU.
+func TestResidualDispatchObserved(t *testing.T) {
+	for n, want := range map[int]uint64{15: 0, 16: 1} {
+		before := residualDispatches.Load()
+		normaliseResidual(make([]int32, n), make([]int32, n), n, 1, q31one)
+		if got := residualDispatches.Load() - before; got != want {
+			t.Errorf("%d values: %d simd runs, want %d", n, got, want)
+		}
+	}
+}
+
 func TestBandGainDispatchObserved(t *testing.T) {
 	// bandGainRequant has no in-tree fallback branch; the counter only proves the
 	// dispatcher is exercised (not dead code), not that i32.GainQ31 ran rather than

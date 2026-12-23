@@ -35,6 +35,7 @@ var (
 	imdctPreRotateDispatches  atomic.Uint64
 	imdctPostRotateDispatches atomic.Uint64
 	imdctRangeDispatches      atomic.Uint64
+	residualDispatches        atomic.Uint64
 	encoderKernelDispatches   [numEncoderKernels]atomic.Uint64
 )
 
@@ -57,5 +58,6 @@ func observeMDCTPostRotateDispatch()  { mdctPostRotateDispatches.Add(1) }
 func observeIMDCTPreRotateDispatch()  { imdctPreRotateDispatches.Add(1) }
 func observeIMDCTPostRotateDispatch() { imdctPostRotateDispatches.Add(1) }
 func observeIMDCTRangeDispatch()      { imdctRangeDispatches.Add(1) }
+func observeResidualDispatch()        { residualDispatches.Add(1) }
 
 func observeEncoderKernelDispatch(k encoderKernel) { encoderKernelDispatches[k].Add(1) }

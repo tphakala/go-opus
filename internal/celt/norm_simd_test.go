@@ -81,6 +81,38 @@ func checkFoldScale(t *testing.T, x []int32, n int, k int16) {
 	}
 }
 
+// checkResidual compares normaliseResidual with its C loop on the first n values of iy, which
+// has normSlack more.
+func checkResidual(t *testing.T, iy []int32, n int, ryy, gain int32) {
+	t.Helper()
+	got, want := sentinelBuf(len(iy)), sentinelBuf(len(iy))
+	normaliseResidual(iy, got, n, ryy, gain)
+	normaliseResidualGeneric(iy, want, n, ryy, gain)
+	if !slices.Equal(got, want) {
+		t.Fatalf("normaliseResidual of %d, ryy %d, gain %d, iy %v:\ngot  %v\nwant %v", n, ryy, gain, iy, got, want)
+	}
+}
+
+// TestNormaliseResidualMatchesScalar runs the check at every length up to 200 and at every
+// shift: ryy runs from one pulse to 128 pulses on one value.
+func TestNormaliseResidualMatchesScalar(t *testing.T) {
+	r := rand.New(rand.NewSource(0x41))
+	const maxLen = 200
+	random := fillRandI32(r, maxLen+normSlack)
+	for i := range random {
+		random[i] >>= 24 // -128 to 127
+	}
+	edges := edgeFill([]int32{128, -128, 0, 1, -1, 127, 3}, maxLen+normSlack)
+	for n := range maxLen + 1 {
+		for ryy := int32(1); ryy <= 128*128; ryy *= 2 {
+			for _, gain := range []int32{q31one, 1518500250, 1} {
+				checkResidual(t, random, n, ryy, gain)
+				checkResidual(t, edges, n, ryy, gain)
+			}
+		}
+	}
+}
+
 // checkSaturate compares i32.Clamp at the bounds of celtSynthesis with the C loop, in place on
 // the first n values of x, which has normSlack more.
 func checkSaturate(t *testing.T, x []int32, n int) {
@@ -163,5 +195,9 @@ func FuzzNormScales(f *testing.F) {
 		checkNormScaledown(t, x, len(band), int(shift%32))
 		checkFoldScale(t, x, len(band), k)
 		checkSaturate(t, x, len(band))
+		for i := range x {
+			x[i] >>= 24 // -128 to 127 pulses
+		}
+		checkResidual(t, x, len(band), 1<<(shift%15), int32(k)<<16|0xFFFF)
 	})
 }
