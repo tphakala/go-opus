@@ -516,10 +516,11 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 
 // TestDecoderAudioSpanLimit pins the ceiling on how much Read takes from the source
 // without an audio packet ending: pages that queue nothing fail with
-// ErrPacketTooLarge after a bounded number of source bytes, while a packet that ends
-// at the ceiling still decodes. As in TestDecoderHeaderSpanLimit the source is built
-// lazily.
+// ErrPacketTooLarge after a bounded number of source bytes, while runs of such pages
+// up to the ceiling, each followed by a packet, still decode. As in
+// TestDecoderHeaderSpanLimit the source is built lazily.
 func TestDecoderAudioSpanLimit(t *testing.T) {
+	const span = 64 << 20 // the documented ceiling
 	head := limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), nil, maxPageSegments, false)
 	page := func(flags headerType, segs, body []byte) []byte {
 		var b bytes.Buffer
@@ -537,32 +538,34 @@ func TestDecoderAudioSpanLimit(t *testing.T) {
 	broken := page(flagContinued, append([]byte{50}, full[1:]...), make([]byte, 50+254*maxSegmentLen))
 	for _, tc := range []struct {
 		name   string
-		page   []byte // repeated n times between the headers and a page with a packet
+		page   []byte // after the headers come two runs of n of these, each followed by a page with a packet
 		n      int
 		tooBig bool
 	}{
 		// Empty packets have no bytes, so only the page headers count.
-		{"only empty packets", empty, maxAudioSpan/len(empty) + 1000, true},
-		{"a skipped tail and a dropped fragment", broken, maxAudioSpan/len(broken) + 16, true},
-		{"a packet after pages up to the ceiling", skipped, maxAudioSpan / len(skipped), false},
+		{"only empty packets", empty, span/len(empty) + 1000, true},
+		{"a skipped tail and a dropped fragment", broken, span/len(broken) + 16, true},
+		{"a packet after each run up to the ceiling", skipped, span / len(skipped), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			src := &byteCountingReader{r: io.MultiReader(bytes.NewReader(head), &repeatReader{page: tc.page, n: tc.n}, bytes.NewReader(audio))}
+			src := &byteCountingReader{r: io.MultiReader(bytes.NewReader(head),
+				&repeatReader{page: tc.page, n: tc.n}, bytes.NewReader(audio),
+				&repeatReader{page: tc.page, n: tc.n}, bytes.NewReader(audio))}
 			d, err := NewDecoder(src)
 			if err != nil {
 				t.Fatalf("NewDecoder: %v", err)
 			}
-			n, err := d.Read(make([]byte, 64))
 			if !tc.tooBig {
-				if n == 0 || err != nil {
-					t.Fatalf("Read = %d, %v; want audio", n, err)
+				if n := len(readAll(t, d)) / 2; n != 2*960-312 {
+					t.Fatalf("Read yields %d samples, want the %d of both packets", n, 2*960-312)
 				}
 				return
 			}
+			n, err := d.Read(make([]byte, 64))
 			if n != 0 || !errors.Is(err, ErrPacketTooLarge) {
 				t.Fatalf("Read = %d, %v; want 0, ErrPacketTooLarge", n, err)
 			}
-			if bound := len(head) + maxAudioSpan + maxPageLen + sourceBufSize; src.n > bound {
+			if bound := len(head) + span + maxPageLen + sourceBufSize; src.n > bound {
 				t.Fatalf("Read took %d bytes from the source, want at most %d", src.n, bound)
 			}
 			if c := cap(d.cr.partial); c != 0 {
