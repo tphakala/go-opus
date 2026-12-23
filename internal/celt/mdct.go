@@ -10,9 +10,9 @@ package celt
 // rounding-brittle S_MUL/PSHR32_ovflw macros; they are transliterated exactly
 // (docs/peer-review.md section 7). The forward MDCT (encoder side) is the
 // transpose of the backward one and lives in cltMDCTForward below. The four
-// rotation loops run through in-tree kernels where the CPU has them, and so does the
-// fold of the forward transform on ARMv6 (mdct_kernels_<arch>.go); elsewhere they run as
-// written below.
+// rotation loops run through in-tree kernels where the CPU has them (mdct_kernels_<arch>.go),
+// and so does the fold of the forward transform (mdct_kernels_arm.go on ARMv6,
+// encoder_kernels_<arch>.go on NEON and AVX2); elsewhere they run as written below.
 
 import (
 	"math/bits"
@@ -213,6 +213,10 @@ func cltMDCTForward(l *mdctLookup, in, out []int32, window []int16, overlap, shi
 		observeEncoderKernelDispatch(kernelMDCTFold)
 		// Bounded by len, as the kernel checks nothing.
 		mdctFoldARMv6(f, in[:N2+overlap:len(in)], window[:overlap:len(window)], N2)
+	} else if hasEncoderKernels64 && overlap >= 16 && overlap <= N2 && (overlap|N2)&7 == 0 {
+		// No window value may be negative: at -32768 the NEON kernel saturates.
+		observeEncoderKernelDispatch(kernelMDCTFold)
+		mdctFoldKernel(f, in[:N2+overlap:len(in)], window[:overlap:len(window)], N2)
 	} else {
 		xp1 := overlap >> 1
 		xp2 := N2 - 1 + (overlap >> 1)

@@ -5,11 +5,11 @@ import (
 	"math/rand"
 )
 
-// Shared int32 fixtures for the SIMD differential suites, so the sentinel fill,
+// Shared fixtures for the SIMD differential suites, so the sentinel fill,
 // the edge-cycling buffer, the alternating min/max buffer, the random fills and the fuzz
 // input readers are defined once rather than re-spelled across the comb, haar1,
-// band-gain, norm and encoder kernel suites (issue #72). The pitch suite is int16-based and keeps its own fixtures in
-// pitch_simd_test.go.
+// band-gain, norm and encoder kernel suites (issue #72). All are int32 but fuzzI16. The
+// pitch suite is int16-based and keeps its own fixtures in pitch_simd_test.go.
 
 // simdSentinel marks the untouched slack of an output buffer. A kernel that writes
 // past its logical output length, or into the sentinel tail, changes one of these
@@ -91,6 +91,15 @@ func fuzzI32(data []byte, limit int, shift uint8) []int32 {
 	x := make([]int32, min(len(data)/4, limit))
 	for i := range x {
 		x[i] = int32(binary.LittleEndian.Uint32(data[4*i:])) >> (shift % 31)
+	}
+	return x
+}
+
+// fuzzI16 reads up to limit int16 values from data.
+func fuzzI16(data []byte, limit int) []int16 {
+	x := make([]int16, min(len(data)/2, limit))
+	for i := range x {
+		x[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
 	}
 	return x
 }

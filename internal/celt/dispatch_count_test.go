@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -30,9 +31,9 @@ import (
 //     NOT move), so the counter is proven to track the branch, not merely the call.
 //     This is the case issue #72 was filed for and it is fully closed here.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
-//     kernels' counters must move once per call when simd reports the ARMv6 kernels, and
-//     the counters of tfHaar1L1 and the PVQ search also when it reports AVX2 or NEON (most
-//     of these kernels also turn down the shapes they do not take), and the spreading
+//     kernels' counters must move once per call when simd reports a CPU that the
+//     kernel is for, ARMv6, AVX2 or NEON (most of these kernels also turn down the
+//     shapes they do not take), and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
 //     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
@@ -380,6 +381,9 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 	const N = 16
 	m := &mode48000_960
 	sc := &scratch{}
+	// The ARMv6 kernels that are NEON and AVX2 kernels too. TestEncoderKernel64DispatchObserved
+	// covers the ones that ARMv6 does not have.
+	on64 := []encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelMDCTFold}
 	band := func(n int) []int32 {
 		x := make([]int32, n)
 		x[n/2] = 1 << normShift
@@ -412,8 +416,8 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		{"rotation, stride 3", func() { expRotation(band(15), 15, 1, 3, 2, spreadNormal) }, nil},
 		{"rotation, stride above the length", func() { expRotation(band(8), 8, 1, 16, 1, spreadNormal) }, nil},
 		{"pulse index", func() { icwrs(4, []int32{1, 0, -1, 0}) }, counts{kernelIcwrs: 1}},
-		{"whitening filter", func() { celtFir5(make([]int16, N), make([]int16, 5), N) }, counts{kernelCeltFir5: 1}},
-		{"whitening filter, odd length", func() { celtFir5(make([]int16, N), make([]int16, 5), N-1) }, nil},
+		{"whitening filter", func() { celtFir5(make([]int16, 32), make([]int16, 5), 32) }, counts{kernelCeltFir5: 1}},
+		{"whitening filter, odd length", func() { celtFir5(make([]int16, 32), make([]int16, 5), 31) }, nil},
 		{"whitening filter, empty", func() { celtFir5(nil, make([]int16, 5), 0) }, nil},
 		{"transient passes, lengths the kernels do not take", func() {
 			transientHighPass(make([]int16, 15), frame, 0)
@@ -436,6 +440,9 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		{"MDCT fold", func() {
 			cltMDCTForward(&m.mdct, frame, make([]int32, 960), m.window, m.overlap, 0, 1, sc)
 		}, counts{kernelMDCTFold: 1}},
+		{"MDCT fold of a short block", func() {
+			cltMDCTForward(&m.mdct, frame, make([]int32, 960), m.window, m.overlap, 3, 8, sc)
+		}, counts{kernelMDCTFold: 1}},
 		{"MDCT without an overlap", func() {
 			cltMDCTForward(&m.mdct, frame, make([]int32, 960), nil, 0, 0, 1, sc)
 		}, nil},
@@ -450,8 +457,7 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			on64 := encoderKernel(k) == kernelPvqSearch || encoderKernel(k) == kernelTfHaar1L1
-			if cpu.ARM.ARMv6 || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
+			if cpu.ARM.ARMv6 || (slices.Contains(on64, encoderKernel(k)) && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
 			if got := encoderKernelDispatches[k].Load() - before[k]; got != want {
@@ -463,16 +469,31 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 
 // TestEncoderKernel64DispatchObserved checks the shapes where the gates of the AVX2 and NEON
 // kernels differ from the ARMv6 ones: tfHaar1L1 takes whole groups of eight, at strides up
-// to 8, and the PVQ search bands of eight values or more, less those with K above N/2 and a
-// scaled sum of at most K.
+// to 8, the PVQ search bands of eight values or more, less those with K above N/2 and a
+// scaled sum of at most K, and the whitening filter any length from 32 up. The kernels that
+// ARMv6 does not have are here too.
 func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	if cpu.ARM.ARMv6 {
-		t.Skip("the ARMv6 kernels take every whole comb and a search of two values or more")
+		t.Skip("the ARMv6 kernels have gates of their own")
 	}
 	sc := &scratch{}
 	haar := func(n, k int) func() { return func() { tfHaar1L1(make([]int32, n), k) } }
 	search := func(n, k int, x int32) func() {
 		return func() { opPvqSearch(edgeFill([]int32{x}, n), make([]int32, n), k, n, sc) }
+	}
+	fir := func(n int) func() { return func() { celtFir5(make([]int16, n), make([]int16, 5), n) } }
+	decimate := func(n, C int) func() { // the first output is formed apart
+		x := [][]int32{make([]int32, 2*n), make([]int32, 2*n)}
+		return func() { PitchDownsample(x[:C], n, C, 2) }
+	}
+	preemph := func(n, CC, upsample int) func() {
+		return func() { CeltPreemphasis(make([]int16, n*CC), n, CC, upsample, 0) }
+	}
+	fold := func(overlap int) func() {
+		l := &mode48000_960.mdct
+		return func() {
+			cltMDCTForward(l, make([]int32, 960+overlap), make([]int32, 960), make([]int16, overlap), overlap, 0, 1, sc)
+		}
 	}
 	for _, c := range []struct {
 		name   string
@@ -489,6 +510,17 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"PVQ search, N 8, K 1", kernelPvqSearch, search(8, 1, 1<<20), 1},
 		{"PVQ search, N 8, K 128", kernelPvqSearch, search(8, 128, 1<<20), 1},
 		{"PVQ search, N 8, K 8, silence", kernelPvqSearch, search(8, 8, 0), 0},
+		{"whitening filter of 33", kernelCeltFir5, fir(33), 1},
+		{"decimation to 15", kernelDecimate2, decimate(16, 1), 0},
+		{"decimation to 16", kernelDecimate2, decimate(17, 1), 1},
+		{"decimation of two channels to 16", kernelDecimate2, decimate(17, 2), 2},
+		{"pre-emphasis of 8", kernelPreemphasis, preemph(8, 1, 1), 0},
+		{"pre-emphasis of 9", kernelPreemphasis, preemph(9, 1, 1), 1},
+		{"pre-emphasis of 9, two channels", kernelPreemphasis, preemph(9, 2, 1), 1},
+		{"pre-emphasis at 24 kHz", kernelPreemphasis, preemph(32, 1, 2), 0},
+		{"MDCT fold, overlap 8", kernelMDCTFold, fold(8), 0},
+		{"MDCT fold, overlap 20", kernelMDCTFold, fold(20), 0},
+		{"MDCT fold, overlap 16", kernelMDCTFold, fold(16), 1},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {

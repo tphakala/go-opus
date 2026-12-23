@@ -21,8 +21,9 @@ import (
 // (fft_oracle_test.go) into whole transforms. Production runs each rotation through its
 // in-tree kernel where the CPU has one (mdct_kernels_<arch>.go) and through those loops
 // otherwise; the tests here assert production == reference over every shape the codec
-// uses, so reference == C (refc gate) carries over to production without cgo. On ARMv6 the
-// fold of the forward transform is a kernel too (mdctFoldARMv6), which the same tests cover.
+// uses, so reference == C (refc gate) carries over to production without cgo. The fold
+// of the forward transform is a kernel too, on ARMv6 (mdctFoldARMv6), NEON and AVX2
+// (mdctFoldKernel), which the same tests cover.
 //
 // Each rotation reference takes the shift's sub-table of the mode's trig table, trig[k]
 // for k < 2*N4 (cosine half, then sine half), as mdct.go indexes it from trigOff.
@@ -337,6 +338,37 @@ func TestMDCTMatchesFrozenRef(t *testing.T) {
 					t.Fatalf("inverse shift %d B %d %s: after sub-block %d out[%d] got=%d want=%d",
 						s.shift, B, name, b, i, got[i], want[i])
 				}
+			}
+		}
+	}
+}
+
+// TestMDCTFoldOverlaps runs the forward MDCT at overlaps other than the one of the mode,
+// which the kernels of the fold take too: with and without a middle part, and with ends of
+// whole and of split groups. The window is random and, as the kernels require, not negative.
+func TestMDCTFoldOverlaps(t *testing.T) {
+	m := mode48000_960
+	if slices.Min(m.window) < 0 {
+		t.Error("the window of the mode has a negative value")
+	}
+	r := rand.New(rand.NewPCG(0x3d7d, 0x9e3779b97f4a7c15))
+	var sc scratch
+	for shift := range 4 {
+		N2 := m.mdct.n >> shift >> 1
+		for m.overlap = 0; m.overlap <= N2; m.overlap += 4 {
+			m.window = make([]int16, m.overlap)
+			for i := range m.window {
+				m.window[i] = int16(r.IntN(math.MaxInt16 + 1))
+			}
+			in := make([]int32, N2+m.overlap)
+			for i := range in {
+				in[i] = int32(r.Uint32())
+			}
+			got, want := make([]int32, N2), make([]int32, N2)
+			cltMDCTForward(&m.mdct, in, got, m.window, m.overlap, shift, 1, &sc)
+			forwardMDCTRef(&m, in, want, shift, 1)
+			if i := firstDiff(got, want); i >= 0 {
+				t.Fatalf("shift %d overlap %d: out[%d] got=%d want=%d", shift, m.overlap, i, got[i], want[i])
 			}
 		}
 	}

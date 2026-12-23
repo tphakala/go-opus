@@ -377,6 +377,19 @@ func celtPreemphasis(pcmp []int16, pcmOff int, inp []int32, N, CC, upsample int,
 		// Slice to N so the destination store drops its per-sample check. Bounded by
 		// len(inp), so a short inp panics instead of being written into spare capacity.
 		ib := inp[:N:len(inp)]
+		// The kernels take 8 outputs or more and leave out the first one, which alone needs
+		// the memory. They read whole pairs, so a pcmp that stops within one stays in Go.
+		if hasEncoderKernels64 && N > 8 && uint(CC-1) < 2 && uint(pcmOff) < uint(CC) && len(pcmp) >= CC*N {
+			observeEncoderKernelDispatch(kernelPreemphasis)
+			ib[0] = int32(pcmp[pcmOff])<<sigShift - m
+			if CC == 1 {
+				preemphMonoKernel(ib[1:], pcmp[:N:len(pcmp)], int(coef0))
+			} else {
+				preemphStereoKernel(ib[1:], pcmp[:2*N:len(pcmp)], int(coef0), pcmOff)
+			}
+			*mem = int32(coef0) * int32(pcmp[CC*(N-1)+pcmOff]) >> (15 - sigShift)
+			return
+		}
 		if CC == 1 {
 			pc := pcmp[pcmOff:]
 			for i, v := range pc[:len(ib):len(pc)] {

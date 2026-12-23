@@ -147,3 +147,19 @@ func xcorrKernelGeneric(x, y []int16, sum *[4]int32, len_ int) {
 	}
 	sum[0], sum[1], sum[2], sum[3] = s0, s1, s2, s3
 }
+
+// celtFir5Generic is celt_fir5 (pitch.c:105), the scalar reference for celtFir5 and its
+// kernels.
+func celtFir5Generic(x, num []int16, N int) {
+	var mem0, mem1, mem2, mem3, mem4 int16
+	for i := 0; i < N; i++ {
+		sum := fixedmath.SHL32(fixedmath.EXTEND32(x[i]), sigShift)
+		sum = fixedmath.MAC16_16(sum, num[0], mem0)
+		sum = fixedmath.MAC16_16(sum, num[1], mem1)
+		sum = fixedmath.MAC16_16(sum, num[2], mem2)
+		sum = fixedmath.MAC16_16(sum, num[3], mem3)
+		sum = fixedmath.MAC16_16(sum, num[4], mem4)
+		mem4, mem3, mem2, mem1, mem0 = mem3, mem2, mem1, mem0, x[i]
+		x[i] = fixedmath.EXTRACT16(fixedmath.PSHR32(sum, sigShift))
+	}
+}

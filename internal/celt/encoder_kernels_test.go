@@ -5,10 +5,13 @@ import (
 	"math/rand"
 	"slices"
 	"testing"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
-// Tests of the encoder kernels that more than one architecture has, against references that
-// no kernel backs. dispatch_count_test.go shows which of them ran.
+// Tests of the encoder kernels that more than one architecture has. No reference runs the
+// kernel under test. opPvqSearchGo calls simd, through functions that have scalar references
+// of their own (norm_ref.go). dispatch_count_test.go shows which kernels ran.
 
 // checkTfL1 runs tfCopyL1 over src, and tfHaar1L1 at the strides 1 to 16. The encoder uses
 // 1 to 8, and 16 has to stay off the NEON and AVX2 kernels. The operand has a sentinel on
@@ -251,5 +254,135 @@ func FuzzBandEnergiesKernel(f *testing.F) {
 			x[i] = max(v, -math.MaxInt32)
 		}
 		checkBandEnergies(t, x, 1+int(end)%m.nbEBands, 1, int(lm%4))
+	})
+}
+
+// checkCeltFir5 filters all but the last two values of x, which must stay as they are.
+func checkCeltFir5(t *testing.T, x, num []int16) {
+	t.Helper()
+	n := len(x) - 2
+	got, want := slices.Clone(x), slices.Clone(x)
+	celtFir5(got, num, n)
+	celtFir5Generic(want, num, n)
+	if !slices.Equal(got, want) {
+		t.Fatalf("N=%d num=%v:\ngot  %v\nwant %v", n, num, got, want)
+	}
+}
+
+func TestCeltFir5MatchesRef(t *testing.T) {
+	r := rand.New(rand.NewSource(0x35))
+	// Full-scale operands make the sum wrap, which the audio never does.
+	value := func(extreme bool) int16 {
+		if extreme {
+			return []int16{math.MinInt16, math.MaxInt16}[r.Intn(2)]
+		}
+		return int16(r.Uint32())
+	}
+	for n := range 100 {
+		// 32 rounds per pair of modes, so that some sum lands on the rounding boundary.
+		for round := range 128 {
+			mode := round % 4
+			x, num := make([]int16, n+2), make([]int16, 5)
+			for i := range x {
+				x[i] = value(mode&1 != 0)
+			}
+			for i := range num {
+				num[i] = value(mode&2 != 0)
+			}
+			checkCeltFir5(t, x, num)
+		}
+	}
+}
+
+func FuzzCeltFir5Kernel(f *testing.F) {
+	f.Add([]byte{0, 0x20, 0, 0xf0, 0, 8, 0, 0xfc, 0, 2, 1, 0, 0xff, 0x7f, 0, 0x80, 9, 0, 1, 1, 2, 2})
+	f.Add(make([]byte, 10+2*(80+2)))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v := fuzzI16(data, 5+1024+2)
+		if len(v) < 5+2 {
+			return
+		}
+		checkCeltFir5(t, v[5:], v[:5])
+	})
+}
+
+// celtPreemphasisGeneric is the 48 kHz loop of celt_preemphasis (celt_encoder.c:557), the
+// scalar reference for celtPreemphasis and its kernels.
+func celtPreemphasisGeneric(pcmp []int16, pcmOff int, inp []int32, N, CC int, coef0 int16, mem *int32) {
+	m := *mem
+	for i := range N {
+		x := fixedmath.SHL32(fixedmath.EXTEND32(pcmp[pcmOff+CC*i]), sigShift)
+		inp[i] = x - m
+		m = fixedmath.MULT16_32_Q15(coef0, x)
+	}
+	*mem = m
+}
+
+// checkPreemphasis filters N samples of pcm, every CC-th from pcmOff on.
+func checkPreemphasis(t *testing.T, pcm []int16, pcmOff, N, CC int, coef0 int16, mem int32) {
+	t.Helper()
+	got, want := sentinelBuf(N+1), sentinelBuf(N+1)
+	gotMem, wantMem := mem, mem
+	celtPreemphasis(pcm, pcmOff, got[:N], N, CC, 1, []int16{coef0, 0, 0, 0}, &gotMem, 0)
+	celtPreemphasisGeneric(pcm, pcmOff, want, N, CC, coef0, &wantMem)
+	if gotMem != wantMem || !slices.Equal(got, want) {
+		t.Fatalf("N=%d, CC=%d, offset %d, coef %d, pcm %v:\ngot  %v, mem %d\nwant %v, mem %d",
+			N, CC, pcmOff, coef0, pcm, got, gotMem, want, wantMem)
+	}
+}
+
+func TestPreemphasisMatchesRef(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3d))
+	edges := []int16{math.MinInt16, math.MaxInt16, 0, -1, 1}
+	for n := 1; n <= 40; n++ {
+		for CC := 1; CC <= 2; CC++ {
+			for _, coef0 := range []int16{mode48000_960.preemph[0], math.MinInt16, math.MaxInt16} {
+				for rep := range 20 {
+					pcm := make([]int16, CC*n)
+					for i := range pcm {
+						pcm[i] = int16(r.Uint32())
+						if rep%2 == 0 {
+							pcm[i] = edges[r.Intn(len(edges))]
+						}
+					}
+					mem := int32(r.Uint32()) >> 4
+					for c := range CC {
+						checkPreemphasis(t, pcm, c, n, CC, coef0, mem)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestPreemphasisGateMatchesRef has the operands that the C loop takes and the kernels do
+// not: a pcm that stops within its last pair, an offset past the first sample of mono, and
+// channel counts other than 1 and 2.
+func TestPreemphasisGateMatchesRef(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3e))
+	for _, c := range []struct{ samples, pcmOff, N, CC int }{
+		{63, 0, 32, 2},
+		{35, 3, 32, 1},
+		{96, 0, 32, 3},
+		{96, 2, 32, 3},
+		{21, 20, 10, -1},
+	} {
+		pcm := make([]int16, c.samples)
+		for i := range pcm {
+			pcm[i] = int16(r.Uint32())
+		}
+		checkPreemphasis(t, pcm, c.pcmOff, c.N, c.CC, mode48000_960.preemph[0], 1000)
+	}
+}
+
+func FuzzPreemphasisKernel(f *testing.F) {
+	f.Add(fuzzBand(24), false, int32(0))
+	f.Add(fuzzBand(24), true, int32(-1000))
+	f.Fuzz(func(t *testing.T, data []byte, stereo bool, mem int32) {
+		CC := 1 + b2i(stereo)
+		pcm := fuzzI16(data, 960*CC)
+		for c := range CC {
+			checkPreemphasis(t, pcm, c, len(pcm)/CC, CC, mode48000_960.preemph[0], mem)
+		}
 	})
 }

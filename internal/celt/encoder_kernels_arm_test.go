@@ -3,7 +3,6 @@
 package celt
 
 import (
-	"encoding/binary"
 	"math"
 	"math/rand"
 	"slices"
@@ -13,10 +12,11 @@ import (
 // The tests in this file run an encoder function with hasEncoderKernels set and cleared
 // and compare what the two leave behind. The Go forms are pinned to libopus by the refc
 // tests on amd64 and arm64. The transient passes, the MDCT fold, the tf kernels, the PVQ
-// search and the band energies are not here: TestTransientPassesMatchRef,
-// TestMDCTMatchesFrozenRef, TestTfL1MatchesRef, TestPvqSearchMatchesGo and
-// TestBandEnergiesMatchRef run their kernels on this target. The tests here change a package
-// variable, so they must not run in parallel with other tests.
+// search, the band energies and the whitening filter are not here:
+// TestTransientPassesMatchRef, TestMDCTMatchesFrozenRef, TestTfL1MatchesRef,
+// TestPvqSearchMatchesGo, TestBandEnergiesMatchRef and TestCeltFir5MatchesRef run their
+// kernels on this target. The tests here change a package variable, so they must not run in
+// parallel with other tests.
 //
 // The fuzz targets at the end compare the same way and run in the test-armv6 CI job. They
 // build only operands within the contracts of the kernels (band_kernels_arm.go,
@@ -136,45 +136,6 @@ func TestIcwrsKernelMatchesGo(t *testing.T) {
 				}
 				checkIcwrs(t, y)
 			}
-		}
-	}
-}
-
-// checkCeltFir5 filters all but the last two values of x, which must stay as they are.
-func checkCeltFir5(t *testing.T, x, num []int16) {
-	t.Helper()
-	n := len(x) - 2
-	got, want := onAndOff(t, func() []int16 {
-		y := slices.Clone(x)
-		celtFir5(y, num, n)
-		return y
-	})
-	if !slices.Equal(got, want) {
-		t.Fatalf("N=%d num=%v:\nkernel %v\nGo     %v", n, num, got, want)
-	}
-}
-
-func TestCeltFir5KernelMatchesGo(t *testing.T) {
-	r := rand.New(rand.NewSource(0x35))
-	// Full-scale operands make the sum wrap, which the audio never does.
-	value := func(extreme bool) int16 {
-		if extreme {
-			return []int16{math.MinInt16, math.MaxInt16}[r.Intn(2)]
-		}
-		return int16(r.Uint32())
-	}
-	for n := 2; n <= 80; n += 2 {
-		// 32 rounds per pair of modes, so that some sum lands on the rounding boundary.
-		for round := range 128 {
-			mode := round % 4
-			x, num := make([]int16, n+2), make([]int16, 5)
-			for i := range x {
-				x[i] = value(mode&1 != 0)
-			}
-			for i := range num {
-				num[i] = value(mode&2 != 0)
-			}
-			checkCeltFir5(t, x, num)
 		}
 	}
 }
@@ -329,20 +290,5 @@ func FuzzIcwrsKernel(f *testing.F) {
 			left -= int32(iabs(y[i]))
 		}
 		checkIcwrs(t, y)
-	})
-}
-
-func FuzzCeltFir5Kernel(f *testing.F) {
-	f.Add([]byte{0, 0x20, 0, 0xf0, 0, 8, 0, 0xfc, 0, 2, 1, 0, 0xff, 0x7f, 0, 0x80, 9, 0, 1, 1, 2, 2})
-	f.Add(make([]byte, 10+2*(80+2)))
-	f.Fuzz(func(t *testing.T, data []byte) {
-		v := make([]int16, min(len(data)/2, 5+1024+2)&^1+1)
-		for i := range min(len(v), len(data)/2) {
-			v[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
-		}
-		if len(v) < 5+2+2 {
-			return
-		}
-		checkCeltFir5(t, v[5:], v[:5])
 	})
 }

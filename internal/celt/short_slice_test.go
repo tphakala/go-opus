@@ -117,6 +117,10 @@ func TestShortSlicePanics(t *testing.T) {
 			var mem int32
 			celtPreemphasis(pcm, 0, s, n, 1, 1, coef, &mem, 0)
 		}},
+		{"celtPreemphasis stereo inp", 64, simdSentinel, func(s []int32, n int) {
+			var mem int32
+			celtPreemphasis(pcm, 1, s, n, 2, 1, coef, &mem, 0)
+		}},
 		{"celtPreemphasis general inp", 64, simdSentinel, func(s []int32, n int) {
 			var mem int32
 			celtPreemphasis(pcm, 0, s, n, 1, 2, coef, &mem, 0)
@@ -212,7 +216,7 @@ func TestShortSlicePanics(t *testing.T) {
 	for _, r := range rows {
 		opustest.ProbeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
 	}
-	opustest.ProbeShort(t, "celtFir5 x", 16, 15, int16(0x5AD), func(s []int16, n int) {
+	opustest.ProbeShort(t, "celtFir5 x", 40, 39, int16(0x5AD), func(s []int16, n int) {
 		celtFir5(s, make([]int16, 5), n)
 	})
 	// The fold only reads in and window, but it must not read their spare capacity either.
@@ -233,6 +237,10 @@ func TestShortSlicePanics(t *testing.T) {
 		var mem int32
 		celtPreemphasis(s, 0, make([]int32, n), n, 1, 1, coef, &mem, 0)
 	})
+	opustest.ProbeShort(t, "celtPreemphasis stereo pcmp", 2*64, 2*64-1, 1000, func(s []int16, n int) {
+		var mem int32
+		celtPreemphasis(s, 1, make([]int32, n/2), n/2, 2, 1, coef, &mem, 0)
+	})
 	opustest.ProbeShort(t, "toneDetect mono in", 240, 239, simdSentinel, func(s []int32, n int) {
 		var toneishness int32
 		toneDetect(s, 1, n, &toneishness, m.Fs, &scratch{})
@@ -242,7 +250,7 @@ func TestShortSlicePanics(t *testing.T) {
 		transientHighPass(make([]int16, n), s, 0)
 	})
 	// Called directly too: both callers settle the length of the signal first.
-	opustest.ProbeShort(t, "decimate2 src", 31, 30, simdSentinel, func(s []int32, n int) {
+	opustest.ProbeShort(t, "decimate2 src", 65, 64, simdSentinel, func(s []int32, n int) {
 		decimate2(make([]int16, n/2), s, 0)
 	})
 	opustest.ProbeShort(t, "findBestPitch xcorr", 16, 15, simdSentinel, func(s []int32, n int) {

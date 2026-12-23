@@ -462,3 +462,360 @@ excess:
     SHLL $17, R12
     ADDL R12, (DI)
     JMP  signs
+
+// The whitening filter (celtFir5 in pitch.go).
+//
+// FIR5(p, d) puts sixteen outputs of celt_fir5 in d, for the inputs at p. The filter has six
+// taps, 4096 and num, so three VPMADDWD cover an output: one at the pairs that end with the
+// input itself, for the even outputs, and one a sample further, for the odd ones. Bits 12 to
+// 27 of the rounded sum are the output. Clobbers Y1 to Y5.
+#define FIR5(p, d) \
+    VPMADDWD -10(p), Y8, d \
+    VPMADDWD -6(p), Y9, Y1 \
+    VPMADDWD -2(p), Y10, Y2 \
+    VPMADDWD -8(p), Y8, Y3 \
+    VPMADDWD -4(p), Y9, Y4 \
+    VPMADDWD (p), Y10, Y5 \
+    FIR5SUM(d)
+
+// FIR5SUM(d) adds the three products of the even outputs, in d, Y1 and Y2, and those of the
+// odd ones, in Y3 to Y5, and joins the two in d.
+#define FIR5SUM(d) \
+    VPADDD d, Y1, d \
+    VPADDD Y3, Y4, Y3 \
+    VPADDD Y2, Y11, Y2 \
+    VPADDD Y5, Y11, Y5 \
+    VPADDD d, Y2, d \
+    VPADDD Y3, Y5, Y3 \
+    VPSRLD $12, d, d \
+    VPSLLD $4, Y3, Y3 \
+    VPBLENDW $0xAA, Y3, d, d
+
+// func celtFir5AVX2(x []int16, num *[5]int16)
+//
+// The filter runs in place, from the end to the start, so the inputs before a block are
+// still there when it needs them. The last block ends at x[n-1] and may overlap the one
+// before it: it is computed first and stored last.
+TEXT ·celtFir5AVX2(SB), NOSPLIT, $0-32
+    MOVQ x_base+0(FP), DI
+    MOVQ x_len+8(FP), CX
+    MOVQ num+24(FP), DX
+    MOVL 6(DX), AX                // num[3] and num[4]
+    RORL $16, AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    MOVL 2(DX), AX                // num[1] and num[2]
+    RORL $16, AX
+    VMOVD AX, X9
+    VPBROADCASTD X9, Y9
+    MOVWLZX (DX), AX
+    ORL  $0x10000000, AX          // num[0] and 4096
+    VMOVD AX, X10
+    VPBROADCASTD X10, Y10
+    MOVL $2048, AX
+    VMOVD AX, X11
+    VPBROADCASTD X11, Y11
+    LEAQ -32(DI)(CX*2), R8        // the last block
+    FIR5(R8, Y7)
+    SUBQ $17, CX
+    ANDQ $~15, CX
+    LEAQ (DI)(CX*2), SI
+    CMPQ SI, DI
+    JEQ  fir5first
+fir5loop:
+    FIR5(SI, Y0)
+    VMOVDQU Y0, (SI)
+    SUBQ $32, SI
+    CMPQ SI, DI
+    JNE  fir5loop
+fir5first:                        // the values before x are zero
+    VMOVDQU (DI), Y0
+    VPERM2I128 $0x08, Y0, Y0, Y6
+    VPALIGNR $14, Y6, Y0, Y2
+    VPALIGNR $12, Y6, Y0, Y4
+    VPALIGNR $10, Y6, Y0, Y1
+    VPALIGNR $8, Y6, Y0, Y3
+    VPALIGNR $6, Y6, Y0, Y5
+    VPMADDWD Y1, Y9, Y1
+    VPMADDWD Y2, Y10, Y2
+    VPMADDWD Y3, Y8, Y3
+    VPMADDWD Y4, Y9, Y4
+    VPMADDWD Y5, Y8, Y6
+    VPMADDWD Y0, Y10, Y5
+    FIR5SUM(Y6)
+    VMOVDQU Y6, (DI)
+    VMOVDQU Y7, (R8)
+    VZEROUPPER
+    RET
+
+// The first loop of pitch_downsample (decimate2 in pitch.go).
+
+// Puts the pairs of words of DECIM16 in order: dwords 0 4 1 5 2 6 3 7.
+DATA decimPerm<>+0x00(SB)/8, $0x0000000400000000
+DATA decimPerm<>+0x08(SB)/8, $0x0000000500000001
+DATA decimPerm<>+0x10(SB)/8, $0x0000000600000002
+DATA decimPerm<>+0x18(SB)/8, $0x0000000700000003
+GLOBL decimPerm<>(SB), RODATA|NOPTR, $32
+
+// DECIM8(o, d, t, u) puts eight outputs of decimate2 in the dwords of d, for the values at
+// o(SI), in the order 0 1 4 5 2 3 6 7. The high half of each dword is cleared, so that
+// VPACKUSDW does not saturate. Clobbers t and u.
+#define DECIM8(o, d, t, u) \
+    VMOVDQU o(SI), d \
+    VMOVDQU (o+4)(SI), t \
+    VSHUFPS $0x88, (o+32)(SI), d, d \
+    VSHUFPS $0x88, (o+36)(SI), t, u \
+    VSHUFPS $0xDD, (o+36)(SI), t, t \
+    VPSRAVD Y9, d, d \
+    VPSRAVD Y8, u, u \
+    VPSRAVD Y9, t, t \
+    VPADDD  u, d, d \
+    VPADDD  t, d, d \
+    VPAND   Y10, d, d
+
+// DECIM16(d) puts sixteen outputs of decimate2 in d, for the values at SI. Clobbers Y1 to Y5.
+#define DECIM16(d) \
+    DECIM8(0, d, Y1, Y2) \
+    DECIM8(64, Y3, Y4, Y5) \
+    VPACKUSDW Y3, d, d \
+    VPERMD d, Y11, d
+
+// func decimate2AVX2(dst []int16, src []int32, shift, keep int)
+//
+// The last block ends at dst[n-1] and may overlap the one before it; what it adds to is
+// loaded before the first store.
+TEXT ·decimate2AVX2(SB), NOSPLIT, $0-64
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    MOVQ shift+48(FP), AX
+    INCL AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    INCL AX
+    VMOVD AX, X9
+    VPBROADCASTD X9, Y9
+    VPCMPEQD Y10, Y10, Y10
+    VPSRLD $16, Y10, Y10
+    VMOVDQU decimPerm<>(SB), Y11
+    VPBROADCASTQ keep+56(FP), Y12
+    LEAQ -32(DI)(CX*2), R8        // the last block of dst
+    LEAQ -128(SI)(CX*8), R9       // and of src
+    VPAND (R8), Y12, Y7
+    CMPQ DI, R8
+    JAE  decimlast
+decimloop:
+    DECIM16(Y0)
+    VPAND (DI), Y12, Y1
+    VPADDW Y1, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $32, DI
+    ADDQ $128, SI
+    CMPQ DI, R8
+    JB   decimloop
+decimlast:
+    MOVQ R9, SI
+    DECIM16(Y0)
+    VPADDW Y7, Y0, Y0
+    VMOVDQU Y0, (R8)
+    VZEROUPPER
+    RET
+
+// The 48 kHz path of celt_preemphasis (celtPreemphasis in celt_encoder.go):
+// out[i] = pcm[i+1]<<12 - (pcm[i]*coef >> 3).
+
+// func preemphMonoAVX2(out []int32, pcm []int16, coef int)
+//
+// VPMADDWD multiplies the low word of each widened sample, and its sign by 0.
+TEXT ·preemphMonoAVX2(SB), NOSPLIT, $0-56
+    MOVQ out_base+0(FP), DI
+    MOVQ out_len+8(FP), CX
+    MOVQ pcm_base+24(FP), SI
+    MOVWLZX coef+48(FP), AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    LEAQ -32(DI)(CX*4), R8        // the last block, which may overlap the one before it
+    LEAQ -16(SI)(CX*2), R9
+    CMPQ DI, R8
+    JAE  monolast
+monoloop:
+    VPMOVSXWD (SI), Y0
+    VPMOVSXWD 2(SI), Y1
+    VPMADDWD Y8, Y0, Y0
+    VPSLLD $12, Y1, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (DI)
+    ADDQ $16, SI
+    ADDQ $32, DI
+    CMPQ DI, R8
+    JB   monoloop
+monolast:
+    VPMOVSXWD (R9), Y0
+    VPMOVSXWD 2(R9), Y1
+    VPMADDWD Y8, Y0, Y0
+    VPSLLD $12, Y1, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (R8)
+    VZEROUPPER
+    RET
+
+// func preemphStereoAVX2(out []int32, pcm []int16, coef, ch int)
+//
+// pcm holds pairs. VPMADDWD multiplies the sample of channel ch, and the other one by 0.
+TEXT ·preemphStereoAVX2(SB), NOSPLIT, $0-64
+    MOVQ out_base+0(FP), DI
+    MOVQ out_len+8(FP), DX
+    MOVQ pcm_base+24(FP), SI
+    MOVWLZX coef+48(FP), AX
+    MOVQ ch+56(FP), CX
+    SHLL $4, CX
+    SHLL CX, AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    MOVL $4096, AX
+    SHLL CX, AX
+    VMOVD AX, X9
+    VPBROADCASTD X9, Y9
+    LEAQ -32(DI)(DX*4), R8        // the last block, which may overlap the one before it
+    LEAQ -32(SI)(DX*4), R9
+    CMPQ DI, R8
+    JAE  stereolast
+stereoloop:
+    VPMADDWD (SI), Y8, Y0
+    VPMADDWD 4(SI), Y9, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (DI)
+    ADDQ $32, SI
+    ADDQ $32, DI
+    CMPQ DI, R8
+    JB   stereoloop
+stereolast:
+    VPMADDWD (R9), Y8, Y0
+    VPMADDWD 4(R9), Y9, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (R8)
+    VZEROUPPER
+    RET
+
+// The windowing and folding of cltMDCTForward (mdct.go).
+
+DATA foldRev<>+0x00(SB)/8, $0x0000000600000007
+DATA foldRev<>+0x08(SB)/8, $0x0000000400000005
+DATA foldRev<>+0x10(SB)/8, $0x0000000200000003
+DATA foldRev<>+0x18(SB)/8, $0x0000000000000001
+GLOBL foldRev<>(SB), RODATA|NOPTR, $32
+
+// func mdctFoldAVX2(f, in []int32, window []int16, n2 int)
+//
+// The samples and the window are read at every other place, up from one end and down from
+// the other. VPMULDQ takes just these, the even dwords, once those that run down are
+// reversed. A product shifted right by 15 has the output in its low half, and one shifted
+// left by 17 has it in its high half, where the odd outputs go.
+//
+// With h = overlap/2, w = window and k even:
+//   f[k]        = in[n2+h+k]*w[h-1-k] + in[n2+h-1-k]*w[h+k]           k < h
+//   f[k+1]      = in[h+k]*w[h+k] - in[h-1-k]*w[h-1-k]
+//   f[h+k]      = in[n2-1-k], f[h+k+1] = in[overlap+k]                k < n2-overlap
+//   f[n2-h+k]   = in[overlap-1-k]*w[overlap-1-k] - in[k]*w[k]         k < h
+//   f[n2-h+k+1] = in[n2+k]*w[overlap-1-k] + in[n2+overlap-1-k]*w[k]
+//
+// The two windowed ends go by eights, and their last group overlaps the one before it when
+// h is not a multiple of 8.
+TEXT ·mdctFoldAVX2(SB), NOSPLIT, $0-80
+    MOVQ f_base+0(FP), DI
+    MOVQ in_base+24(FP), SI
+    MOVQ window_base+48(FP), DX
+    MOVQ window_len+56(FP), BX    // overlap
+    MOVQ n2+72(FP), CX
+    VMOVDQU foldRev<>(SB), Y15
+    SHRQ $1, BX                   // h
+    LEAQ (SI)(BX*4), R8           // in[h]
+    LEAQ (R8)(CX*4), R9           // in[n2+h]
+    LEAQ (DX)(BX*2), R10          // w[h]
+    LEAQ -8(BX), R12              // the last group
+    XORL AX, AX
+foldstart:
+    MOVQ AX, R11
+    NEGQ R11
+    VPMOVSXWD (R10)(AX*2), Y0
+    VPMOVSXWD -16(R10)(R11*2), Y1
+    VPERMD Y1, Y15, Y1
+    VPERMD -32(R9)(R11*4), Y15, Y3
+    VPERMD -32(R8)(R11*4), Y15, Y5
+    VPMULDQ (R9)(AX*4), Y1, Y2
+    VPMULDQ Y3, Y0, Y3
+    VPMULDQ (R8)(AX*4), Y0, Y4
+    VPMULDQ Y5, Y1, Y5
+    VPSRLQ $15, Y2, Y2
+    VPSRLQ $15, Y3, Y3
+    VPSLLQ $17, Y4, Y4
+    VPSLLQ $17, Y5, Y5
+    VPADDD Y3, Y2, Y2
+    VPSUBD Y5, Y4, Y4
+    VPBLENDD $0xAA, Y4, Y2, Y2
+    VMOVDQU Y2, (DI)(AX*4)
+    CMPQ AX, R12
+    JGE  foldstartdone
+    ADDQ $8, AX
+    CMPQ AX, R12
+    CMOVQGT R12, AX
+    JMP  foldstart
+foldstartdone:
+
+    LEAQ (DI)(BX*4), R8           // f[h]
+    LEAQ -4(SI)(BX*8), R9         // in[overlap-1]
+    LEAQ -32(SI)(CX*4), R10       // in[n2-8]
+    MOVQ CX, R11
+    SUBQ BX, R11
+    SUBQ BX, R11
+    JEQ  foldmiddone
+foldmid:
+    VPERMD (R10), Y15, Y0
+    VPBLENDD $0xAA, (R9), Y0, Y0
+    VMOVDQU Y0, (R8)
+    ADDQ $32, R8
+    ADDQ $32, R9
+    SUBQ $32, R10
+    SUBQ $8, R11
+    JNE  foldmid
+foldmiddone:
+
+    MOVQ R8, DI                   // f[n2-h]
+    LEAQ (SI)(BX*8), R8           // in[overlap]
+    LEAQ (SI)(CX*4), R9           // in[n2]
+    LEAQ (R8)(CX*4), R10          // in[n2+overlap]
+    LEAQ (DX)(BX*4), R13          // w[overlap]
+    XORL AX, AX
+foldtail:
+    MOVQ AX, R11
+    NEGQ R11
+    VPMOVSXWD (DX)(AX*2), Y0
+    VPMOVSXWD -16(R13)(R11*2), Y1
+    VPERMD Y1, Y15, Y1
+    VPERMD -32(R8)(R11*4), Y15, Y2
+    VPERMD -32(R10)(R11*4), Y15, Y5
+    VPMULDQ Y2, Y1, Y2
+    VPMULDQ (SI)(AX*4), Y0, Y3
+    VPMULDQ (R9)(AX*4), Y1, Y4
+    VPMULDQ Y5, Y0, Y5
+    VPSRLQ $15, Y2, Y2
+    VPSRLQ $15, Y3, Y3
+    VPSLLQ $17, Y4, Y4
+    VPSLLQ $17, Y5, Y5
+    VPSUBD Y3, Y2, Y2
+    VPADDD Y5, Y4, Y4
+    VPBLENDD $0xAA, Y4, Y2, Y2
+    VMOVDQU Y2, (DI)(AX*4)
+    CMPQ AX, R12
+    JGE  foldtaildone
+    ADDQ $8, AX
+    CMPQ AX, R12
+    CMOVQGT R12, AX
+    JMP  foldtail
+foldtaildone:
+    VZEROUPPER
+    RET

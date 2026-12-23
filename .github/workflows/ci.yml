@@ -105,7 +105,7 @@ jobs:
       # DTX frame energy's counter. Runs on both arches;
       # test-armv6 runs it for the 32-bit ARM kernels. The second run checks that
       # SIMD_DISABLE=all turns the in-tree spreading histogram, FFT stage, MDCT
-      # rotation, tf analysis and PVQ search kernels off. The dispatch tests expect what
+      # rotation and encoder kernels off. The dispatch tests expect what
       # simd's CPU flags say, so TestSIMDFallbackForced has to check that the flags are
       # clear, and TestSIMDDispatchEnabled that the first run has SIMD_DISABLE unset and
       # SSE2 or NEON set.
@@ -138,7 +138,7 @@ jobs:
   # differential suites (pitch/haar1/band-gain/comb/downshift/norm/band energy in internal/celt and
   # the frame energy in internal/opusenc) cover the fallback on a
   # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages, MDCT
-  # rotations, the haar step of the tf analysis, the PVQ search) read the same simd flags,
+  # rotations, the encoder kernels) read the same simd flags,
   # so this leg also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
   # the go test cache does not track, so a cached SIMD result would defeat the
   # leg. TestSIMDFallbackForced asserts the features really were cleared, so a
@@ -234,17 +234,17 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user qemu-user-binfmt
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # Only this target's kernels write the MDCT fold into pooled scratch, and its PVQ
-      # search lays its state out in its own way, so the poison run on amd64 does not
+      # This target has its own kernel for the MDCT fold, which fills pooled scratch, and its
+      # PVQ search lays its state out in its own way, so the poison run on amd64 does not
       # cover them.
       - name: Run codec tests with the scratch poison harness on an emulated ARM1176
         run: go test -tags poison -count=1 -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./opus/
       # The fuzz job runs on amd64, which has none of these kernels. FuzzPvqSearchKernel,
-      # FuzzBandEnergiesKernel, FuzzTfL1Kernels, FuzzTransientPasses and FuzzMDCT run in
-      # both jobs and reach the ARMv6 PVQ search, band energy, tf and transient kernels and
-      # the MDCT fold here. Go does not instrument 32-bit ARM, so these runs have no
-      # coverage guidance. The fuzz workers are started through binfmt_misc and not through
-      # -exec, so QEMU_CPU sets their CPU.
+      # FuzzBandEnergiesKernel, FuzzCeltFir5Kernel, FuzzTfL1Kernels, FuzzTransientPasses and
+      # FuzzMDCT run in both jobs and reach the ARMv6 PVQ search, band energy, whitening
+      # filter, tf and transient kernels and the MDCT fold here. Go does not instrument
+      # 32-bit ARM, so these runs have no coverage guidance. The fuzz workers are started
+      # through binfmt_misc and not through -exec, so QEMU_CPU sets their CPU.
       - name: Fuzz the ARMv6 encoder kernels on an emulated ARM1176
         env:
           QEMU_CPU: arm1176
@@ -301,7 +301,7 @@ jobs:
           GOOPUS_ASSERT_X86_TIER: ${{ matrix.tier }}
         run: |
           timeout -k 30s 10m qemu-x86_64 -cpu "$MODEL" ./celt.test -test.short -test.count=1 \
-            -test.run 'FFT|MDCT|Dispatch|Spreading|Pvq|TfL1|X86Tier|SIMDFallback'
+            -test.run 'FFT|MDCT|Dispatch|Spreading|Pvq|TfL1|Fir5|Decimate2|Preemph|X86Tier|SIMDFallback'
 
   # Differential round-trip against the pinned libopus oracle (FIXED_POINT +
   # DISABLE_FLOAT_API). The cgo harness compiles the vendored libopus sources
@@ -573,9 +573,15 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzPvqSearchKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz the band energies against the C loop
         run: go test -run='^$' -fuzz='^FuzzBandEnergiesKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the whitening filter against the C loop
+        run: go test -run='^$' -fuzz='^FuzzCeltFir5Kernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the decimation of the pitch analysis against the C loop
+        run: go test -run='^$' -fuzz='^FuzzDecimate2Kernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the pre-emphasis against the C loop
+        run: go test -run='^$' -fuzz='^FuzzPreemphasisKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
-      - name: Fuzz MDCT rotations against the frozen reference
+      - name: Fuzz the MDCT fold and rotations against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz transient analysis passes against the C-shaped reference
         run: go test -run='^$' -fuzz='^FuzzTransientPasses$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
