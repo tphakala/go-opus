@@ -213,7 +213,7 @@ func cltMDCTForward(l *mdctLookup, in, out []int32, window []int16, overlap, shi
 		observeEncoderKernelDispatch(kernelMDCTFold)
 		// Bounded by len, as the kernel checks nothing.
 		mdctFoldARMv6(f, in[:N2+overlap:len(in)], window[:overlap:len(window)], N2)
-	} else if hasEncoderKernels64 && overlap >= 16 && overlap&7 == 0 && overlap <= N2 && (N2-overlap)&7 == 0 {
+	} else if hasEncoderKernels64 && overlap >= 16 && overlap <= N2 && (overlap|N2)&7 == 0 {
 		observeEncoderKernelDispatch(kernelMDCTFold)
 		mdctFoldKernel(f, in[:N2+overlap:len(in)], window[:overlap:len(window)], N2)
 	} else {

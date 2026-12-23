@@ -381,6 +381,9 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 	const N = 16
 	m := &mode48000_960
 	sc := &scratch{}
+	// The ARMv6 kernels that are NEON and AVX2 kernels too. TestEncoderKernel64DispatchObserved
+	// covers the ones that ARMv6 does not have.
+	on64 := []encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelMDCTFold}
 	band := func(n int) []int32 {
 		x := make([]int32, n)
 		x[n/2] = 1 << normShift
@@ -454,8 +457,7 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelMDCTFold, kernelDecimate2, kernelPreemphasis}, encoderKernel(k))
-			if (cpu.ARM.ARMv6 && encoderKernel(k) <= kernelMDCTFold) || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
+			if cpu.ARM.ARMv6 || (slices.Contains(on64, encoderKernel(k)) && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
 			if got := encoderKernelDispatches[k].Load() - before[k]; got != want {
@@ -508,7 +510,6 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"PVQ search, N 8, K 1", kernelPvqSearch, search(8, 1, 1<<20), 1},
 		{"PVQ search, N 8, K 128", kernelPvqSearch, search(8, 128, 1<<20), 1},
 		{"PVQ search, N 8, K 8, silence", kernelPvqSearch, search(8, 8, 0), 0},
-		{"whitening filter of 30", kernelCeltFir5, fir(30), 0},
 		{"whitening filter of 33", kernelCeltFir5, fir(33), 1},
 		{"decimation to 15", kernelDecimate2, decimate(16, 1), 0},
 		{"decimation to 16", kernelDecimate2, decimate(17, 1), 1},

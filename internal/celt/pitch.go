@@ -157,14 +157,14 @@ func celtFir5(x []int16, num []int16, N int) {
 // next, so its shifted value is kept. shift is 0 to 21. The NEON and AVX2 kernels take 16
 // outputs or more; the encoder and the concealment ask for at least 59.
 func decimate2(dst []int16, src []int32, shift int) {
-	// The shifts are at most 23; the masks let the compiler see that.
-	s1, s2 := (shift+1)&31, (shift+2)&31
 	src = src[: 2*len(dst)+1 : len(src)]
 	if hasEncoderKernels64 && len(dst) >= 16 {
 		observeEncoderKernelDispatch(kernelDecimate2)
 		decimate2Kernel(dst, src, shift, 0)
 		return
 	}
+	// The shifts are at most 23; the masks let the compiler see that.
+	s1, s2 := (shift+1)&31, (shift+2)&31
 	prev := src[0] >> s2
 	// j < len(dst) always holds; it spares the bounds check on dst[j].
 	j := 0

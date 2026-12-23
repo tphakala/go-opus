@@ -5,14 +5,20 @@ import (
 	"testing"
 )
 
+// needEncoderKernels64 skips a test of the NEON or AVX2 encoder kernels where there are none.
+func needEncoderKernels64(t *testing.T) {
+	t.Helper()
+	if !hasEncoderKernels64 {
+		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
+	}
+}
+
 // TestTfL1KernelGuardPages runs the NEON or AVX2 kernel of tfHaar1L1 on slices that end
 // right before an unreadable page and that start right after one, to catch an access
 // outside the slice that does not change the result. TestEncoderKernelsGuardPages covers
 // the ARMv6 kernel.
 func TestTfL1KernelGuardPages(t *testing.T) {
-	if !hasEncoderKernels64 {
-		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
-	}
+	needEncoderKernels64(t)
 	for _, atEnd := range []bool{false, true} {
 		for _, n := range []int{8, 16, 24, 176} {
 			for k := 0; k < 4 && n%(2<<k) == 0; k++ {
@@ -24,9 +30,7 @@ func TestTfL1KernelGuardPages(t *testing.T) {
 
 // TestPvqSearchKernelGuardPages does the same for the two kernels of the PVQ search.
 func TestPvqSearchKernelGuardPages(t *testing.T) {
-	if !hasEncoderKernels64 {
-		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
-	}
+	needEncoderKernels64(t)
 	r := rand.New(rand.NewSource(0x39))
 	for _, atEnd := range []bool{false, true} {
 		for _, n := range []int{8, 9, 10, 11, 12, 13, 14, 15, 16, 23, 176} {
@@ -47,9 +51,7 @@ func TestPvqSearchKernelGuardPages(t *testing.T) {
 
 // TestCeltFir5KernelGuardPages does the same for the whitening filter.
 func TestCeltFir5KernelGuardPages(t *testing.T) {
-	if !hasEncoderKernels64 {
-		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
-	}
+	needEncoderKernels64(t)
 	for _, atEnd := range []bool{false, true} {
 		num := (*[5]int16)(guarded[int16](t, 5, atEnd))
 		for n := 32; n <= 64; n++ {
@@ -60,39 +62,33 @@ func TestCeltFir5KernelGuardPages(t *testing.T) {
 
 // TestDecimate2KernelGuardPages does the same for the decimation of the pitch analysis.
 func TestDecimate2KernelGuardPages(t *testing.T) {
-	if !hasEncoderKernels64 {
-		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
-	}
+	needEncoderKernels64(t)
 	for _, atEnd := range []bool{false, true} {
 		for n := 16; n <= 48; n++ {
-			for _, keep := range []int{0, -1} {
-				decimate2Kernel(guarded[int16](t, n, atEnd), guarded[int32](t, 2*n+1, atEnd), 4, keep)
-			}
+			dst, src := guarded[int16](t, n, atEnd), guarded[int32](t, 2*n+1, atEnd)
+			decimate2Kernel(dst, src, 4, 0)
+			decimate2Kernel(dst, src, 4, -1)
 		}
 	}
 }
 
 // TestPreemphasisKernelsGuardPages does the same for the pre-emphasis.
 func TestPreemphasisKernelsGuardPages(t *testing.T) {
-	if !hasEncoderKernels64 {
-		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
-	}
+	needEncoderKernels64(t)
 	for _, atEnd := range []bool{false, true} {
 		for n := 8; n <= 24; n++ {
 			out := guarded[int32](t, n, atEnd)
 			preemphMonoKernel(out, guarded[int16](t, n+1, atEnd), 27853)
-			for ch := range 2 {
-				preemphStereoKernel(out, guarded[int16](t, 2*(n+1), atEnd), 27853, ch)
-			}
+			pairs := guarded[int16](t, 2*(n+1), atEnd)
+			preemphStereoKernel(out, pairs, 27853, 0)
+			preemphStereoKernel(out, pairs, 27853, 1)
 		}
 	}
 }
 
 // TestMDCTFoldKernelGuardPages does the same for the fold of the forward MDCT.
 func TestMDCTFoldKernelGuardPages(t *testing.T) {
-	if !hasEncoderKernels64 {
-		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
-	}
+	needEncoderKernels64(t)
 	m := &mode48000_960
 	for _, atEnd := range []bool{false, true} {
 		window := guarded[int16](t, m.overlap, atEnd)

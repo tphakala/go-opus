@@ -88,9 +88,8 @@ func preemphStereoAVX2(out []int32, pcm []int16, coef, ch int)
 func mdctFoldKernel(f, in []int32, window []int16, n2 int) { mdctFoldAVX2(f, in, window, n2) }
 
 // mdctFoldAVX2 is the windowing and folding of clt_mdct_forward for an overlap of len(window).
-// The overlap is a multiple of 8 from 16 to n2, and n2 less the overlap a multiple of 8, 0
-// included. f holds n2 values, all of which it writes, and in n2+overlap; they do not
-// overlap. No window value is negative.
+// The overlap and n2 are multiples of 8, and the overlap is 16 to n2. f holds n2 values, all
+// of which it writes, and in n2+overlap; they do not overlap. No window value is negative.
 //
 //go:noescape
 func mdctFoldAVX2(f, in []int32, window []int16, n2 int)

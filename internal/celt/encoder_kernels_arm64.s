@@ -466,10 +466,11 @@ fir5loop:
 
 // The first loop of pitch_downsample (decimate2 in pitch.go).
 //
-// DECIM2(d) puts eight outputs of decimate2 in d, from the sixteen values at R1, the first of
-// which is odd, and V0, whose last lane holds the shifted even value before them. V7 holds
-// dst or zero. Leaves the last shifted even value in V4. V30 and V31 hold the shifts, negated.
-#define DECIM2(d) \
+// DECIM2(a) puts eight outputs of decimate2, added to a, in V1. It takes the sixteen values at
+// R1, the first of which is odd, and V0, whose last lane holds the shifted even value before
+// them. Leaves the last shifted even value in V4. V30 and V31 hold the shifts, negated.
+// Clobbers V2, V3, V5 and V6.
+#define DECIM2(a) \
     VLD2.P 32(R1), [V1.S4, V2.S4] \
     VLD2.P 32(R1), [V3.S4, V4.S4] \
     VSSHL V30.S4, V1.S4, V1.S4 \
@@ -483,7 +484,7 @@ fir5loop:
     VADD  V5.S4, V1.S4, V1.S4 \
     VADD  V6.S4, V3.S4, V3.S4 \
     VUZP1 V3.H8, V1.H8, V1.H8 \
-    VADD  V7.H8, V1.H8, d.H8
+    VADD  a.H8, V1.H8, V1.H8
 
 // func decimate2NEON(dst []int16, src []int32, shift, keep int)
 //
@@ -505,24 +506,20 @@ TEXT ·decimate2NEON(SB), NOSPLIT, $0-64
     ADD  R2<<3, R1, R4            // and of src
     VLD1 (R3), [V28.H8]
     VAND V29.B16, V28.B16, V28.B16
-    CMP  R3, R0
-    BHS  decimlast
     VLD1R.P 4(R1), [V0.S4]
     VSSHL V31.S4, V0.S4, V0.S4
 decimloop:
     VLD1 (R0), [V7.H8]
     VAND V29.B16, V7.B16, V7.B16
-    DECIM2(V1)
+    DECIM2(V7)
     VMOV V4.B16, V0.B16
     VST1.P [V1.H8], 16(R0)
     CMP  R3, R0
     BLO  decimloop
-decimlast:
     MOVD R4, R1
     VLD1R.P 4(R1), [V0.S4]
     VSSHL V31.S4, V0.S4, V0.S4
-    VMOV V28.B16, V7.B16
-    DECIM2(V1)
+    DECIM2(V28)
     VST1 [V1.H8], (R3)
     RET
 
@@ -615,7 +612,7 @@ stereolast:
 
 // The windowing and folding of cltMDCTForward (mdct.go).
 //
-// LDODDR(a, v) puts words 7, 5, 3 and 1 of the eight at a in v. Clobbers V20.
+// LDODDR(a, v) puts words 7, 5, 3 and 1 of the eight at a in v. Clobbers V20 and V21.
 #define LDODDR(a, v) \
     VLD2   (a), [V20.S4, V21.S4] \
     VREV64 V21.S4, V21.S4 \
@@ -703,9 +700,7 @@ foldmid:
     SUBS $8, R11
     BNE  foldmid
 
-foldend:
-    ADD  R4<<2, R1, R6            // in[overlap]
-    SUB  $32, R6
+foldend:                          // R6 is in[overlap-8]
     ADD  R3<<2, R1, R7            // in[n2]
     ADD  R3<<2, R6, R8            // in[n2+overlap-8]
     ADD  R4<<1, R2, R10

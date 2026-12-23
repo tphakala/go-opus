@@ -1,7 +1,6 @@
 package celt
 
 import (
-	"encoding/binary"
 	"math"
 	"math/rand"
 	"slices"
@@ -299,10 +298,7 @@ func FuzzCeltFir5Kernel(f *testing.F) {
 	f.Add([]byte{0, 0x20, 0, 0xf0, 0, 8, 0, 0xfc, 0, 2, 1, 0, 0xff, 0x7f, 0, 0x80, 9, 0, 1, 1, 2, 2})
 	f.Add(make([]byte, 10+2*(80+2)))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		v := make([]int16, min(len(data)/2, 5+1024+2))
-		for i := range v {
-			v[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
-		}
+		v := fuzzI16(data, 5+1024+2)
 		if len(v) < 5+2 {
 			return
 		}
@@ -364,10 +360,7 @@ func FuzzPreemphasisKernel(f *testing.F) {
 	f.Add(fuzzBand(24), true, int32(-1000))
 	f.Fuzz(func(t *testing.T, data []byte, stereo bool, mem int32) {
 		CC := 1 + b2i(stereo)
-		pcm := make([]int16, min(len(data)/(2*CC), 960)*CC)
-		for i := range pcm {
-			pcm[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
-		}
-		checkPreemphasis(t, pcm, CC, mode48000_960.preemph[0], mem)
+		pcm := fuzzI16(data, 960*CC)
+		checkPreemphasis(t, pcm[:len(pcm)/CC*CC], CC, mode48000_960.preemph[0], mem)
 	})
 }

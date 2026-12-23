@@ -542,9 +542,8 @@ fir5first:                        // the values before x are zero
     VPMADDWD Y4, Y9, Y4
     VPMADDWD Y5, Y8, Y6
     VPMADDWD Y0, Y10, Y5
-    VMOVDQA Y6, Y0
-    FIR5SUM(Y0)
-    VMOVDQU Y0, (DI)
+    FIR5SUM(Y6)
+    VMOVDQU Y6, (DI)
     VMOVDQU Y7, (R8)
     VZEROUPPER
     RET
@@ -785,13 +784,11 @@ foldmid:
     JNE  foldmid
 foldmiddone:
 
+    MOVQ R8, DI                   // f[n2-h]
     LEAQ (SI)(BX*8), R8           // in[overlap]
     LEAQ (SI)(CX*4), R9           // in[n2]
     LEAQ (R8)(CX*4), R10          // in[n2+overlap]
     LEAQ (DX)(BX*4), R13          // w[overlap]
-    MOVQ CX, AX
-    SUBQ BX, AX
-    LEAQ (DI)(AX*4), DI           // f[n2-h]
     XORL AX, AX
 foldtail:
     MOVQ AX, R11
