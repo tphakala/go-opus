@@ -5,6 +5,8 @@ import (
 	"math/rand"
 	"slices"
 	"testing"
+
+	"github.com/tphakala/simd/i32"
 )
 
 func checkInnerProdNormShift(t *testing.T, x, y []int32, length int) {
@@ -65,6 +67,27 @@ func TestNormScaledownMatchesScalar(t *testing.T) {
 				normScaledownGeneric(want, n, shift)
 				if !slices.Equal(got, want) {
 					t.Fatalf("normScaledown of %d, shift %d:\ngot  %v\nwant %v", n, shift, got, want)
+				}
+			}
+		}
+	}
+}
+
+// TestFoldScaleQ15MatchesScalar compares i32.ScaleQ15, which quantBand calls for the folding
+// scale, with the C loop. The output is longer than any length, so a kernel that runs past
+// it differs. The call itself is covered by TestGoldenPackets (opus).
+func TestFoldScaleQ15MatchesScalar(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3c))
+	const maxLen, slack = 200, 8
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511}, maxLen+slack)
+	for n := range maxLen + 1 {
+		for _, x := range [][]int32{fillRandI32(r, maxLen+slack), edges} {
+			for _, k := range []int16{math.MinInt16, -1, 23170, math.MaxInt16} {
+				got, want := sentinelBuf(maxLen+slack), sentinelBuf(maxLen+slack)
+				i32.ScaleQ15(got[:n], x[:n], k)
+				foldScaleGeneric(want, x, n, k)
+				if !slices.Equal(got, want) {
+					t.Fatalf("ScaleQ15 of %d by %d:\ngot  %v\nwant %v", n, k, got, want)
 				}
 			}
 		}

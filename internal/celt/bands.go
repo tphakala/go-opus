@@ -1126,9 +1126,9 @@ func quantBand(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM int, lo
 		// Scale output for later folding.
 		if lowbandOut != nil {
 			n := int16(fixedmath.Celt_sqrt(fixedmath.SHL32(fixedmath.EXTEND32(int16(N0)), 22)))
-			for j := 0; j < N0; j++ {
-				lowbandOut[j] = fixedmath.MULT16_32_Q15(n, X[j])
-			}
+			// The C loop is lowband_out[j] = MULT16_32_Q15(n,X[j]) (bands.c:1372); ScaleQ15
+			// truncates the same way. Bounded by len, as it would stop at the shorter slice.
+			i32.ScaleQ15(lowbandOut[:N0:len(lowbandOut)], X[:N0:len(X)], n)
 		}
 		cm &= uint32((1 << B) - 1)
 	}

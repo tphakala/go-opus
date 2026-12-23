@@ -24,6 +24,14 @@ func normScaledownGeneric(X []int32, n, shift int) {
 	}
 }
 
+// foldScaleGeneric is the last loop of quant_band (bands.c:1372), the scalar reference for
+// the i32.ScaleQ15 call in quantBand (bands.go).
+func foldScaleGeneric(dst, x []int32, n int, k int16) {
+	for j := 0; j < n; j++ {
+		dst[j] = fixedmath.MULT16_32_Q15(k, x[j])
+	}
+}
+
 // computeBandEnergiesGeneric is compute_band_energies (bands.c:95), the scalar reference for
 // computeBandEnergies in bands.go, both its simd-backed form and its ARMv6 kernel.
 func computeBandEnergiesGeneric(m *celtMode, X, bandE []int32, end, C, LM int) {
