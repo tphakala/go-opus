@@ -313,6 +313,7 @@ func (cr *containerReader) nextRawPacket() ([]byte, error) {
 			return nil, io.EOF
 		}
 		if cr.consumed-start > maxAudioSpan {
+			cr.partial = nil // released as in packetTooLarge
 			return nil, fmt.Errorf("%w: no audio packet ends within %d bytes of pages", ErrPacketTooLarge, maxAudioSpan)
 		}
 		pg := &cr.pg

@@ -565,6 +565,9 @@ func TestDecoderAudioSpanLimit(t *testing.T) {
 			if bound := len(head) + maxAudioSpan + maxPageLen + sourceBufSize; src.n > bound {
 				t.Fatalf("Read took %d bytes from the source, want at most %d", src.n, bound)
 			}
+			if c := cap(d.cr.partial); c != 0 {
+				t.Errorf("partial capacity %d after the limit error, want it released", c)
+			}
 		})
 	}
 }
