@@ -69,6 +69,18 @@ func checkNormScaledown(t *testing.T, x []int32, n, shift int) {
 	}
 }
 
+// checkNormScaleup compares i32.ShiftLeft, which expRotation and RenormaliseVector call for
+// norm_scaleup, with the C loop on the first n values of x, which has normSlack more.
+func checkNormScaleup(t *testing.T, x []int32, n, shift int) {
+	t.Helper()
+	got, want := slices.Clone(x), slices.Clone(x)
+	i32.ShiftLeft(got[:n], got[:n], shift)
+	normScaleupGeneric(want, n, shift)
+	if !slices.Equal(got, want) {
+		t.Fatalf("ShiftLeft of %d by %d:\ngot  %v\nwant %v", n, shift, got, want)
+	}
+}
+
 // checkFoldScale compares i32.ScaleQ15, which quantBand calls for the folding scale, with
 // the C loop on the first n values of x, which has normSlack more.
 func checkFoldScale(t *testing.T, x []int32, n int, k int16) {
@@ -166,7 +178,7 @@ func TestSynthesisSaturates(t *testing.T) {
 	}
 }
 
-// TestNormScalesMatchScalar runs both checks at every length up to 200. The call in
+// TestNormScalesMatchScalar runs the three checks at every length up to 200. The call in
 // quantBand itself is covered by TestGoldenPackets (opus) for its values and by
 // TestShortSlicePanics for its bound.
 func TestNormScalesMatchScalar(t *testing.T) {
@@ -178,6 +190,7 @@ func TestNormScalesMatchScalar(t *testing.T) {
 			for _, shift := range []int{-1, 1, normShift - 14, 12} {
 				checkNormScaledown(t, x, n, shift)
 			}
+			checkNormScaleup(t, x, n, normShift-14)
 			for _, k := range []int16{math.MinInt16, -1, 23170, math.MaxInt16} {
 				checkFoldScale(t, x, n, k)
 			}
@@ -193,6 +206,7 @@ func FuzzNormScales(f *testing.F) {
 		x := sentinelBuf(len(band) + normSlack)
 		copy(x, band)
 		checkNormScaledown(t, x, len(band), int(shift%32))
+		checkNormScaleup(t, x, len(band), int(shift%32))
 		checkFoldScale(t, x, len(band), k)
 		checkSaturate(t, x, len(band))
 		for i := range x {

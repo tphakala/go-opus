@@ -13,6 +13,17 @@ func celtInnerProdNormShiftGeneric(x, y []int32, length int) int32 {
 	return int32(sum >> (2 * (normShift - 14)))
 }
 
+// normScaleupGeneric is norm_scaleup (vq.c:44), the scalar reference for the
+// i32.ShiftLeft calls in expRotation and RenormaliseVector (vq.go).
+func normScaleupGeneric(X []int32, n, shift int) {
+	if shift <= 0 {
+		return
+	}
+	for i := 0; i < n; i++ {
+		X[i] = fixedmath.SHL32(X[i], shift)
+	}
+}
+
 // normScaledownGeneric is norm_scaledown (vq.c:51), the scalar reference for normScaledown
 // in vq.go.
 func normScaledownGeneric(X []int32, n, shift int) {

@@ -134,6 +134,9 @@ func TestShortSlicePanics(t *testing.T) {
 		{"expRotation X", 16, simdSentinel, func(s []int32, n int) {
 			expRotation(s, n, 1, 1, 2, spreadNormal)
 		}},
+		{"RenormaliseVector X", 16, simdSentinel, func(s []int32, n int) {
+			RenormaliseVector(s, n, q31one)
+		}},
 		{"normScaledown X", 16, simdSentinel, func(s []int32, n int) {
 			normScaledown(s, n, normShift-14)
 		}},
