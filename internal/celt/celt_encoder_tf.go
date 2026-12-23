@@ -1,6 +1,8 @@
 package celt
 
 import (
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
@@ -19,8 +21,9 @@ import (
 // Type note on that loop: C's ABS16 (arch.h:227) and EXTEND32 (arch.h:310) are
 // type-agnostic macros, and there they are applied to SHR32(tmp[i], NORM_SHIFT-14),
 // which is an opus_val32 because tmp is celt_norm (int32 in v1.6). So NO 16-bit
-// narrowing happens on that path, and sumAbsShifted takes the absolute value in 32 bits:
-// fixedmath.ABS16 takes an int16 and would silently truncate the value.
+// narrowing happens on that path, and i32.SumAbsShifted takes the absolute value in 32
+// bits, after the shift: fixedmath.ABS16 takes an int16 and would silently truncate the
+// value. The sum wraps, as in C. sumAbsShiftedGeneric (celt_encoder_test.go) is the C loop.
 //
 // MAC16_32_Q15 (fixed_generic.h:183) has no OPUS_FAST_INT64 variant: it is
 // always the two-part MULT16_16 decomposition, whose (opus_val16) casts are what
@@ -40,13 +43,13 @@ func tfCopyL1(dst, src []int32) int32 {
 		return tfCopyL1ARMv6(dst, src)
 	}
 	copy(dst, src)
-	return sumAbsShifted(dst, normShift-14)
+	return i32.SumAbsShifted(dst, normShift-14)
 }
 
 // tfHaar1L1 is haar1(tmp, N>>k, 1<<k) followed by the sum of l1_metric
 // (celt_encoder.c:728-730) over x, whose length is N. The NEON and AVX2 kernels take whole
 // groups of eight at strides 1 to 8, which is every shape of a 20 ms frame. The other
-// shapes, from shorter frames, run the Go path.
+// shapes, from shorter frames, run haar1 and the sum one after the other.
 func tfHaar1L1(x []int32, k int) int32 {
 	if hasEncoderKernels && len(x) > 0 && len(x)&(2<<k-1) == 0 {
 		observeEncoderKernelDispatch(kernelTfHaar1L1)
@@ -57,7 +60,7 @@ func tfHaar1L1(x []int32, k int) int32 {
 		return tfHaar1L1Kernel(x, 1<<k, sqrt2Inv31)
 	}
 	haar1(x, len(x)>>k, 1<<k)
-	return sumAbsShifted(x, normShift-14)
+	return i32.SumAbsShifted(x, normShift-14)
 }
 
 // tfAnalysis is tf_analysis (celt_encoder.c:663): it picks, per band, the
