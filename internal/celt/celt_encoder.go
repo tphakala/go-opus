@@ -379,7 +379,7 @@ func celtPreemphasis(pcmp []int16, pcmOff int, inp []int32, N, CC, upsample int,
 		ib := inp[:N:len(inp)]
 		// The kernels take 8 outputs or more and leave out the first one, which alone needs
 		// the memory. They read whole pairs, so a pcmp that stops within one stays in Go.
-		if hasEncoderKernels64 && N > 8 && uint(pcmOff) < uint(CC) && CC <= 2 && len(pcmp) >= CC*N {
+		if hasEncoderKernels64 && N > 8 && uint(CC-1) < 2 && uint(pcmOff) < uint(CC) && len(pcmp) >= CC*N {
 			observeEncoderKernelDispatch(kernelPreemphasis)
 			ib[0] = int32(pcmp[pcmOff])<<sigShift - m
 			if CC == 1 {

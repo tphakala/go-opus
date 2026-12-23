@@ -318,19 +318,16 @@ func celtPreemphasisGeneric(pcmp []int16, pcmOff int, inp []int32, N, CC int, co
 	*mem = m
 }
 
-// checkPreemphasis filters every channel of pcm, which holds CC of them, one after the other.
-func checkPreemphasis(t *testing.T, pcm []int16, CC int, coef0 int16, mem int32) {
+// checkPreemphasis filters N samples of pcm, every CC-th from pcmOff on.
+func checkPreemphasis(t *testing.T, pcm []int16, pcmOff, N, CC int, coef0 int16, mem int32) {
 	t.Helper()
-	N := len(pcm) / CC
-	for c := range CC {
-		got, want := sentinelBuf(N+1), sentinelBuf(N+1)
-		gotMem, wantMem := mem, mem
-		celtPreemphasis(pcm, c, got[:N], N, CC, 1, []int16{coef0, 0, 0, 0}, &gotMem, 0)
-		celtPreemphasisGeneric(pcm, c, want, N, CC, coef0, &wantMem)
-		if gotMem != wantMem || !slices.Equal(got, want) {
-			t.Fatalf("N=%d, channel %d of %d, coef %d, pcm %v:\ngot  %v, mem %d\nwant %v, mem %d",
-				N, c, CC, coef0, pcm, got, gotMem, want, wantMem)
-		}
+	got, want := sentinelBuf(N+1), sentinelBuf(N+1)
+	gotMem, wantMem := mem, mem
+	celtPreemphasis(pcm, pcmOff, got[:N], N, CC, 1, []int16{coef0, 0, 0, 0}, &gotMem, 0)
+	celtPreemphasisGeneric(pcm, pcmOff, want, N, CC, coef0, &wantMem)
+	if gotMem != wantMem || !slices.Equal(got, want) {
+		t.Fatalf("N=%d, CC=%d, offset %d, coef %d, pcm %v:\ngot  %v, mem %d\nwant %v, mem %d",
+			N, CC, pcmOff, coef0, pcm, got, gotMem, want, wantMem)
 	}
 }
 
@@ -348,10 +345,33 @@ func TestPreemphasisMatchesRef(t *testing.T) {
 							pcm[i] = edges[r.Intn(len(edges))]
 						}
 					}
-					checkPreemphasis(t, pcm, CC, coef0, int32(r.Uint32())>>4)
+					mem := int32(r.Uint32()) >> 4
+					for c := range CC {
+						checkPreemphasis(t, pcm, c, n, CC, coef0, mem)
+					}
 				}
 			}
 		}
+	}
+}
+
+// TestPreemphasisGateMatchesRef has the operands that the C loop takes and the kernels do
+// not: a pcm that stops within its last pair, an offset past the first sample of mono, and
+// channel counts other than 1 and 2.
+func TestPreemphasisGateMatchesRef(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3e))
+	for _, c := range []struct{ samples, pcmOff, N, CC int }{
+		{63, 0, 32, 2},
+		{35, 3, 32, 1},
+		{96, 0, 32, 3},
+		{96, 2, 32, 3},
+		{21, 20, 10, -1},
+	} {
+		pcm := make([]int16, c.samples)
+		for i := range pcm {
+			pcm[i] = int16(r.Uint32())
+		}
+		checkPreemphasis(t, pcm, c.pcmOff, c.N, c.CC, mode48000_960.preemph[0], 1000)
 	}
 }
 
@@ -361,6 +381,8 @@ func FuzzPreemphasisKernel(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, stereo bool, mem int32) {
 		CC := 1 + b2i(stereo)
 		pcm := fuzzI16(data, 960*CC)
-		checkPreemphasis(t, pcm[:len(pcm)/CC*CC], CC, mode48000_960.preemph[0], mem)
+		for c := range CC {
+			checkPreemphasis(t, pcm, c, len(pcm)/CC, CC, mode48000_960.preemph[0], mem)
+		}
 	})
 }
