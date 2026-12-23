@@ -126,7 +126,7 @@ jobs:
           fail_ci_if_error: false
 
   # Forced pure-Go SIMD fallback (#38). The pitch, shifted sum and DTX frame
-  # energy (i16) and haar1/band-gain/comb/FFT downshift/norm inner product (i32)
+  # energy (i16) and haar1/band-gain/comb/FFT downshift/norm/band energy (i32)
   # kernels are backed by tphakala/simd, which runs
   # hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts and a pure-Go
   # fallback on the other 64-bit architectures (riscv64, ppc64le, s390x, loong64,
@@ -135,7 +135,7 @@ jobs:
   # library's own suite, not go-opus's differential gate. SIMD_DISABLE=all makes
   # the simd cpu package clear every detected feature at init, so every dispatch
   # falls to the exact Go functions the exotic arches run, letting the existing
-  # differential suites (pitch/haar1/band-gain/comb/downshift/norm in internal/celt and
+  # differential suites (pitch/haar1/band-gain/comb/downshift/norm/band energy in internal/celt and
   # the frame energy in internal/opusenc) cover the fallback on a
   # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages, MDCT
   # rotations, the haar step of the tf analysis, the PVQ search) read the same simd flags,
@@ -240,10 +240,11 @@ jobs:
       - name: Run codec tests with the scratch poison harness on an emulated ARM1176
         run: go test -tags poison -count=1 -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./opus/
       # The fuzz job runs on amd64, which has none of these kernels. FuzzPvqSearchKernel,
-      # FuzzTfL1Kernels, FuzzTransientPasses and FuzzMDCT run in both jobs and reach the
-      # ARMv6 PVQ search, tf and transient kernels and the MDCT fold here. Go does not
-      # instrument 32-bit ARM, so these runs have no coverage guidance. The fuzz workers
-      # are started through binfmt_misc and not through -exec, so QEMU_CPU sets their CPU.
+      # FuzzBandEnergiesKernel, FuzzTfL1Kernels, FuzzTransientPasses and FuzzMDCT run in
+      # both jobs and reach the ARMv6 PVQ search, band energy, tf and transient kernels and
+      # the MDCT fold here. Go does not instrument 32-bit ARM, so these runs have no
+      # coverage guidance. The fuzz workers are started through binfmt_misc and not through
+      # -exec, so QEMU_CPU sets their CPU.
       - name: Fuzz the ARMv6 encoder kernels on an emulated ARM1176
         env:
           QEMU_CPU: arm1176
@@ -556,6 +557,8 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz norm inner product SIMD differential
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProdNormShift$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the norm scale-down and folding scale SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzNormScales$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz the haar step and L1 sum of the tf analysis against the reference
         run: go test -run='^$' -fuzz='^FuzzTfL1Kernels$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz DTX frame energy SIMD differential
@@ -568,6 +571,8 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzPvqArgmax$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz the PVQ search kernels against the Go search
         run: go test -run='^$' -fuzz='^FuzzPvqSearchKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the band energies against the C loop
+        run: go test -run='^$' -fuzz='^FuzzBandEnergiesKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz MDCT rotations against the frozen reference

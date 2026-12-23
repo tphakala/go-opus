@@ -21,6 +21,8 @@
 package celt
 
 import (
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
@@ -49,14 +51,15 @@ func normScaleup(X []int32, n, shift int) {
 }
 
 // normScaledown shifts each band sample right (rounding) by shift (a no-op for
-// shift<=0). The FIXED_POINT norm_scaledown (vq.c:51).
+// shift<=0). The FIXED_POINT norm_scaledown (vq.c:51). i32.ShiftRightRound is PSHR32 per
+// sample, wrapping addition included, and may run in place; it panics on a shift above 31,
+// and the callers pass at most 12. normScaledownGeneric (norm_ref.go) is the C loop.
 func normScaledown(X []int32, n, shift int) {
 	if shift <= 0 {
 		return
 	}
-	for i := 0; i < n; i++ {
-		X[i] = fixedmath.PSHR32(X[i], shift)
-	}
+	x := X[:n:len(X)]
+	i32.ShiftRightRound(x, x, shift)
 }
 
 // celtInnerProdNorm is the FIXED_POINT celt_inner_prod_norm: a plain 32-bit

@@ -26,6 +26,8 @@
 package celt
 
 import (
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
@@ -109,6 +111,10 @@ func bitexactLog2tan(isin, icos int) int {
 // unused: the kernel choice does not depend on it. It is kept for a faithful
 // signature. C is 1 or 2, and X must not hold MinInt32, for which celtMaxabs32 and
 // bandEnergiesARMv6 find different peaks; the encoder's MDCT stays below 2^29.
+//
+// The sum of squares is i32.SumSqShiftedQ31, which wraps as the C loop does, so the order
+// of addition does not matter. It takes a shift of 0 to 31; the shift here is 0 to 29.
+// computeBandEnergiesGeneric (norm_ref.go) is the C form.
 func computeBandEnergies(m *celtMode, X, bandE []int32, end, C, LM, arch int) {
 	_ = arch
 	eBands := m.eBands
@@ -127,18 +133,13 @@ func computeBandEnergies(m *celtMode, X, bandE []int32, end, C, LM, arch int) {
 	for {
 		for i := 0; i < end; i++ {
 			var maxval int32
-			var sum int32
 			maxval = celtMaxabs32(X, c*N+int(eBands[i])<<LM, int(eBands[i+1]-eBands[i])<<LM)
 			if maxval > 0 {
 				shift := fixedmath.IMAX(0, 30-fixedmath.Celt_ilog2(maxval+(maxval>>14)+1)-((((int(m.logN[i])+7)>>bitRes)+LM+1)>>1))
-				// Slice the band once so the range loop carries no per-sample
-				// bounds check; celtMaxabs32 above already read this exact range.
+				// celtMaxabs32 above has checked this range against len(X).
 				lo := c*N + int(eBands[i])<<LM
 				hi := c*N + int(eBands[i+1])<<LM
-				for _, xv := range X[lo:hi] {
-					x := fixedmath.SHL32(xv, shift)
-					sum = fixedmath.ADD32(sum, fixedmath.MULT32_32_Q31(x, x))
-				}
+				sum := i32.SumSqShiftedQ31(X[lo:hi], shift)
 				bandE[i+c*m.nbEBands] = fixedmath.MAX32(maxval, fixedmath.PSHR32(fixedmath.Celt_sqrt32(fixedmath.SHR32(sum, 1)), shift))
 			} else {
 				bandE[i+c*m.nbEBands] = 1 // EPSILON
@@ -1125,9 +1126,9 @@ func quantBand(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM int, lo
 		// Scale output for later folding.
 		if lowbandOut != nil {
 			n := int16(fixedmath.Celt_sqrt(fixedmath.SHL32(fixedmath.EXTEND32(int16(N0)), 22)))
-			for j := 0; j < N0; j++ {
-				lowbandOut[j] = fixedmath.MULT16_32_Q15(n, X[j])
-			}
+			// The C loop is lowband_out[j] = MULT16_32_Q15(n,X[j]) (bands.c:1372); ScaleQ15
+			// truncates the same way. Bounded by len, as it would stop at the shorter slice.
+			i32.ScaleQ15(lowbandOut[:N0:len(lowbandOut)], X[:N0:len(X)], n)
 		}
 		cm &= uint32((1 << B) - 1)
 	}

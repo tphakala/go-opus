@@ -12,10 +12,11 @@ import (
 
 // The tests in this file run an encoder function with hasEncoderKernels set and cleared
 // and compare what the two leave behind. The Go forms are pinned to libopus by the refc
-// tests on amd64 and arm64. The transient passes, the MDCT fold, the tf kernels and the PVQ
-// search are not here: TestTransientPassesMatchRef, TestMDCTMatchesFrozenRef,
-// TestTfL1MatchesRef and TestPvqSearchMatchesGo run their kernels on this target. The tests
-// here change a package variable, so they must not run in parallel with other tests.
+// tests on amd64 and arm64. The transient passes, the MDCT fold, the tf kernels, the PVQ
+// search and the band energies are not here: TestTransientPassesMatchRef,
+// TestMDCTMatchesFrozenRef, TestTfL1MatchesRef, TestPvqSearchMatchesGo and
+// TestBandEnergiesMatchRef run their kernels on this target. The tests here change a package
+// variable, so they must not run in parallel with other tests.
 //
 // The fuzz targets at the end compare the same way and run in the test-armv6 CI job. They
 // build only operands within the contracts of the kernels (band_kernels_arm.go,
@@ -74,36 +75,6 @@ func TestStereoIthetaKernelMatchesGo(t *testing.T) {
 			}
 		}
 		checkStereoItheta(t, x)
-	}
-}
-
-func checkBandEnergies(t *testing.T, x []int32, end, C, lm int) {
-	t.Helper()
-	m := &mode48000_960
-	got, want := onAndOff(t, func() []int32 {
-		e := sentinelBuf(C*m.nbEBands + 1)
-		computeBandEnergies(m, x, e[:C*m.nbEBands], end, C, lm, 0)
-		return e
-	})
-	if !slices.Equal(got, want) {
-		t.Fatalf("C=%d LM=%d end=%d:\nkernel %v\nGo     %v", C, lm, end, got, want)
-	}
-}
-
-func TestBandEnergiesKernelMatchesGo(t *testing.T) {
-	r := rand.New(rand.NewSource(0x32))
-	m := &mode48000_960
-	for rep := range 2000 {
-		C, lm, end := 1+r.Intn(2), r.Intn(4), 1+r.Intn(m.nbEBands)
-		n := m.shortMdctSize << lm
-		x := fillRandI32(r, C*n)
-		for i := range x {
-			x[i] >>= 2 + rep%30
-			if rep%7 == 0 && i%50 < 30 {
-				x[i] = 0
-			}
-		}
-		checkBandEnergies(t, x, end, C, lm)
 	}
 }
 
@@ -318,20 +289,6 @@ func FuzzStereoIthetaKernel(f *testing.F) {
 		limitNorm(x, 2.79)
 		limitNorm(y, 2.79)
 		checkStereoItheta(t, append(x, y...))
-	})
-}
-
-func FuzzBandEnergiesKernel(f *testing.F) {
-	f.Add(fuzzBand(100), uint8(0), uint8(20), uint8(0))
-	f.Add(fuzzBand(800), uint8(3), uint8(20), uint8(5))
-	f.Fuzz(func(t *testing.T, data []byte, lm, end, shift uint8) {
-		m := &mode48000_960
-		x := make([]int32, m.shortMdctSize<<(lm%4))
-		copy(x, fuzzI32(data, len(x), shift))
-		for i, v := range x {
-			x[i] = max(v, -math.MaxInt32)
-		}
-		checkBandEnergies(t, x, 1+int(end)%m.nbEBands, 1, int(lm%4))
 	})
 }
 

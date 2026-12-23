@@ -208,13 +208,9 @@ func celtAutocorr(x []int16, ac []int32, window []int16, overlap, lag, n int, sc
 	{
 		ac0Shift := fixedmath.Celt_ilog2(int32(n + (n >> 4)))
 		ac0 := int32(1 + (n << 7))
-		if n&1 != 0 {
-			ac0 += fixedmath.SHR32(fixedmath.MULT16_16(xptr[0], xptr[0]), ac0Shift)
-		}
-		for i := n & 1; i < n; i += 2 {
-			ac0 += fixedmath.SHR32(fixedmath.MULT16_16(xptr[i], xptr[i]), ac0Shift)
-			ac0 += fixedmath.SHR32(fixedmath.MULT16_16(xptr[i+1], xptr[i+1]), ac0Shift)
-		}
+		// The C loop adds the shifted squares to ac0 in pairs; the sum wraps, so it can be
+		// formed apart.
+		ac0 += celtInnerProdShifted(xptr, 0, xptr, 0, n, ac0Shift)
 		// Consider the effect of rounding-to-nearest when scaling the signal.
 		ac0 += fixedmath.SHR32(ac0, 7)
 
