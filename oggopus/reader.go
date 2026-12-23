@@ -117,6 +117,15 @@ const (
 	// UINT_MAX/2), so this is a policy bound above realistic tags. Dropped fragments
 	// of a truncated header count toward it (see containerReader.headerSpan).
 	maxHeaderSpan = 32 << 20
+	// maxAudioSpan is how many bytes of whole pages, headers and segment tables
+	// included, may go by without an audio packet ending before reading fails. Like
+	// maxHeaderSpan it bounds read time: a page without segments, one with only empty
+	// packets, one of a tail that is skipped and one that drops the fragment before it
+	// all queue nothing, so a source that never stops sending them would be read
+	// forever. The longest run a stream cut out of a longer one can hold is the tail of
+	// a packet at the audio limit followed by another such packet: 62,940,590 bytes on
+	// full pages for the 255 streams OpusHead can declare.
+	maxAudioSpan = 64 << 20
 )
 
 // audioPacketLimit returns the largest audio packet processPage accepts for a
@@ -288,9 +297,12 @@ func (cr *containerReader) setInitialGranule(g0 int64) {
 // reading pages as needed and adding the size of each page read to consumed. It
 // serves the OpusHead and OpusTags packets too; newContainerReader consumes those
 // before returning. Like nextPacket, the returned packet is valid only until the
-// next call. After an error the reader is not resumable: a later call could read
-// on from the middle of the failed page or packet.
+// next call. It fails with ErrPacketTooLarge once it has read more than maxAudioSpan
+// bytes of pages without queuing a packet; a header packet fails at maxHeaderSpan
+// first (processPage). After an error the reader is not resumable: a later call
+// could read on from the middle of the failed page or packet.
 func (cr *containerReader) nextRawPacket() ([]byte, error) {
+	start := cr.consumed
 	for {
 		if cr.qi < len(cr.queue) {
 			p := cr.queue[cr.qi]
@@ -299,6 +311,9 @@ func (cr *containerReader) nextRawPacket() ([]byte, error) {
 		}
 		if cr.sawEOS {
 			return nil, io.EOF
+		}
+		if cr.consumed-start > maxAudioSpan {
+			return nil, fmt.Errorf("%w: no audio packet ends within %d bytes of pages", ErrPacketTooLarge, maxAudioSpan)
 		}
 		pg := &cr.pg
 		if err := readPage(cr.br, pg); err != nil {
@@ -340,7 +355,8 @@ func (cr *containerReader) repositionAt(r io.Reader) {
 // (recorded in partialCut), and fails with ErrPacketTooLarge only once it spans
 // more than maxHeaderSpan. A page without segments carries nothing: a packet pending
 // before it is still pending after it, unless the sequence number shows a gap. An
-// empty audio packet is dropped.
+// empty audio packet is dropped. pageScanner.carriesPosition reads the rules for a
+// pending audio packet backwards; keep the two in step.
 func (cr *containerReader) processPage(pg *page) error {
 	if !cr.serialSet {
 		cr.serial = pg.serial

@@ -513,3 +513,58 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 		})
 	}
 }
+
+// TestDecoderAudioSpanLimit pins the ceiling on how much Read takes from the source
+// without an audio packet ending: pages that queue nothing fail with
+// ErrPacketTooLarge after a bounded number of source bytes, while a packet that ends
+// at the ceiling still decodes. As in TestDecoderHeaderSpanLimit the source is built
+// lazily.
+func TestDecoderAudioSpanLimit(t *testing.T) {
+	head := limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), nil, maxPageSegments, false)
+	page := func(flags headerType, segs, body []byte) []byte {
+		var b bytes.Buffer
+		if err := writePage(&b, flags, granuleNone, 0x1234, 2, segs, body); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	full := bytes.Repeat([]byte{maxSegmentLen}, maxPageSegments)
+	skipped := page(flagContinued, full, make([]byte, maxPageBodyLen))
+	audio := page(0, []byte{17}, filled(17))
+	empty := page(0, make([]byte, maxPageSegments), nil)
+	// Every page ends a skipped tail and starts a packet, which the next page drops
+	// because it repeats the sequence number.
+	broken := page(flagContinued, append([]byte{50}, full[1:]...), make([]byte, 50+254*maxSegmentLen))
+	for _, tc := range []struct {
+		name   string
+		page   []byte // repeated n times between the headers and a page with a packet
+		n      int
+		tooBig bool
+	}{
+		// Empty packets have no bytes, so only the page headers count.
+		{"only empty packets", empty, maxAudioSpan/len(empty) + 1000, true},
+		{"a skipped tail and a dropped fragment", broken, maxAudioSpan/len(broken) + 16, true},
+		{"a packet after pages up to the ceiling", skipped, maxAudioSpan / len(skipped), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &byteCountingReader{r: io.MultiReader(bytes.NewReader(head), &repeatReader{page: tc.page, n: tc.n}, bytes.NewReader(audio))}
+			d, err := NewDecoder(src)
+			if err != nil {
+				t.Fatalf("NewDecoder: %v", err)
+			}
+			n, err := d.Read(make([]byte, 64))
+			if !tc.tooBig {
+				if n == 0 || err != nil {
+					t.Fatalf("Read = %d, %v; want audio", n, err)
+				}
+				return
+			}
+			if n != 0 || !errors.Is(err, ErrPacketTooLarge) {
+				t.Fatalf("Read = %d, %v; want 0, ErrPacketTooLarge", n, err)
+			}
+			if bound := len(head) + maxAudioSpan + maxPageLen + sourceBufSize; src.n > bound {
+				t.Fatalf("Read took %d bytes from the source, want at most %d", src.n, bound)
+			}
+		})
+	}
+}

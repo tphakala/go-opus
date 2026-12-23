@@ -10,7 +10,9 @@
 // # Limits
 //
 // The decoder bounds the memory a packet that spans Ogg pages can take. An audio
-// packet over the limit described for ErrPacketTooLarge fails with that error.
+// packet over the limit described for ErrPacketTooLarge fails with that error, and
+// so does a run of more than 64 MiB of pages that complete no audio packet, which a
+// source could otherwise continue forever.
 // OpusHead and OpusTags are cut instead: each keeps its first 61,440 bytes and
 // the rest is read and dropped, so a stream with large tags still decodes (a cut
 // OpusTags keeps whichever of its vendor string and comments lie wholly within

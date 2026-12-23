@@ -134,7 +134,7 @@ type Decoder struct {
 // packet before it, grows the packet buffers to fit; the buffers kept stay
 // under about 450 KiB. An audio packet longer than two page bodies (about 127
 // KiB), which only a multistream or padded stream has, needs buffers of its own
-// size until the Decoder has read past it, at most the limit described for
+// size until the Decoder has read past it, at most the size limit described for
 // ErrPacketTooLarge. Such buffers may then be released, and the next continued
 // packet allocates new ones until Reset, or a seek that starts reading at
 // another page, restores the initial ones. Once the first Read has decoded a
@@ -465,8 +465,9 @@ func (d *Decoder) fill() (done bool, err error) {
 		// without hitting the same failure, so an exact seek must restart.
 		d.inSequence = false
 		if errors.Is(err, ErrPacketTooLarge) {
-			// Latched: the reader would drop the rest of the packet and carry on
-			// with the next one, a silent gap in the audio.
+			// Latched: the next call would drop the rest of the packet and carry on
+			// with the one after it, a silent gap in the audio, or read on through
+			// another maxAudioSpan bytes of pages without audio.
 			d.err = err
 		}
 		return false, err

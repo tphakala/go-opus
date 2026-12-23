@@ -245,7 +245,7 @@ func parsePage(b []byte) (page, int, error) {
 // not count: it is malformed (RFC 7845 section 3) and the reader drops it. A
 // lacing value of 0 that closes a packet of a multiple of 255 bytes does. The page
 // is judged alone, so the closing value of a tail that the reader skips, because
-// the packet's start is missing, counts too.
+// the packet's start is missing, counts too (see tailOnly).
 func (p *page) completesPacket() bool {
 	open := p.flags&flagContinued != 0 // bytes of the packet came before this lacing value
 	for _, l := range p.segTable {
@@ -257,9 +257,36 @@ func (p *page) completesPacket() bool {
 	return false
 }
 
-// hasGranule reports whether the page carries a usable granule position: one
-// of zero or more on a page where a packet ends (RFC 7845 section 4). The seek
-// index uses it (refOf).
+// tailOnly reports whether the only packet that ends on the page is one continued
+// from an earlier page, so that the page alone cannot tell whether the reader has
+// that packet's start.
+func (p *page) tailOnly() bool {
+	end := slices.IndexFunc(p.segTable, endsPacket)
+	if p.flags&flagContinued == 0 || end < 0 {
+		return false
+	}
+	rest := page{segTable: p.segTable[end+1:]} // what follows the continued packet
+	return !rest.completesPacket()
+}
+
+// leavesOpen reports whether a packet is unfinished at the end of the page. known
+// is false when the page alone cannot tell, because it has no segments or only the
+// middle of a continued packet: whatever was unfinished before it still is.
+func (p *page) leavesOpen() (open, known bool) {
+	n := len(p.segTable)
+	if n == 0 || p.flags&flagContinued != 0 && !slices.ContainsFunc(p.segTable, endsPacket) {
+		return false, false
+	}
+	return p.segTable[n-1] == maxSegmentLen, true
+}
+
+// endsPacket reports whether a lacing value is the last one of its packet.
+func endsPacket(l byte) bool { return l < maxSegmentLen }
+
+// hasGranule reports whether the page carries a granule position as far as the
+// page alone tells: one of zero or more on a page where a packet ends (RFC 7845
+// section 4). The seek index uses it (refOf); for Length it also asks whether the
+// reader has that packet (pageScanner.carriesPosition).
 func (p *page) hasGranule() bool {
 	return p.granule >= 0 && p.completesPacket()
 }

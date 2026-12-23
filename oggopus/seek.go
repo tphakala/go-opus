@@ -41,7 +41,11 @@ type pageRef struct {
 	off, end   int64
 	granule    int64
 	serial     uint32
+	sequence   uint32
 	hasGranule bool // granule >= 0 and at least one packet completes on the page
+	tailOnly   bool // the only packet that completes on the page began on an earlier one
+	open       bool // a packet is unfinished at the end of the page; valid when openKnown
+	openKnown  bool // false when only the pages before this one tell (page.leavesOpen)
 	eos        bool // the page carries the end-of-stream flag
 }
 
@@ -97,12 +101,17 @@ func (s *pageScanner) window(off int64) ([]byte, error) {
 }
 
 func refOf(pg *page, off int64, n int) pageRef {
+	open, openKnown := pg.leavesOpen()
 	return pageRef{
 		off:        off,
 		end:        off + int64(n),
 		granule:    pg.granule,
 		serial:     pg.serial,
+		sequence:   pg.sequence,
 		hasGranule: pg.hasGranule(),
+		tailOnly:   pg.tailOnly(),
+		open:       open,
+		openKnown:  openKnown,
 		eos:        pg.flags&flagEOS != 0,
 	}
 }
@@ -217,6 +226,43 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 	return pageRef{}, false, nil
 }
 
+// carriesPosition reports whether p carries a granule position as Decoder.Length
+// defines it: one of zero or more on a page where the reader ends a packet. The
+// page alone settles that unless the only packet that ends on it was continued from
+// an earlier page. The reader has such a packet when it saw the start and no page is
+// missing or repeated since, so the pages before p are read back to the nearest one
+// that tells whether a packet was left open; for a packet the reader has, that is the
+// page it starts on. floor is the first audio page: a packet continued there has no
+// start. This is processPage's rule for a pending packet, read backwards; keep the
+// two in step.
+//
+// The reader fails before it reaches p when damaged data or a page of another
+// stream lies in between. It then has no say about p, and the position is trusted
+// like that of any page Length does not read up to.
+//
+// The pages read back over end no packet, so no two calls for different pages read
+// the same ones, and measuring a link stays linear in its size.
+func (s *pageScanner) carriesPosition(p pageRef, floor int64) (bool, error) {
+	if !p.hasGranule || !p.tailOnly {
+		return p.hasGranule, nil
+	}
+	for next := p; next.off > floor; {
+		q, ok, err := s.findBackward(floor, next.off)
+		switch {
+		case err != nil:
+			return false, err
+		case !ok || q.end != next.off || q.serial != p.serial:
+			return true, nil // damaged data or another stream's page before next
+		case next.sequence != q.sequence+1:
+			return false, nil
+		case q.openKnown:
+			return q.open, nil
+		}
+		next = q
+	}
+	return false, nil
+}
+
 // Length returns the number of samples per channel at 48 kHz that Read and WriteTo
 // yield over the whole first logical stream: the pre-skip is excluded and the
 // granule end-trim applied, so the result equals the sequential decode length
@@ -264,7 +310,10 @@ func (s *pageScanner) findBackward(floor, end int64) (ref pageRef, ok bool, err 
 // A page carries a granule position when a packet ends on it and the position is
 // zero or more (RFC 7845 section 4.4). One of zero or more on a page where no
 // packet ends, such as an end-of-stream page without content, is ignored, by Read
-// too, and an empty packet does not count, because Read drops it.
+// too. An empty packet does not count, and neither does one whose start or middle is
+// missing, because Read drops both. Where Read fails inside a packet, on damaged
+// data or a page of another stream, the position of the page the packet ends on is
+// trusted.
 //
 // When the last page that carries a position also has the end-of-stream flag, that
 // position is the final one and gives the length (unless a position below -1
@@ -337,19 +386,22 @@ func (d *Decoder) Length() (int64, error) {
 // errors, and any error from reading the stream's tail while indexing it, leave
 // the decoder unchanged, except that a failure to restore the read position is
 // latched like the failures below. A failure after the source has been
-// repositioned (an I/O error, a corrupt page or packet, a packet over the size
-// limit) is latched: Read and WriteTo return it until the next successful
-// SeekToSample, SeekToSampleExact or Reset. Seeks trust the stream's granule
-// positions; a malformed stream can land on the wrong sample. When decoding ends
-// before sampleIndex although Length is larger (granule positions that claim more
-// audio than the stream holds, or, on a same-serial chain, an end-of-stream page
-// that decoding reaches before the target), the seek returns the index decoding
-// ended at, below sampleIndex, with a nil error, and the next Read returns io.EOF.
+// repositioned (an I/O error, a corrupt page or packet, a limit described for
+// ErrPacketTooLarge) is latched: Read and WriteTo return it until the next
+// successful SeekToSample, SeekToSampleExact or Reset. Seeks trust the stream's
+// granule positions; a malformed stream can land on the wrong sample. When
+// decoding ends before sampleIndex although Length is larger (granule positions
+// that claim more audio than the stream holds, or, on a same-serial chain, an
+// end-of-stream page that decoding reaches before the target), the seek returns the
+// index decoding ended at, below sampleIndex, with a nil error, and the next Read
+// returns io.EOF.
 // On such a chain a target far enough past the first link can land in a later
 // link instead, past the end-of-stream page where sequential decoding stops, so
 // the seek can return the target and Read go on with audio sequential decoding
-// never yields. Only the first logical stream is covered, and links are told
-// apart by serial as described for Length.
+// never yields. The index a seek returns where decoding ended counts from the
+// position of the page it landed on, so when positions jump or fall it can lie
+// above or below the end that sequential decoding reaches. Only the first logical
+// stream is covered, and links are told apart by serial as described for Length.
 func (d *Decoder) SeekToSample(sampleIndex int64) (int64, error) {
 	if err := d.seekCheck(sampleIndex); err != nil {
 		return 0, err
@@ -662,15 +714,15 @@ func (d *Decoder) buildIndex() (idx seekIndex, cache bool, err error) {
 
 // measureLength sets idx.length and idx.trimmed for a link in which a packet
 // completes; buildIndex has set idx.start and idx.linkEnd. It walks back to the
-// last page that carries a granule position. Read end-trims only the packets of an
-// end-of-stream page, so that position gives the length when its page has the flag.
-// Otherwise the packets of that page have been delivered whole, and the length is
-// counted from the page with a position before it (decodedTotal). In a link whose
-// last page has the end-of-stream flag, a position below -1 on a page after the
-// last granule-bearing one is the final one, and so refused. A link with no page
-// that carries a position of zero or more is refused as well: its first page passed
-// its check with a negative position and the end-of-stream flag. cache has the
-// meaning it has for buildIndex.
+// last page that carries a granule position (carriesPosition). Read end-trims only
+// the packets of an end-of-stream page, so that position gives the length when its
+// page has the flag. Otherwise the packets of that page have been delivered whole,
+// and the length is counted from the page with a position before it (decodedTotal).
+// In a link whose last page has the end-of-stream flag, a position below -1 on a
+// page after the last granule-bearing one is the final one, and so refused. A link
+// with no page that carries a position of zero or more is refused as well: its
+// first page passed its check with a negative position and the end-of-stream flag.
+// cache has the meaning it has for buildIndex.
 func (d *Decoder) measureLength(idx seekIndex) (_ seekIndex, cache bool, err error) {
 	sc := d.scanner()
 	var final int64
@@ -692,10 +744,14 @@ func (d *Decoder) measureLength(idx seekIndex) (_ seekIndex, cache bool, err err
 		if p.end == idx.linkEnd {
 			endsEOS = p.eos
 		}
+		carries, err := sc.carriesPosition(p, idx.audioStart)
+		if err != nil {
+			return idx, false, err
+		}
 		switch {
-		case p.hasGranule && haveFinal:
+		case carries && haveFinal:
 			prev, havePrev = p, true
-		case p.hasGranule || (endsEOS && !haveFinal && p.granule < granuleNone):
+		case carries || (endsEOS && !haveFinal && p.granule < granuleNone):
 			// A position below -1 counts as trimmed only to reach the refusal below.
 			final, haveFinal = p.granule, true
 			idx.trimmed = p.eos || p.granule < granuleNone
