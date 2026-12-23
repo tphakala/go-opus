@@ -71,3 +71,19 @@ func TestDecimate2KernelGuardPages(t *testing.T) {
 		}
 	}
 }
+
+// TestPreemphasisKernelsGuardPages does the same for the pre-emphasis.
+func TestPreemphasisKernelsGuardPages(t *testing.T) {
+	if !hasEncoderKernels64 {
+		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
+	}
+	for _, atEnd := range []bool{false, true} {
+		for n := 8; n <= 24; n++ {
+			out := guarded[int32](t, n, atEnd)
+			preemphMonoKernel(out, guarded[int16](t, n+1, atEnd), 27853)
+			for ch := range 2 {
+				preemphStereoKernel(out, guarded[int16](t, 2*(n+1), atEnd), 27853, ch)
+			}
+		}
+	}
+}

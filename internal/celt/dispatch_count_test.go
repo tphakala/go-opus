@@ -451,7 +451,7 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelDecimate2}, encoderKernel(k))
+			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelDecimate2, kernelPreemphasis}, encoderKernel(k))
 			if (cpu.ARM.ARMv6 && encoderKernel(k) <= kernelMDCTFold) || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
@@ -481,6 +481,9 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		x := [][]int32{make([]int32, 2*n), make([]int32, 2*n)}
 		return func() { PitchDownsample(x[:C], n, C, 2) }
 	}
+	preemph := func(n, CC, upsample int) func() {
+		return func() { CeltPreemphasis(make([]int16, n*CC), n, CC, upsample, 0) }
+	}
 	for _, c := range []struct {
 		name   string
 		kernel encoderKernel
@@ -501,6 +504,10 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"decimation to 15", kernelDecimate2, decimate(16, 1), 0},
 		{"decimation to 16", kernelDecimate2, decimate(17, 1), 1},
 		{"decimation of two channels to 16", kernelDecimate2, decimate(17, 2), 2},
+		{"pre-emphasis of 8", kernelPreemphasis, preemph(8, 1, 1), 0},
+		{"pre-emphasis of 9", kernelPreemphasis, preemph(9, 1, 1), 1},
+		{"pre-emphasis of 9, two channels", kernelPreemphasis, preemph(9, 2, 1), 1},
+		{"pre-emphasis at 24 kHz", kernelPreemphasis, preemph(32, 1, 2), 0},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {

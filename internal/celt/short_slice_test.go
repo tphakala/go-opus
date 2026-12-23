@@ -117,6 +117,10 @@ func TestShortSlicePanics(t *testing.T) {
 			var mem int32
 			celtPreemphasis(pcm, 0, s, n, 1, 1, coef, &mem, 0)
 		}},
+		{"celtPreemphasis stereo inp", 64, simdSentinel, func(s []int32, n int) {
+			var mem int32
+			celtPreemphasis(pcm, 1, s, n, 2, 1, coef, &mem, 0)
+		}},
 		{"celtPreemphasis general inp", 64, simdSentinel, func(s []int32, n int) {
 			var mem int32
 			celtPreemphasis(pcm, 0, s, n, 1, 2, coef, &mem, 0)
@@ -232,6 +236,10 @@ func TestShortSlicePanics(t *testing.T) {
 	opustest.ProbeShort(t, "celtPreemphasis mono pcmp", 64, 63, 1000, func(s []int16, n int) {
 		var mem int32
 		celtPreemphasis(s, 0, make([]int32, n), n, 1, 1, coef, &mem, 0)
+	})
+	opustest.ProbeShort(t, "celtPreemphasis stereo pcmp", 2*64, 2*64-1, 1000, func(s []int16, n int) {
+		var mem int32
+		celtPreemphasis(s, 1, make([]int32, n/2), n/2, 2, 1, coef, &mem, 0)
 	})
 	opustest.ProbeShort(t, "toneDetect mono in", 240, 239, simdSentinel, func(s []int32, n int) {
 		var toneishness int32

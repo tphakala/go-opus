@@ -6,6 +6,8 @@ import (
 	"math/rand"
 	"slices"
 	"testing"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
 // Tests of the encoder kernels that more than one architecture has, against references that
@@ -304,5 +306,67 @@ func FuzzCeltFir5Kernel(f *testing.F) {
 			return
 		}
 		checkCeltFir5(t, v[5:], v[:5])
+	})
+}
+
+// celtPreemphasisGeneric is the 48 kHz loop of celt_preemphasis (celt_encoder.c:557), the
+// scalar reference for celtPreemphasis and its kernels.
+func celtPreemphasisGeneric(pcmp []int16, pcmOff int, inp []int32, N, CC int, coef0 int16, mem *int32) {
+	m := *mem
+	for i := range N {
+		x := fixedmath.SHL32(fixedmath.EXTEND32(pcmp[pcmOff+CC*i]), sigShift)
+		inp[i] = x - m
+		m = fixedmath.MULT16_32_Q15(coef0, x)
+	}
+	*mem = m
+}
+
+// checkPreemphasis filters every channel of pcm, which holds CC of them, one after the other.
+func checkPreemphasis(t *testing.T, pcm []int16, CC int, coef0 int16, mem int32) {
+	t.Helper()
+	N := len(pcm) / CC
+	for c := range CC {
+		got, want := sentinelBuf(N+1), sentinelBuf(N+1)
+		gotMem, wantMem := mem, mem
+		celtPreemphasis(pcm, c, got[:N], N, CC, 1, []int16{coef0, 0, 0, 0}, &gotMem, 0)
+		celtPreemphasisGeneric(pcm, c, want, N, CC, coef0, &wantMem)
+		if gotMem != wantMem || !slices.Equal(got, want) {
+			t.Fatalf("N=%d, channel %d of %d, coef %d, pcm %v:\ngot  %v, mem %d\nwant %v, mem %d",
+				N, c, CC, coef0, pcm, got, gotMem, want, wantMem)
+		}
+	}
+}
+
+func TestPreemphasisMatchesRef(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3d))
+	edges := []int16{math.MinInt16, math.MaxInt16, 0, -1, 1}
+	for n := 1; n <= 40; n++ {
+		for CC := 1; CC <= 2; CC++ {
+			for _, coef0 := range []int16{mode48000_960.preemph[0], math.MinInt16, math.MaxInt16} {
+				for rep := range 20 {
+					pcm := make([]int16, CC*n)
+					for i := range pcm {
+						pcm[i] = int16(r.Uint32())
+						if rep%2 == 0 {
+							pcm[i] = edges[r.Intn(len(edges))]
+						}
+					}
+					checkPreemphasis(t, pcm, CC, coef0, int32(r.Uint32())>>4)
+				}
+			}
+		}
+	}
+}
+
+func FuzzPreemphasisKernel(f *testing.F) {
+	f.Add(fuzzBand(24), false, int32(0))
+	f.Add(fuzzBand(24), true, int32(-1000))
+	f.Fuzz(func(t *testing.T, data []byte, stereo bool, mem int32) {
+		CC := 1 + b2i(stereo)
+		pcm := make([]int16, min(len(data)/(2*CC), 960)*CC)
+		for i := range pcm {
+			pcm[i] = int16(binary.LittleEndian.Uint16(data[2*i:]))
+		}
+		checkPreemphasis(t, pcm, CC, mode48000_960.preemph[0], mem)
 	})
 }

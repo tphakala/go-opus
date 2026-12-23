@@ -63,3 +63,23 @@ func decimate2Kernel(dst []int16, src []int32, shift, keep int) {
 //
 //go:noescape
 func decimate2NEON(dst []int16, src []int32, shift, keep int)
+
+// preemphMonoKernel is preemphMonoNEON.
+func preemphMonoKernel(out []int32, pcm []int16, coef int) { preemphMonoNEON(out, pcm, coef) }
+
+// preemphMonoNEON writes pcm[i+1]<<12 - (pcm[i]*coef >> 3) to out. len(out) is 8 or more, pcm
+// holds len(out)+1 values and coef fits an int16.
+//
+//go:noescape
+func preemphMonoNEON(out []int32, pcm []int16, coef int)
+
+// preemphStereoKernel is preemphStereoNEON.
+func preemphStereoKernel(out []int32, pcm []int16, coef, ch int) {
+	preemphStereoNEON(out, pcm, coef, ch)
+}
+
+// preemphStereoNEON is preemphMonoNEON for channel ch, 0 or 1, of interleaved pairs: pcm holds
+// len(out)+1 pairs, all of which it reads.
+//
+//go:noescape
+func preemphStereoNEON(out []int32, pcm []int16, coef, ch int)

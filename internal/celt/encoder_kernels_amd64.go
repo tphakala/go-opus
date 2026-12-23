@@ -63,3 +63,23 @@ func decimate2Kernel(dst []int16, src []int32, shift, keep int) {
 //
 //go:noescape
 func decimate2AVX2(dst []int16, src []int32, shift, keep int)
+
+// preemphMonoKernel is preemphMonoAVX2.
+func preemphMonoKernel(out []int32, pcm []int16, coef int) { preemphMonoAVX2(out, pcm, coef) }
+
+// preemphMonoAVX2 writes pcm[i+1]<<12 - (pcm[i]*coef >> 3) to out. len(out) is 8 or more, pcm
+// holds len(out)+1 values and coef fits an int16.
+//
+//go:noescape
+func preemphMonoAVX2(out []int32, pcm []int16, coef int)
+
+// preemphStereoKernel is preemphStereoAVX2.
+func preemphStereoKernel(out []int32, pcm []int16, coef, ch int) {
+	preemphStereoAVX2(out, pcm, coef, ch)
+}
+
+// preemphStereoAVX2 is preemphMonoAVX2 for channel ch, 0 or 1, of interleaved pairs: pcm holds
+// len(out)+1 pairs, all of which it reads.
+//
+//go:noescape
+func preemphStereoAVX2(out []int32, pcm []int16, coef, ch int)

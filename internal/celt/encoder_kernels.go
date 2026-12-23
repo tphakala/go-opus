@@ -19,5 +19,6 @@ const (
 	kernelTfHaar1L1
 	kernelMDCTFold
 	kernelDecimate2
+	kernelPreemphasis
 	numEncoderKernels
 )

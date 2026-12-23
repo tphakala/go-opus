@@ -525,3 +525,90 @@ decimlast:
     DECIM2(V1)
     VST1 [V1.H8], (R3)
     RET
+
+// The 48 kHz path of celt_preemphasis (celtPreemphasis in celt_encoder.go).
+//
+// PREEMPH(p, v, out) stores eight outputs at out, v<<12 - (p*coef >> 3): v holds the samples
+// and p the ones before them. V16 holds coef. Clobbers V2 to V5.
+#define PREEMPH(p, v, out) \
+    VSMULL  V16.H4, p.H4, V2.S4 \
+    VSMULL2 V16.H8, p.H8, V3.S4 \
+    VSSHLL  $12, v.H4, V4.S4 \
+    VSSHLL2 $12, v.H8, V5.S4 \
+    VSSHR   $3, V2.S4, V2.S4 \
+    VSSHR   $3, V3.S4, V3.S4 \
+    VSUB    V2.S4, V4.S4, V4.S4 \
+    VSUB    V3.S4, V5.S4, V5.S4 \
+    VST1    [V4.S4, V5.S4], (out)
+
+// func preemphMonoNEON(out []int32, pcm []int16, coef int)
+TEXT ·preemphMonoNEON(SB), NOSPLIT, $0-56
+    MOVD out_base+0(FP), R0
+    MOVD out_len+8(FP), R2
+    MOVD pcm_base+24(FP), R1
+    MOVD coef+48(FP), R3
+    VDUP R3, V16.H8
+    ADD  $2, R1, R4
+    SUB  $8, R2
+    ADD  R2<<2, R0, R5            // the last block, which may overlap the one before it
+    ADD  R2<<1, R1, R6
+    ADD  R2<<1, R4, R7
+    CMP  R5, R0
+    BHS  monolast
+monoloop:
+    VLD1.P 16(R1), [V0.H8]
+    VLD1.P 16(R4), [V1.H8]
+    PREEMPH(V0, V1, R0)
+    ADD  $32, R0
+    CMP  R5, R0
+    BLO  monoloop
+monolast:
+    VLD1 (R6), [V0.H8]
+    VLD1 (R7), [V1.H8]
+    PREEMPH(V0, V1, R5)
+    RET
+
+// The bytes of the first sample of eight pairs.
+DATA preemphIdx<>+0x00(SB)/8, $0x0D0C090805040100
+DATA preemphIdx<>+0x08(SB)/8, $0x1D1C191815141110
+GLOBL preemphIdx<>(SB), RODATA|NOPTR, $16
+
+// func preemphStereoNEON(out []int32, pcm []int16, coef, ch int)
+//
+// pcm holds pairs; the table picks the samples of channel ch out of eight pairs.
+TEXT ·preemphStereoNEON(SB), NOSPLIT, $0-64
+    MOVD out_base+0(FP), R0
+    MOVD out_len+8(FP), R2
+    MOVD pcm_base+24(FP), R1
+    MOVD coef+48(FP), R3
+    MOVD ch+56(FP), R4
+    VDUP R3, V16.H8
+    MOVD $preemphIdx<>(SB), R3
+    VLD1 (R3), [V17.B16]
+    LSL  $1, R4
+    VDUP R4, V18.B16
+    VADD V18.B16, V17.B16, V17.B16
+    SUB  $8, R2
+    ADD  R2<<2, R0, R5            // the last block, which may overlap the one before it
+    ADD  R2<<2, R1, R6
+    CMP  R5, R0
+    BHS  stereolast
+stereoloop:
+    VLD1 (R1), [V0.B16, V1.B16]
+    ADD  $4, R1, R4
+    VLD1 (R4), [V6.B16, V7.B16]
+    VTBL V17.B16, [V0.B16, V1.B16], V0.B16
+    VTBL V17.B16, [V6.B16, V7.B16], V1.B16
+    PREEMPH(V0, V1, R0)
+    ADD  $32, R0
+    ADD  $32, R1
+    CMP  R5, R0
+    BLO  stereoloop
+stereolast:
+    VLD1 (R6), [V0.B16, V1.B16]
+    ADD  $4, R6
+    VLD1 (R6), [V6.B16, V7.B16]
+    VTBL V17.B16, [V0.B16, V1.B16], V0.B16
+    VTBL V17.B16, [V6.B16, V7.B16], V1.B16
+    PREEMPH(V0, V1, R5)
+    RET

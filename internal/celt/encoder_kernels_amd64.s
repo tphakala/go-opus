@@ -621,3 +621,83 @@ decimlast:
     VMOVDQU Y0, (R8)
     VZEROUPPER
     RET
+
+// The 48 kHz path of celt_preemphasis (celtPreemphasis in celt_encoder.go):
+// out[i] = pcm[i+1]<<12 - (pcm[i]*coef >> 3).
+
+// func preemphMonoAVX2(out []int32, pcm []int16, coef int)
+//
+// VPMADDWD multiplies the low word of each widened sample, and its sign by 0.
+TEXT ·preemphMonoAVX2(SB), NOSPLIT, $0-56
+    MOVQ out_base+0(FP), DI
+    MOVQ out_len+8(FP), CX
+    MOVQ pcm_base+24(FP), SI
+    MOVWLZX coef+48(FP), AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    LEAQ -32(DI)(CX*4), R8        // the last block, which may overlap the one before it
+    LEAQ -16(SI)(CX*2), R9
+    CMPQ DI, R8
+    JAE  monolast
+monoloop:
+    VPMOVSXWD (SI), Y0
+    VPMOVSXWD 2(SI), Y1
+    VPMADDWD Y8, Y0, Y0
+    VPSLLD $12, Y1, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (DI)
+    ADDQ $16, SI
+    ADDQ $32, DI
+    CMPQ DI, R8
+    JB   monoloop
+monolast:
+    VPMOVSXWD (R9), Y0
+    VPMOVSXWD 2(R9), Y1
+    VPMADDWD Y8, Y0, Y0
+    VPSLLD $12, Y1, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (R8)
+    VZEROUPPER
+    RET
+
+// func preemphStereoAVX2(out []int32, pcm []int16, coef, ch int)
+//
+// pcm holds pairs. VPMADDWD multiplies the sample of channel ch, and the other one by 0.
+TEXT ·preemphStereoAVX2(SB), NOSPLIT, $0-64
+    MOVQ out_base+0(FP), DI
+    MOVQ out_len+8(FP), DX
+    MOVQ pcm_base+24(FP), SI
+    MOVWLZX coef+48(FP), AX
+    MOVQ ch+56(FP), CX
+    SHLL $4, CX
+    SHLL CX, AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    MOVL $4096, AX
+    SHLL CX, AX
+    VMOVD AX, X9
+    VPBROADCASTD X9, Y9
+    LEAQ -32(DI)(DX*4), R8        // the last block, which may overlap the one before it
+    LEAQ -32(SI)(DX*4), R9
+    CMPQ DI, R8
+    JAE  stereolast
+stereoloop:
+    VPMADDWD (SI), Y8, Y0
+    VPMADDWD 4(SI), Y9, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (DI)
+    ADDQ $32, SI
+    ADDQ $32, DI
+    CMPQ DI, R8
+    JB   stereoloop
+stereolast:
+    VPMADDWD (R9), Y8, Y0
+    VPMADDWD 4(R9), Y9, Y1
+    VPSRAD $3, Y0, Y0
+    VPSUBD Y0, Y1, Y1
+    VMOVDQU Y1, (R8)
+    VZEROUPPER
+    RET
