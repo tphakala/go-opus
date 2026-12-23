@@ -10,8 +10,9 @@ import (
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
-// Tests of the encoder kernels that more than one architecture has, against references that
-// no kernel backs. dispatch_count_test.go shows which of them ran.
+// Tests of the encoder kernels that more than one architecture has. No reference runs the
+// kernel under test. opPvqSearchGo calls simd, through functions that have scalar references
+// of their own (norm_ref.go). dispatch_count_test.go shows which kernels ran.
 
 // checkTfL1 runs tfCopyL1 over src, and tfHaar1L1 at the strides 1 to 16. The encoder uses
 // 1 to 8, and 16 has to stay off the NEON and AVX2 kernels. The operand has a sentinel on
