@@ -25,31 +25,34 @@ is licensed under the same 3-clause BSD license (see LICENSE).
 
 - github.com/tphakala/simd (MIT, same author) is a runtime dependency. It backs
   the two hot pitch kernels (celt_inner_prod and xcorr_kernel) through
-  i16.DotProduct and i16.XCorr, the shifted sums of the pitch search and tone
-  detection and the DTX frame energy (compute_frame_energy) through
-  i16.DotProductShifted, the FFT downshift (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place Q31
-  scale of the haar1 transform through
-  i32.ScaleQ31, the inner product of the normalised bands (celt_inner_prod_norm_shift)
-  through i32.DotProduct, the band-gain requant on both paths (normaliseBands /
-  denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst) through
-  i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32) through
-  i16.MaxAbs and i32.MaxAbs, mirroring the go-flac scalar-reference-plus-SIMD
-  structure. The library is pure Go plus its own per-arch assembly
-  (SMLAL/SMLAL2 on arm64, PMADDWD/AVX2 on amd64, SMLAD on 32-bit ARM Linux from
-  ARMv6) and has no cgo; it pulls golang.org/x/sys (indirect, also cgo-free) for
-  CPU-feature detection. Each
-  kernel keeps a scalar reference (internal/celt/pitch_ref.go for pitch,
-  internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32 kernels,
-  internal/celt/norm_ref.go for the norm inner product,
-  internal/celt/comb_ref.go for the comb filter, internal/celt/maxabs_ref.go for
-  the peak scans, internal/opusenc/dtx_ref.go for the frame energy, and the frozen
-  fftDownshiftRef in internal/celt/fft_oracle_test.go for the downshift) that the
-  library
-  results are asserted bit-exact against
-  (internal/celt/pitch_simd_test.go, internal/celt/haar1_simd_test.go,
-  internal/celt/bandgain_simd_test.go, internal/celt/norm_simd_test.go,
-  internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go,
-  internal/celt/fft_oracle_test.go, internal/opusenc/dtx_test.go).
+  i16.DotProduct and i16.XCorr, the shifted sums of the pitch search, the tone
+  detection and the autocorrelation and the DTX frame energy
+  (compute_frame_energy) through i16.DotProductShifted, the band energy sum
+  (compute_band_energies) through i32.SumSqShiftedQ31, the FFT downshift
+  (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place
+  Q31 scale of the haar1 transform through i32.ScaleQ31, the inner product of
+  the normalised bands (celt_inner_prod_norm_shift) through i32.DotProduct, the
+  band-gain requant on both paths (normaliseBands / denormaliseBands) through
+  i32.GainQ31, the post-filter comb (combFilterConst) through
+  i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32)
+  through i16.MaxAbs and i32.MaxAbs, mirroring the go-flac
+  scalar-reference-plus-SIMD structure. The library is pure Go plus its own
+  per-arch assembly (SMLAL/SMLAL2 on arm64, PMADDWD/AVX2 on amd64, SMLAD on
+  32-bit ARM Linux from ARMv6) and has no cgo; it pulls golang.org/x/sys
+  (indirect, also cgo-free) for CPU-feature detection. Each kernel keeps a
+  scalar reference (internal/celt/pitch_ref.go for pitch,
+  internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32
+  kernels, internal/celt/norm_ref.go for the norm inner product and the band
+  energies, internal/celt/comb_ref.go for the comb filter,
+  internal/celt/maxabs_ref.go for the peak scans, internal/opusenc/dtx_ref.go
+  for the frame energy, and the frozen fftDownshiftRef in
+  internal/celt/fft_oracle_test.go for the downshift) that the library results
+  are asserted bit-exact against (internal/celt/pitch_simd_test.go,
+  internal/celt/haar1_simd_test.go, internal/celt/bandgain_simd_test.go,
+  internal/celt/norm_simd_test.go, internal/celt/encoder_kernels_test.go for the
+  band energies, internal/celt/comb_simd_test.go,
+  internal/celt/maxabs_simd_test.go, internal/celt/fft_oracle_test.go,
+  internal/opusenc/dtx_test.go).
 - The FFT stage kernels in internal/celt (fft_kernels_amd64.s, fft_kernels_arm64.s,
   fft_kernels_arm.s) are ported from github.com/tphakala/simd 45b9bce (package
   cint) by the same author and are covered by this module's license. They are

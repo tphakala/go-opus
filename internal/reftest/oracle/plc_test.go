@@ -128,6 +128,20 @@ func TestPLCCeltAutocorrDifferential(t *testing.T) {
 		}
 		return w
 	}
+	check := func(x, win []int16, overlap, lag, trial int) {
+		t.Helper()
+		n := len(x)
+		goAc, goShift := celt.CeltAutocorr(x, win, overlap, lag, n)
+		cAc, cShift := cCeltAutocorr(x, win, overlap, lag, n)
+		if goShift != cShift {
+			t.Fatalf("autocorr n=%d lag=%d ov=%d trial=%d: shift go=%d c=%d",
+				n, lag, overlap, trial, goShift, cShift)
+		}
+		if i, ok := equalI32(goAc, cAc); !ok {
+			t.Fatalf("autocorr n=%d lag=%d ov=%d trial=%d: ac differ at %d go=%d c=%d",
+				n, lag, overlap, trial, i, goAc[i], cAc[i])
+		}
+	}
 	cases := []struct {
 		overlap, lag, n, m int
 		windowed           bool
@@ -145,18 +159,16 @@ func TestPLCCeltAutocorrDifferential(t *testing.T) {
 		}
 		for trial := 0; trial < 30; trial++ {
 			x := randI16Slice(g, tc.n, tc.m)
-			goAc, goShift := celt.CeltAutocorr(x, win, tc.overlap, tc.lag, tc.n)
-			cAc, cShift := cCeltAutocorr(x, win, tc.overlap, tc.lag, tc.n)
-			if goShift != cShift {
-				t.Fatalf("autocorr n=%d lag=%d ov=%d trial=%d: shift go=%d c=%d",
-					tc.n, tc.lag, tc.overlap, trial, goShift, cShift)
-			}
-			if i, ok := equalI32(goAc, cAc); !ok {
-				t.Fatalf("autocorr n=%d lag=%d ov=%d trial=%d: ac differ at %d go=%d c=%d",
-					tc.n, tc.lag, tc.overlap, trial, i, goAc[i], cAc[i])
-			}
+			check(x, win, tc.overlap, tc.lag, trial)
 		}
 	}
+
+	// The energy decides only the pre-scale shift, so random input hides a sample missing
+	// from it. Here the first and the last sample together reach the power of two at which
+	// the shift goes from 0 to 1, and neither does alone.
+	x := make([]int16, 64)
+	x[0], x[63] = -32768, -32768
+	check(x, nil, 0, 4, 0)
 }
 
 // TestPLCCeltLPCDifferential pins _celt_lpc, feeding both sides the SAME ac

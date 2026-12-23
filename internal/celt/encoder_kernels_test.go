@@ -210,3 +210,46 @@ func FuzzPvqSearchKernel(f *testing.F) {
 		checkPvqSearch(t, x, 1+int(k%celtMaxPulses), sc)
 	})
 }
+
+// checkBandEnergies compares computeBandEnergies with the C loop. x holds no MinInt32.
+func checkBandEnergies(t *testing.T, x []int32, end, C, lm int) {
+	t.Helper()
+	m := &mode48000_960
+	got, want := sentinelBuf(C*m.nbEBands+1), sentinelBuf(C*m.nbEBands+1)
+	computeBandEnergies(m, x, got[:C*m.nbEBands], end, C, lm, 0)
+	computeBandEnergiesGeneric(m, x, want, end, C, lm)
+	if !slices.Equal(got, want) {
+		t.Fatalf("C=%d LM=%d end=%d:\ngot  %v\nwant %v", C, lm, end, got, want)
+	}
+}
+
+func TestBandEnergiesMatchRef(t *testing.T) {
+	r := rand.New(rand.NewSource(0x32))
+	m := &mode48000_960
+	for rep := range 2000 {
+		C, lm, end := 1+r.Intn(2), r.Intn(4), 1+r.Intn(m.nbEBands)
+		n := m.shortMdctSize << lm
+		x := fillRandI32(r, C*n)
+		for i := range x {
+			x[i] >>= 2 + rep%30
+			if rep%7 == 0 && i%50 < 30 {
+				x[i] = 0
+			}
+		}
+		checkBandEnergies(t, x, end, C, lm)
+	}
+}
+
+func FuzzBandEnergiesKernel(f *testing.F) {
+	f.Add(fuzzBand(100), uint8(0), uint8(20), uint8(0))
+	f.Add(fuzzBand(800), uint8(3), uint8(20), uint8(5))
+	f.Fuzz(func(t *testing.T, data []byte, lm, end, shift uint8) {
+		m := &mode48000_960
+		x := make([]int32, m.shortMdctSize<<(lm%4))
+		copy(x, fuzzI32(data, len(x), shift))
+		for i, v := range x {
+			x[i] = max(v, -math.MaxInt32)
+		}
+		checkBandEnergies(t, x, 1+int(end)%m.nbEBands, 1, int(lm%4))
+	})
+}

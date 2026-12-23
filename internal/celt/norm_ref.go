@@ -1,5 +1,7 @@
 package celt
 
+import "github.com/tphakala/go-opus/internal/fixedmath"
+
 // celtInnerProdNormShiftGeneric is celt_inner_prod_norm_shift (vq.c:65), the scalar
 // reference for the simd-backed celtInnerProdNormShift in bands_math.go. Like pitch_ref.go,
 // it has no build tag, so the tests always have it to compare with.
@@ -9,4 +11,27 @@ func celtInnerProdNormShiftGeneric(x, y []int32, length int) int32 {
 		sum += int64(x[i]) * int64(y[i])
 	}
 	return int32(sum >> (2 * (normShift - 14)))
+}
+
+// computeBandEnergiesGeneric is compute_band_energies (bands.c:95), the scalar reference for
+// computeBandEnergies in bands.go, both its simd-backed form and its ARMv6 kernel.
+func computeBandEnergiesGeneric(m *celtMode, X, bandE []int32, end, C, LM int) {
+	eBands := m.eBands
+	N := m.shortMdctSize << LM
+	for c := range C {
+		for i := 0; i < end; i++ {
+			var sum int32
+			maxval := celtMaxabs32Generic(X, c*N+int(eBands[i])<<LM, int(eBands[i+1]-eBands[i])<<LM)
+			if maxval > 0 {
+				shift := fixedmath.IMAX(0, 30-fixedmath.Celt_ilog2(maxval+(maxval>>14)+1)-((((int(m.logN[i])+7)>>bitRes)+LM+1)>>1))
+				for j := int(eBands[i]) << LM; j < int(eBands[i+1])<<LM; j++ {
+					x := fixedmath.SHL32(X[j+c*N], shift)
+					sum = fixedmath.ADD32(sum, fixedmath.MULT32_32_Q31(x, x))
+				}
+				bandE[i+c*m.nbEBands] = fixedmath.MAX32(maxval, fixedmath.PSHR32(fixedmath.Celt_sqrt32(fixedmath.SHR32(sum, 1)), shift))
+			} else {
+				bandE[i+c*m.nbEBands] = 1 // EPSILON
+			}
+		}
+	}
 }

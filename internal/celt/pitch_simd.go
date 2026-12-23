@@ -1,5 +1,5 @@
 // The two hot pitch kernels (celt_inner_prod and xcorr_kernel) and the shifted sums
-// of the pitch search and the tone detection are backed by
+// of the pitch search, the tone detection and the autocorrelation are backed by
 // github.com/tphakala/simd/i16 (i16.DotProduct, i16.XCorr and
 // i16.DotProductShifted) on every architecture: a single portable file
 // with no build tags. The library carries the per-arch assembly (SMLAL/SMLAL2
@@ -42,14 +42,15 @@ func celtInnerProd(x []int16, xOff int, y []int16, yOff, N int) int32 {
 }
 
 // celtInnerProdShifted is the shifted sum of pitch_search (pitch.c:382),
-// find_best_pitch (pitch.c:69) and normalize_tone_input (celt_encoder.c:1281):
+// find_best_pitch (pitch.c:69), normalize_tone_input (celt_encoder.c:1281) and the energy
+// in _celt_autocorr (celt_lpc.c:324):
 // sum_j SHR32(MULT16_16(x[xOff+j], y[yOff+j]), shift), accumulated in a wrapping
 // int32. i16.DotProductShifted shifts each product before it adds it, exactly as
 // the C does, and sums in a wrapping int32, so the reasoning of celtInnerProd holds;
 // at shift 0 it is celtInnerProd. celtInnerProdShiftedGeneric in pitch_ref.go is the
 // C loop. For N > 0, shift must be in [0, 31]: simd panics outside it, where the C
 // shift is undefined. pitch_search passes shift 0 or an even shift of at most 12,
-// find_best_pitch 0 to 13, normalize_tone_input 10.
+// find_best_pitch 0 to 13, normalize_tone_input 10, _celt_autocorr at most 10.
 //
 // The N <= 0 return comes before the index checks, which would read x[xOff-1], and
 // before simd, which checks the shift even for empty input. The index checks bound
