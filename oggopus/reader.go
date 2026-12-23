@@ -122,9 +122,9 @@ const (
 	// maxHeaderSpan it bounds read time: a page without segments, one with only empty
 	// packets, one of a tail that is skipped and one that drops the fragment before it
 	// all queue nothing, so a source that never stops sending them would be read
-	// forever. The longest run a stream cut out of a longer one can hold is the tail of
-	// a packet at the audio limit followed by another such packet: 62,940,590 bytes on
-	// full pages for the 255 streams OpusHead can declare.
+	// forever. On full pages the longest run a stream cut out of a longer one can hold
+	// is the tail of a packet at the audio limit followed by another such packet:
+	// 62,940,590 bytes for the 255 streams OpusHead can declare.
 	maxAudioSpan = 64 << 20
 )
 

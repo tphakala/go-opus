@@ -1157,16 +1157,16 @@ func checkExactSeek(d *Decoder, data []byte, target, got int64) {
 
 // TestLengthFinalGranuleOnPageWithoutPacket pins what trims and measures a stream
 // in which a page on which no packet completes carries a granule position, or the
-// end-of-stream page has none. Read, Length and the seeks all ignore a position of
-// zero or more on a page that completes nothing, one without segments, with only an
-// empty packet or with only the end of a packet the reader has no start of included.
-// Read trims only the packets of the end-of-stream page, so the length is counted
-// when that page completes a packet but has no position
-// (-1), whatever positions earlier pages carry, and when it completes nothing. In a
-// stream that ends with an end-of-stream page, a position below -1 after the last
-// page that carries a position is still taken as the final one, which no length can
-// describe, so Length and the seeks refuse the stream while Read decodes it
-// untrimmed.
+// end-of-stream page has none. Read and Length ignore a position of zero or more on
+// a page that completes nothing, one without segments, with only an empty packet or
+// with only the end of a packet the reader does not have included, and so does a
+// seek to 0, which needs no page to land on. Read trims only the packets of the
+// end-of-stream page, so the length is counted when that page completes a packet but
+// has no position (-1), whatever positions earlier pages carry, and when it completes
+// nothing. In a stream that ends with an end-of-stream page, a position below -1
+// after the last page that carries a position is still taken as the final one, which
+// no length can describe, so Length and the seeks refuse the stream while Read
+// decodes it untrimmed.
 func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	pkt := filled(600) // lacing [255 255 90]
 	type rawPage struct {

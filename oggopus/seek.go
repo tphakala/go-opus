@@ -310,10 +310,10 @@ func (s *pageScanner) carriesPosition(p pageRef, floor int64) (bool, error) {
 // A page carries a granule position when a packet ends on it and the position is
 // zero or more (RFC 7845 section 4.4). One of zero or more on a page where no
 // packet ends, such as an end-of-stream page without content, is ignored, by Read
-// too. An empty packet does not count, and neither does one whose start or middle is
-// missing, because Read drops both. Where Read fails inside a packet, on damaged
-// data or a page of another stream, the position of the page the packet ends on is
-// trusted.
+// too. An empty packet does not count, and neither does one whose start is missing
+// or whose pages are not numbered in sequence, because Read drops both. Where Read
+// fails inside a packet, on damaged data or a page of another stream, the position
+// of the page the packet ends on is trusted.
 //
 // When the last page that carries a position also has the end-of-stream flag, that
 // position is the final one and gives the length (unless a position below -1
