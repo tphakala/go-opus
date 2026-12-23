@@ -154,11 +154,17 @@ func celtFir5(x []int16, num []int16, N int) {
 // decimate2 is the first loop of pitch_downsample at factor 2. dst starts at x_lp[1]
 // and src at x[0][1]: dst[i] = src[2*i]/4 + src[2*i+1]/2 + src[2*i+2]/4, each term
 // shifted on its own as in the C. The last sample of one output is the first of the
-// next, so its shifted value is kept.
+// next, so its shifted value is kept. shift is 0 to 21. The NEON and AVX2 kernels take 16
+// outputs or more; the encoder and the concealment ask for at least 59.
 func decimate2(dst []int16, src []int32, shift int) {
 	// The shifts are at most 23; the masks let the compiler see that.
 	s1, s2 := (shift+1)&31, (shift+2)&31
 	src = src[: 2*len(dst)+1 : len(src)]
+	if hasEncoderKernels64 && len(dst) >= 16 {
+		observeEncoderKernelDispatch(kernelDecimate2)
+		decimate2Kernel(dst, src, shift, 0)
+		return
+	}
 	prev := src[0] >> s2
 	// j < len(dst) always holds; it spares the bounds check on dst[j].
 	j := 0
@@ -206,11 +212,16 @@ func pitchDownsample(x [][]int32, xLp []int16, len_, C, factor int, sc *scratch)
 	}
 	xLp[0] = fixedmath.EXTRACT16(fixedmath.SHR32(x[0][offset], shift+2) + fixedmath.SHR32(x[0][0], shift+1))
 	if C == 2 {
-		for i := 1; i < len_; i++ {
-			xLp[i] = fixedmath.EXTRACT16(fixedmath.EXTEND32(xLp[i]) +
-				fixedmath.SHR32(x[1][factor*i-offset], shift+2) +
-				fixedmath.SHR32(x[1][factor*i+offset], shift+2) +
-				fixedmath.SHR32(x[1][factor*i], shift+1))
+		if hasEncoderKernels64 && factor == 2 && len_ > 16 {
+			observeEncoderKernelDispatch(kernelDecimate2)
+			decimate2Kernel(xLp[1:len_:len(xLp)], x[1][1:2*len_:len(x[1])], shift, -1)
+		} else {
+			for i := 1; i < len_; i++ {
+				xLp[i] = fixedmath.EXTRACT16(fixedmath.EXTEND32(xLp[i]) +
+					fixedmath.SHR32(x[1][factor*i-offset], shift+2) +
+					fixedmath.SHR32(x[1][factor*i+offset], shift+2) +
+					fixedmath.SHR32(x[1][factor*i], shift+1))
+			}
 		}
 		xLp[0] = fixedmath.EXTRACT16(fixedmath.EXTEND32(xLp[0]) +
 			fixedmath.SHR32(x[1][offset], shift+2) + fixedmath.SHR32(x[1][0], shift+1))

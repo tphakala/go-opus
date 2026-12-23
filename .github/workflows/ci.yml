@@ -301,7 +301,7 @@ jobs:
           GOOPUS_ASSERT_X86_TIER: ${{ matrix.tier }}
         run: |
           timeout -k 30s 10m qemu-x86_64 -cpu "$MODEL" ./celt.test -test.short -test.count=1 \
-            -test.run 'FFT|MDCT|Dispatch|Spreading|Pvq|TfL1|Fir5|X86Tier|SIMDFallback'
+            -test.run 'FFT|MDCT|Dispatch|Spreading|Pvq|TfL1|Fir5|Decimate2|X86Tier|SIMDFallback'
 
   # Differential round-trip against the pinned libopus oracle (FIXED_POINT +
   # DISABLE_FLOAT_API). The cgo harness compiles the vendored libopus sources
@@ -575,6 +575,8 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzBandEnergiesKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz the whitening filter against the C loop
         run: go test -run='^$' -fuzz='^FuzzCeltFir5Kernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the decimation of the pitch analysis against the C loop
+        run: go test -run='^$' -fuzz='^FuzzDecimate2Kernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz MDCT rotations against the frozen reference

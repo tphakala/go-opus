@@ -2,6 +2,7 @@ package celt
 
 import (
 	"math"
+	"math/rand"
 	"slices"
 	"testing"
 
@@ -110,23 +111,57 @@ func TestSumAbsShiftedMatchesScalar(t *testing.T) {
 	}
 }
 
-// TestPitchDecimate2MatchesGeneralLoop compares the factor 2 path of pitchDownsample
-// with the C loop that any other factor takes: factor 4 reads the same samples from an
-// input with a zero inserted after each one.
-func TestPitchDecimate2MatchesGeneralLoop(t *testing.T) {
-	const n = 64
-	x2 := [][]int32{randI32(1, 2*n), randI32(2, 2*n)}
-	x4 := [][]int32{make([]int32, 4*n), make([]int32, 4*n)}
-	for c := range x2 {
-		for i, v := range x2[c] {
+// checkPitchDecimate2 compares the factor 2 path of pitchDownsample, which decimate2 and its
+// kernels are part of, with the C loop that any other factor takes: factor 4 reads the same
+// samples from an input with a zero inserted after each one. x holds one or two channels.
+func checkPitchDecimate2(t *testing.T, x [][]int32) {
+	t.Helper()
+	n := len(x[0]) / 2
+	x4 := make([][]int32, len(x))
+	for c := range x {
+		x4[c] = make([]int32, 4*n)
+		for i, v := range x[c][:2*n] {
 			x4[c][2*i] = v
 		}
 	}
-	got := PitchDownsample(x2, n, 2, 2)
-	want := PitchDownsample(x4, n, 2, 4)
+	want := PitchDownsample(x4, n, len(x), 4)
+	// Pooled in the codec, so what an earlier frame left in it must not show.
+	got := slices.Repeat([]int16{0x5AD}, n)
+	pitchDownsample(x, got, n, len(x), 2, &scratch{})
 	if !slices.Equal(got, want) {
-		t.Errorf("factor 2:\n got %v\nwant %v", got, want)
+		t.Fatalf("%d outputs, %d channels, factor 2:\n got %v\nwant %v", n, len(x), got, want)
 	}
+}
+
+// TestPitchDecimate2MatchesGeneralLoop goes from 2^8 to full scale, which are shifts of 0 to
+// 21, and over the lengths around the blocks of the kernels.
+func TestPitchDecimate2MatchesGeneralLoop(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3c))
+	for n := 5; n <= 70; n++ { // the whitening needs 5
+		for bits := 8; bits <= 32; bits++ {
+			x := [][]int32{fillRandI32(r, 2*n), fillRandI32(r, 2*n)}
+			for c := range x {
+				for i := range x[c] {
+					x[c][i] >>= 32 - bits
+				}
+			}
+			checkPitchDecimate2(t, x)
+			checkPitchDecimate2(t, x[:1])
+		}
+	}
+}
+
+func FuzzDecimate2Kernel(f *testing.F) {
+	f.Add(fuzzBand(70), uint8(0))
+	f.Add(fuzzBand(280), uint8(12))
+	f.Fuzz(func(t *testing.T, data []byte, shift uint8) {
+		v := fuzzI32(data, 4*160, shift)
+		n := len(v) / 4
+		if n < 5 {
+			return
+		}
+		checkPitchDecimate2(t, [][]int32{v[:2*n], v[2*n : 4*n]})
+	})
 }
 
 // TestPitchDownsample2MatchesPitchDownsample pins the seam: the sample at the start of the

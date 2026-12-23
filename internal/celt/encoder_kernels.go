@@ -1,8 +1,8 @@
 package celt
 
-// encoderKernel names a kernel of the encoder for observeEncoderKernelDispatch. All are
-// ARMv6 kernels; kernelPvqSearch, kernelTfHaar1L1 and kernelCeltFir5 are also NEON and AVX2
-// kernels.
+// encoderKernel names a kernel of the encoder for observeEncoderKernelDispatch. The ones up
+// to kernelMDCTFold are ARMv6 kernels, of which kernelPvqSearch, kernelTfHaar1L1 and
+// kernelCeltFir5 are also NEON and AVX2 kernels. The ones after it are NEON and AVX2 only.
 type encoderKernel int
 
 const (
@@ -18,5 +18,6 @@ const (
 	kernelTfCopyL1
 	kernelTfHaar1L1
 	kernelMDCTFold
+	kernelDecimate2
 	numEncoderKernels
 )

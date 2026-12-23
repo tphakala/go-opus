@@ -451,8 +451,8 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5}, encoderKernel(k))
-			if cpu.ARM.ARMv6 || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
+			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelDecimate2}, encoderKernel(k))
+			if (cpu.ARM.ARMv6 && encoderKernel(k) <= kernelMDCTFold) || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
 			if got := encoderKernelDispatches[k].Load() - before[k]; got != want {
@@ -465,7 +465,8 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 // TestEncoderKernel64DispatchObserved checks the shapes where the gates of the AVX2 and NEON
 // kernels differ from the ARMv6 ones: tfHaar1L1 takes whole groups of eight, at strides up
 // to 8, the PVQ search bands of eight values or more, less those with K above N/2 and a
-// scaled sum of at most K, and the whitening filter any length from 32 up.
+// scaled sum of at most K, and the whitening filter any length from 32 up. The kernels that
+// ARMv6 does not have are here too.
 func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	if cpu.ARM.ARMv6 {
 		t.Skip("the ARMv6 kernels have gates of their own")
@@ -476,6 +477,10 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		return func() { opPvqSearch(edgeFill([]int32{x}, n), make([]int32, n), k, n, sc) }
 	}
 	fir := func(n int) func() { return func() { celtFir5(make([]int16, n), make([]int16, 5), n) } }
+	decimate := func(n, C int) func() { // the first output is formed apart
+		x := [][]int32{make([]int32, 2*n), make([]int32, 2*n)}
+		return func() { PitchDownsample(x[:C], n, C, 2) }
+	}
 	for _, c := range []struct {
 		name   string
 		kernel encoderKernel
@@ -493,6 +498,9 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"PVQ search, N 8, K 8, silence", kernelPvqSearch, search(8, 8, 0), 0},
 		{"whitening filter of 30", kernelCeltFir5, fir(30), 0},
 		{"whitening filter of 33", kernelCeltFir5, fir(33), 1},
+		{"decimation to 15", kernelDecimate2, decimate(16, 1), 0},
+		{"decimation to 16", kernelDecimate2, decimate(17, 1), 1},
+		{"decimation of two channels to 16", kernelDecimate2, decimate(17, 2), 2},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {

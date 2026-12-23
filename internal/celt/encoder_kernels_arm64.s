@@ -463,3 +463,65 @@ fir5loop:
     FIR5(V6, V7, V2)
     VST1 [V2.H8], (R3)
     RET
+
+// The first loop of pitch_downsample (decimate2 in pitch.go).
+//
+// DECIM2(d) puts eight outputs of decimate2 in d, from the sixteen values at R1, the first of
+// which is odd, and V0, whose last lane holds the shifted even value before them. V7 holds
+// dst or zero. Leaves the last shifted even value in V4. V30 and V31 hold the shifts, negated.
+#define DECIM2(d) \
+    VLD2.P 32(R1), [V1.S4, V2.S4] \
+    VLD2.P 32(R1), [V3.S4, V4.S4] \
+    VSSHL V30.S4, V1.S4, V1.S4 \
+    VSSHL V31.S4, V2.S4, V2.S4 \
+    VSSHL V30.S4, V3.S4, V3.S4 \
+    VSSHL V31.S4, V4.S4, V4.S4 \
+    VEXT  $12, V2.B16, V0.B16, V5.B16 \
+    VEXT  $12, V4.B16, V2.B16, V6.B16 \
+    VADD  V2.S4, V1.S4, V1.S4 \
+    VADD  V4.S4, V3.S4, V3.S4 \
+    VADD  V5.S4, V1.S4, V1.S4 \
+    VADD  V6.S4, V3.S4, V3.S4 \
+    VUZP1 V3.H8, V1.H8, V1.H8 \
+    VADD  V7.H8, V1.H8, d.H8
+
+// func decimate2NEON(dst []int16, src []int32, shift, keep int)
+//
+// The last block ends at dst[n-1] and may overlap the one before it; what it adds to is
+// loaded before the first store.
+TEXT ·decimate2NEON(SB), NOSPLIT, $0-64
+    MOVD dst_base+0(FP), R0
+    MOVD dst_len+8(FP), R2
+    MOVD src_base+24(FP), R1
+    MOVD shift+48(FP), R3
+    MOVD keep+56(FP), R4
+    MVN  R3, R5                   // -(shift+1)
+    VDUP R5, V30.S4
+    SUB  $1, R5
+    VDUP R5, V31.S4
+    VDUP R4, V29.D2
+    SUB  $8, R2
+    ADD  R2<<1, R0, R3            // the last block of dst
+    ADD  R2<<3, R1, R4            // and of src
+    VLD1 (R3), [V28.H8]
+    VAND V29.B16, V28.B16, V28.B16
+    CMP  R3, R0
+    BHS  decimlast
+    VLD1R.P 4(R1), [V0.S4]
+    VSSHL V31.S4, V0.S4, V0.S4
+decimloop:
+    VLD1 (R0), [V7.H8]
+    VAND V29.B16, V7.B16, V7.B16
+    DECIM2(V1)
+    VMOV V4.B16, V0.B16
+    VST1.P [V1.H8], 16(R0)
+    CMP  R3, R0
+    BLO  decimloop
+decimlast:
+    MOVD R4, R1
+    VLD1R.P 4(R1), [V0.S4]
+    VSSHL V31.S4, V0.S4, V0.S4
+    VMOV V28.B16, V7.B16
+    DECIM2(V1)
+    VST1 [V1.H8], (R3)
+    RET

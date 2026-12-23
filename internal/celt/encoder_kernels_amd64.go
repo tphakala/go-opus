@@ -51,3 +51,15 @@ func celtFir5Kernel(x []int16, num *[5]int16) { celtFir5AVX2(x, num) }
 //
 //go:noescape
 func celtFir5AVX2(x []int16, num *[5]int16)
+
+// decimate2Kernel is decimate2AVX2.
+func decimate2Kernel(dst []int16, src []int32, shift, keep int) {
+	decimate2AVX2(dst, src, shift, keep)
+}
+
+// decimate2AVX2 is decimate2 when keep is 0. When keep is -1 it adds the result to dst, in 16
+// bits. len(dst) is 16 or more, src holds 2*len(dst)+1 values and does not overlap dst, and
+// shift is 0 to 29.
+//
+//go:noescape
+func decimate2AVX2(dst []int16, src []int32, shift, keep int)

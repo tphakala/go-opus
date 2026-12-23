@@ -548,3 +548,76 @@ fir5first:                        // the values before x are zero
     VMOVDQU Y7, (R8)
     VZEROUPPER
     RET
+
+// The first loop of pitch_downsample (decimate2 in pitch.go).
+
+// Puts the pairs of words of DECIM16 in order: dwords 0 4 1 5 2 6 3 7.
+DATA decimPerm<>+0x00(SB)/8, $0x0000000400000000
+DATA decimPerm<>+0x08(SB)/8, $0x0000000500000001
+DATA decimPerm<>+0x10(SB)/8, $0x0000000600000002
+DATA decimPerm<>+0x18(SB)/8, $0x0000000700000003
+GLOBL decimPerm<>(SB), RODATA|NOPTR, $32
+
+// DECIM8(o, d, t, u) puts eight outputs of decimate2 in the dwords of d, for the values at
+// o(SI), in the order 0 1 4 5 2 3 6 7. The high half of each dword is cleared, so that
+// VPACKUSDW does not saturate. Clobbers t and u.
+#define DECIM8(o, d, t, u) \
+    VMOVDQU o(SI), d \
+    VMOVDQU (o+4)(SI), t \
+    VSHUFPS $0x88, (o+32)(SI), d, d \
+    VSHUFPS $0x88, (o+36)(SI), t, u \
+    VSHUFPS $0xDD, (o+36)(SI), t, t \
+    VPSRAVD Y9, d, d \
+    VPSRAVD Y8, u, u \
+    VPSRAVD Y9, t, t \
+    VPADDD  u, d, d \
+    VPADDD  t, d, d \
+    VPAND   Y10, d, d
+
+// DECIM16(d) puts sixteen outputs of decimate2 in d, for the values at SI. Clobbers Y1 to Y5.
+#define DECIM16(d) \
+    DECIM8(0, d, Y1, Y2) \
+    DECIM8(64, Y3, Y4, Y5) \
+    VPACKUSDW Y3, d, d \
+    VPERMD d, Y11, d
+
+// func decimate2AVX2(dst []int16, src []int32, shift, keep int)
+//
+// The last block ends at dst[n-1] and may overlap the one before it; what it adds to is
+// loaded before the first store.
+TEXT ·decimate2AVX2(SB), NOSPLIT, $0-64
+    MOVQ dst_base+0(FP), DI
+    MOVQ dst_len+8(FP), CX
+    MOVQ src_base+24(FP), SI
+    MOVQ shift+48(FP), AX
+    INCL AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    INCL AX
+    VMOVD AX, X9
+    VPBROADCASTD X9, Y9
+    VPCMPEQD Y10, Y10, Y10
+    VPSRLD $16, Y10, Y10
+    VMOVDQU decimPerm<>(SB), Y11
+    VPBROADCASTQ keep+56(FP), Y12
+    LEAQ -32(DI)(CX*2), R8        // the last block of dst
+    LEAQ -128(SI)(CX*8), R9       // and of src
+    VPAND (R8), Y12, Y7
+    CMPQ DI, R8
+    JAE  decimlast
+decimloop:
+    DECIM16(Y0)
+    VPAND (DI), Y12, Y1
+    VPADDW Y1, Y0, Y0
+    VMOVDQU Y0, (DI)
+    ADDQ $32, DI
+    ADDQ $128, SI
+    CMPQ DI, R8
+    JB   decimloop
+decimlast:
+    MOVQ R9, SI
+    DECIM16(Y0)
+    VPADDW Y7, Y0, Y0
+    VMOVDQU Y0, (R8)
+    VZEROUPPER
+    RET

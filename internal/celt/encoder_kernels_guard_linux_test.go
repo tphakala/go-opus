@@ -57,3 +57,17 @@ func TestCeltFir5KernelGuardPages(t *testing.T) {
 		}
 	}
 }
+
+// TestDecimate2KernelGuardPages does the same for the decimation of the pitch analysis.
+func TestDecimate2KernelGuardPages(t *testing.T) {
+	if !hasEncoderKernels64 {
+		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
+	}
+	for _, atEnd := range []bool{false, true} {
+		for n := 16; n <= 48; n++ {
+			for _, keep := range []int{0, -1} {
+				decimate2Kernel(guarded[int16](t, n, atEnd), guarded[int32](t, 2*n+1, atEnd), 4, keep)
+			}
+		}
+	}
+}
