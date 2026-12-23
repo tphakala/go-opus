@@ -43,3 +43,11 @@ func pvqScaleAVX2(x, sx, w *int32, n, shift int) (sum int32)
 //
 //go:noescape
 func pvqPulsesAVX2(w, sx *int32, n, k, rcp int) (yy int32)
+
+// celtFir5Kernel is celtFir5AVX2.
+func celtFir5Kernel(x []int16, num *[5]int16) { celtFir5AVX2(x, num) }
+
+// celtFir5AVX2 is celt_fir5 over x, in place, for any taps. len(x) is 32 or more.
+//
+//go:noescape
+func celtFir5AVX2(x []int16, num *[5]int16)

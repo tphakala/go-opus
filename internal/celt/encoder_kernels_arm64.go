@@ -43,3 +43,11 @@ func pvqScaleNEON(x, sx, w *int32, n, shift int) (sum int32)
 //
 //go:noescape
 func pvqPulsesNEON(w, sx *int32, n, k, rcp int) (yy int32)
+
+// celtFir5Kernel is celtFir5NEON.
+func celtFir5Kernel(x []int16, num *[5]int16) { celtFir5NEON(x, num) }
+
+// celtFir5NEON is celt_fir5 over x, in place, for any taps. len(x) is 32 or more.
+//
+//go:noescape
+func celtFir5NEON(x []int16, num *[5]int16)

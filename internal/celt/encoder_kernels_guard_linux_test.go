@@ -44,3 +44,16 @@ func TestPvqSearchKernelGuardPages(t *testing.T) {
 		}
 	}
 }
+
+// TestCeltFir5KernelGuardPages does the same for the whitening filter.
+func TestCeltFir5KernelGuardPages(t *testing.T) {
+	if !hasEncoderKernels64 {
+		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
+	}
+	for _, atEnd := range []bool{false, true} {
+		num := (*[5]int16)(guarded[int16](t, 5, atEnd))
+		for n := 32; n <= 64; n++ {
+			celtFir5Kernel(guarded[int16](t, n, atEnd), num)
+		}
+	}
+}

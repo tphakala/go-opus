@@ -212,7 +212,7 @@ func TestShortSlicePanics(t *testing.T) {
 	for _, r := range rows {
 		opustest.ProbeShort(t, r.name, r.n, r.n-1, r.sentinel, r.call)
 	}
-	opustest.ProbeShort(t, "celtFir5 x", 16, 15, int16(0x5AD), func(s []int16, n int) {
+	opustest.ProbeShort(t, "celtFir5 x", 40, 39, int16(0x5AD), func(s []int16, n int) {
 		celtFir5(s, make([]int16, 5), n)
 	})
 	// The fold only reads in and window, but it must not read their spare capacity either.

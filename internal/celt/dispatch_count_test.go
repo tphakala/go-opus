@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,7 +32,7 @@ import (
 //     This is the case issue #72 was filed for and it is fully closed here.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
 //     kernels' counters must move once per call when simd reports the ARMv6 kernels, and
-//     the counters of tfHaar1L1 and the PVQ search also when it reports AVX2 or NEON (most
+//     the counters of the 64-bit kernels also when it reports AVX2 or NEON (most
 //     of these kernels also turn down the shapes they do not take), and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
@@ -412,8 +413,8 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		{"rotation, stride 3", func() { expRotation(band(15), 15, 1, 3, 2, spreadNormal) }, nil},
 		{"rotation, stride above the length", func() { expRotation(band(8), 8, 1, 16, 1, spreadNormal) }, nil},
 		{"pulse index", func() { icwrs(4, []int32{1, 0, -1, 0}) }, counts{kernelIcwrs: 1}},
-		{"whitening filter", func() { celtFir5(make([]int16, N), make([]int16, 5), N) }, counts{kernelCeltFir5: 1}},
-		{"whitening filter, odd length", func() { celtFir5(make([]int16, N), make([]int16, 5), N-1) }, nil},
+		{"whitening filter", func() { celtFir5(make([]int16, 32), make([]int16, 5), 32) }, counts{kernelCeltFir5: 1}},
+		{"whitening filter, odd length", func() { celtFir5(make([]int16, 32), make([]int16, 5), 31) }, nil},
 		{"whitening filter, empty", func() { celtFir5(nil, make([]int16, 5), 0) }, nil},
 		{"transient passes, lengths the kernels do not take", func() {
 			transientHighPass(make([]int16, 15), frame, 0)
@@ -450,7 +451,7 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			on64 := encoderKernel(k) == kernelPvqSearch || encoderKernel(k) == kernelTfHaar1L1
+			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5}, encoderKernel(k))
 			if cpu.ARM.ARMv6 || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
@@ -463,17 +464,18 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 
 // TestEncoderKernel64DispatchObserved checks the shapes where the gates of the AVX2 and NEON
 // kernels differ from the ARMv6 ones: tfHaar1L1 takes whole groups of eight, at strides up
-// to 8, and the PVQ search bands of eight values or more, less those with K above N/2 and a
-// scaled sum of at most K.
+// to 8, the PVQ search bands of eight values or more, less those with K above N/2 and a
+// scaled sum of at most K, and the whitening filter any length from 32 up.
 func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	if cpu.ARM.ARMv6 {
-		t.Skip("the ARMv6 kernels take every whole comb and a search of two values or more")
+		t.Skip("the ARMv6 kernels have gates of their own")
 	}
 	sc := &scratch{}
 	haar := func(n, k int) func() { return func() { tfHaar1L1(make([]int32, n), k) } }
 	search := func(n, k int, x int32) func() {
 		return func() { opPvqSearch(edgeFill([]int32{x}, n), make([]int32, n), k, n, sc) }
 	}
+	fir := func(n int) func() { return func() { celtFir5(make([]int16, n), make([]int16, 5), n) } }
 	for _, c := range []struct {
 		name   string
 		kernel encoderKernel
@@ -489,6 +491,8 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"PVQ search, N 8, K 1", kernelPvqSearch, search(8, 1, 1<<20), 1},
 		{"PVQ search, N 8, K 128", kernelPvqSearch, search(8, 128, 1<<20), 1},
 		{"PVQ search, N 8, K 8, silence", kernelPvqSearch, search(8, 8, 0), 0},
+		{"whitening filter of 30", kernelCeltFir5, fir(30), 0},
+		{"whitening filter of 33", kernelCeltFir5, fir(33), 1},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {

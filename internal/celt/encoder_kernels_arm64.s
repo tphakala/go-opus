@@ -405,3 +405,61 @@ sign:
     VSUB V2.S4, V3.S4, V3.S4
     VST1 [V3.S4], (R9)
     RET
+
+// The whitening filter (celtFir5 in pitch.go).
+//
+// FIR5(p, c, d) puts eight outputs of celt_fir5 in d: c holds their inputs and p the eight
+// before those. V16 to V20 hold num[0] to num[4]. The products and their sum wrap in 32
+// bits. SRSHR adds the 2048 without losing a carry, and only bits 12 to 27 of the sum reach
+// the output, so the wrap does not show. Clobbers V21 to V27.
+#define FIR5(p, c, d) \
+    VEXT $14, c.B16, p.B16, V21.B16 \
+    VEXT $12, c.B16, p.B16, V22.B16 \
+    VEXT $10, c.B16, p.B16, V23.B16 \
+    VEXT $8, c.B16, p.B16, V24.B16 \
+    VEXT $6, c.B16, p.B16, V25.B16 \
+    VSSHLL  $12, c.H4, V26.S4 \
+    VSSHLL2 $12, c.H8, V27.S4 \
+    VSMLAL  V16.H4, V21.H4, V26.S4 \
+    VSMLAL2 V16.H8, V21.H8, V27.S4 \
+    VSMLAL  V17.H4, V22.H4, V26.S4 \
+    VSMLAL2 V17.H8, V22.H8, V27.S4 \
+    VSMLAL  V18.H4, V23.H4, V26.S4 \
+    VSMLAL2 V18.H8, V23.H8, V27.S4 \
+    VSMLAL  V19.H4, V24.H4, V26.S4 \
+    VSMLAL2 V19.H8, V24.H8, V27.S4 \
+    VSMLAL  V20.H4, V25.H4, V26.S4 \
+    VSMLAL2 V20.H8, V25.H8, V27.S4 \
+    VSRSHR  $12, V26.S4, V26.S4 \
+    VSRSHR  $12, V27.S4, V27.S4 \
+    VUZP1   V27.H8, V26.H8, d.H8
+
+// func celtFir5NEON(x []int16, num *[5]int16)
+//
+// The filter runs in place, so the inputs that a block needs after they are overwritten stay
+// in registers: V0 holds the eight before the block. The last block ends at x[n-1] and may
+// overlap the one before it; its sixteen inputs are loaded before the first store.
+TEXT ·celtFir5NEON(SB), NOSPLIT, $0-32
+    MOVD x_base+0(FP), R0
+    MOVD x_len+8(FP), R2
+    MOVD num+24(FP), R1
+    VLD1R.P 2(R1), [V16.H8]
+    VLD1R.P 2(R1), [V17.H8]
+    VLD1R.P 2(R1), [V18.H8]
+    VLD1R.P 2(R1), [V19.H8]
+    VLD1R (R1), [V20.H8]
+    ADD  R2<<1, R0, R3
+    SUB  $32, R3
+    VLD1.P 16(R3), [V6.H8]
+    VLD1 (R3), [V7.H8]            // R3 is where the last block goes
+    VEOR V0.B16, V0.B16, V0.B16
+fir5loop:
+    VLD1 (R0), [V1.H8]
+    FIR5(V0, V1, V2)
+    VMOV V1.B16, V0.B16
+    VST1.P [V2.H8], 16(R0)
+    CMP  R3, R0
+    BLO  fir5loop
+    FIR5(V6, V7, V2)
+    VST1 [V2.H8], (R3)
+    RET

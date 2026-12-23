@@ -9,3 +9,5 @@ func tfHaar1L1Kernel(x []int32, stride int, k int32) (l1 int32) { panic("unreach
 
 func pvqScaleKernel(x, sx, w *int32, n, shift int) (sum int32) { panic("unreachable") }
 func pvqPulsesKernel(w, sx *int32, n, k, rcp int) (yy int32)   { panic("unreachable") }
+
+func celtFir5Kernel(x []int16, num *[5]int16) { panic("unreachable") }

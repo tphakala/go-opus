@@ -128,11 +128,18 @@ func findBestPitch(xcorr []int32, y []int16, yOff, len_, maxPitch int, bestPitch
 
 // celtFir5 is celt_fir5 (pitch.c:105): an in-place order-5 FIR whitening filter
 // with a SROUND16/ROUND16 output. mem holds the last five input samples. The history is
-// kept in int32: the products and the wrapping sum are those of MAC16_16.
+// kept in int32: the products and the wrapping sum are those of MAC16_16. The kernels are
+// exact for any samples and taps. The ones for NEON and AVX2 take 32 values or more; the
+// encoder and the concealment pass at least 572. celtFir5Generic is the C loop.
 func celtFir5(x []int16, num []int16, N int) {
 	if hasEncoderKernels && N > 0 && N&1 == 0 {
 		observeEncoderKernelDispatch(kernelCeltFir5)
 		celtFir5ARMv6(x[:N:len(x)], (*[5]int16)(num))
+		return
+	}
+	if hasEncoderKernels64 && N >= 32 {
+		observeEncoderKernelDispatch(kernelCeltFir5)
+		celtFir5Kernel(x[:N:len(x)], (*[5]int16)(num))
 		return
 	}
 	n0, n1, n2, n3, n4 := int32(num[0]), int32(num[1]), int32(num[2]), int32(num[3]), int32(num[4])

@@ -462,3 +462,89 @@ excess:
     SHLL $17, R12
     ADDL R12, (DI)
     JMP  signs
+
+// The whitening filter (celtFir5 in pitch.go).
+//
+// FIR5(p, d) puts sixteen outputs of celt_fir5 in d, for the inputs at p. The filter has six
+// taps, 4096 and num, so three VPMADDWD cover an output: one at the pairs that end with the
+// input itself, for the even outputs, and one a sample further, for the odd ones. Bits 12 to
+// 27 of the rounded sum are the output. Clobbers Y1 to Y5.
+#define FIR5(p, d) \
+    VPMADDWD -10(p), Y8, d \
+    VPMADDWD -6(p), Y9, Y1 \
+    VPMADDWD -2(p), Y10, Y2 \
+    VPMADDWD -8(p), Y8, Y3 \
+    VPMADDWD -4(p), Y9, Y4 \
+    VPMADDWD (p), Y10, Y5 \
+    FIR5SUM(d)
+
+// FIR5SUM(d) adds the three products of the even outputs, in d, Y1 and Y2, and those of the
+// odd ones, in Y3 to Y5, and joins the two in d.
+#define FIR5SUM(d) \
+    VPADDD d, Y1, d \
+    VPADDD Y3, Y4, Y3 \
+    VPADDD Y2, Y11, Y2 \
+    VPADDD Y5, Y11, Y5 \
+    VPADDD d, Y2, d \
+    VPADDD Y3, Y5, Y3 \
+    VPSRLD $12, d, d \
+    VPSLLD $4, Y3, Y3 \
+    VPBLENDW $0xAA, Y3, d, d
+
+// func celtFir5AVX2(x []int16, num *[5]int16)
+//
+// The filter runs in place, from the end to the start, so the inputs before a block are
+// still there when it needs them. The last block ends at x[n-1] and may overlap the one
+// before it: it is computed first and stored last.
+TEXT ·celtFir5AVX2(SB), NOSPLIT, $0-32
+    MOVQ x_base+0(FP), DI
+    MOVQ x_len+8(FP), CX
+    MOVQ num+24(FP), DX
+    MOVL 6(DX), AX                // num[3] and num[4]
+    RORL $16, AX
+    VMOVD AX, X8
+    VPBROADCASTD X8, Y8
+    MOVL 2(DX), AX                // num[1] and num[2]
+    RORL $16, AX
+    VMOVD AX, X9
+    VPBROADCASTD X9, Y9
+    MOVWLZX (DX), AX
+    ORL  $0x10000000, AX          // num[0] and 4096
+    VMOVD AX, X10
+    VPBROADCASTD X10, Y10
+    MOVL $2048, AX
+    VMOVD AX, X11
+    VPBROADCASTD X11, Y11
+    LEAQ -32(DI)(CX*2), R8        // the last block
+    FIR5(R8, Y7)
+    SUBQ $17, CX
+    ANDQ $~15, CX
+    LEAQ (DI)(CX*2), SI
+    CMPQ SI, DI
+    JEQ  fir5first
+fir5loop:
+    FIR5(SI, Y0)
+    VMOVDQU Y0, (SI)
+    SUBQ $32, SI
+    CMPQ SI, DI
+    JNE  fir5loop
+fir5first:                        // the values before x are zero
+    VMOVDQU (DI), Y0
+    VPERM2I128 $0x08, Y0, Y0, Y6
+    VPALIGNR $14, Y6, Y0, Y2
+    VPALIGNR $12, Y6, Y0, Y4
+    VPALIGNR $10, Y6, Y0, Y1
+    VPALIGNR $8, Y6, Y0, Y3
+    VPALIGNR $6, Y6, Y0, Y5
+    VPMADDWD Y1, Y9, Y1
+    VPMADDWD Y2, Y10, Y2
+    VPMADDWD Y3, Y8, Y3
+    VPMADDWD Y4, Y9, Y4
+    VPMADDWD Y5, Y8, Y6
+    VPMADDWD Y0, Y10, Y5
+    VMOVDQA Y6, Y0
+    FIR5SUM(Y0)
+    VMOVDQU Y0, (DI)
+    VMOVDQU Y7, (R8)
+    VZEROUPPER
+    RET
