@@ -1043,12 +1043,15 @@ func FuzzDecoderSeek(f *testing.F) {
 // backward scan could find a page of its own, and the reader reads all of it.
 func checkEndTrim(t *testing.T, data []byte) {
 	t.Helper()
+	if offs, _, _ := pageMetaOf(t, data); len(offs) != bytes.Count(data, capture) {
+		return
+	}
 	d, err := NewDecoder(bytes.NewReader(data))
 	if err != nil {
 		return
 	}
 	length, err := d.Length()
-	if offs, _, _ := pageMetaOf(t, data); err != nil || len(offs) != bytes.Count(data, capture) {
+	if err != nil {
 		return
 	}
 	for err == nil {
@@ -1183,7 +1186,7 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	rows := []struct {
 		name        string
 		pages       []rawPage
-		gap         int   // when not 0, a page is missing before pages[gap]
+		drop        int   // when not 0, pages[drop] is missing from the stream
 		unsupported bool  // Length and both seeks fail with an error wrapping ErrSeekUnsupported
 		length      int64 // otherwise, samples per channel Length reports and every seek from 0 yields
 		decoded     int64 // samples per channel Read yields
@@ -1299,15 +1302,15 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 		{
 			// 200 is below the pre-skip, so as the final position it would be refused.
 			name:    "end page that ends a packet whose middle page is missing",
-			pages:   []rawPage{three, start, {flagContinued | flagEOS, 200, []byte{90}, pkt[510:]}},
-			gap:     2,
+			pages:   []rawPage{three, start, middle, {flagContinued | flagEOS, 200, []byte{90}, pkt[510:]}},
+			drop:    2,
 			length:  3*960 - 312,
 			decoded: 3*960 - 312,
 		},
 		{
 			name:    "end page that ends a packet whose first page is missing",
-			pages:   []rawPage{three, middle, {flagContinued | flagEOS, 9000, []byte{90}, pkt[510:]}},
-			gap:     1,
+			pages:   []rawPage{three, start, middle, {flagContinued | flagEOS, 9000, []byte{90}, pkt[510:]}},
+			drop:    1,
 			length:  3*960 - 312,
 			decoded: 3*960 - 312,
 		},
@@ -1330,17 +1333,16 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			// limitStream with no packets writes the two header pages only.
 			out := bytes.NewBuffer(limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), nil, maxPageSegments, false))
 			for i, pg := range row.pages {
-				seq := uint32(2 + i)
-				if row.gap > 0 && i >= row.gap {
-					seq++
-				}
 				if len(pg.segs) == 0 {
-					out.Write(emptyPage(pg.flags, pg.gran, 0x1234, seq))
-				} else if err := writePage(out, pg.flags, pg.gran, 0x1234, seq, pg.segs, pg.body); err != nil {
+					out.Write(emptyPage(pg.flags, pg.gran, 0x1234, uint32(2+i)))
+				} else if err := writePage(out, pg.flags, pg.gran, 0x1234, uint32(2+i), pg.segs, pg.body); err != nil {
 					t.Fatal(err)
 				}
 			}
 			stream := out.Bytes()
+			if row.drop > 0 {
+				stream, _ = withoutPage(t, stream, func(_ *page, before int) bool { return before == row.drop })
+			}
 			if got := int64(len(streamingDecode(t, stream)) / 2); got != row.decoded {
 				t.Fatalf("Read yields %d samples, want %d", got, row.decoded)
 			}

@@ -246,19 +246,19 @@ func (s *pageScanner) carriesPosition(p pageRef, floor int64) (bool, error) {
 	if !p.hasGranule || !p.tailOnly {
 		return p.hasGranule, nil
 	}
-	for next := p; next.off > floor; {
-		q, ok, err := s.findBackward(floor, next.off)
+	for p.off > floor {
+		q, ok, err := s.findBackward(floor, p.off)
 		switch {
 		case err != nil:
 			return false, err
-		case !ok || q.end != next.off || q.serial != p.serial:
-			return true, nil // damaged data or another stream's page before next
-		case next.sequence != q.sequence+1:
+		case !ok || q.end != p.off || q.serial != p.serial:
+			return true, nil // damaged data or another stream's page before p
+		case p.sequence != q.sequence+1:
 			return false, nil
 		case q.openKnown:
 			return q.open, nil
 		}
-		next = q
+		p = q // q cannot tell either
 	}
 	return false, nil
 }
