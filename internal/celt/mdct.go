@@ -10,9 +10,9 @@ package celt
 // rounding-brittle S_MUL/PSHR32_ovflw macros; they are transliterated exactly
 // (docs/peer-review.md section 7). The forward MDCT (encoder side) is the
 // transpose of the backward one and lives in cltMDCTForward below. The four
-// rotation loops run through in-tree kernels where the CPU has them, and so does the
-// fold of the forward transform on ARMv6 (mdct_kernels_<arch>.go); elsewhere they run as
-// written below.
+// rotation loops run through in-tree kernels where the CPU has them (mdct_kernels_<arch>.go),
+// and so does the fold of the forward transform (mdct_kernels_arm.go on ARMv6,
+// encoder_kernels_<arch>.go on NEON and AVX2); elsewhere they run as written below.
 
 import (
 	"math/bits"

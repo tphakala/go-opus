@@ -21,8 +21,9 @@ import (
 // (fft_oracle_test.go) into whole transforms. Production runs each rotation through its
 // in-tree kernel where the CPU has one (mdct_kernels_<arch>.go) and through those loops
 // otherwise; the tests here assert production == reference over every shape the codec
-// uses, so reference == C (refc gate) carries over to production without cgo. On ARMv6 the
-// fold of the forward transform is a kernel too (mdctFoldARMv6), which the same tests cover.
+// uses, so reference == C (refc gate) carries over to production without cgo. The fold
+// of the forward transform is a kernel too, on ARMv6 (mdctFoldARMv6), NEON and AVX2
+// (mdctFoldKernel), which the same tests cover.
 //
 // Each rotation reference takes the shift's sub-table of the mode's trig table, trig[k]
 // for k < 2*N4 (cosine half, then sine half), as mdct.go indexes it from trigOff.

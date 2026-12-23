@@ -31,9 +31,9 @@ import (
 //     NOT move), so the counter is proven to track the branch, not merely the call.
 //     This is the case issue #72 was filed for and it is fully closed here.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
-//     kernels' counters must move once per call when simd reports the ARMv6 kernels, and
-//     the counters of the 64-bit kernels also when it reports AVX2 or NEON (most
-//     of these kernels also turn down the shapes they do not take), and the spreading
+//     kernels' counters must move once per call when simd reports a CPU that the
+//     kernel is for, ARMv6, AVX2 or NEON (most of these kernels also turn down the
+//     shapes they do not take), and the spreading
 //     histogram counter once per call when simd reports SSE2 on amd64 or NEON on
 //     arm64, and each FFT stage counter once per stage of its kind when simd reports
 //     AVX2 on amd64, NEON on arm64 or the ARMv6 kernels on 32-bit ARM; none moves on
