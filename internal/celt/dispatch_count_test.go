@@ -518,6 +518,7 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"pre-emphasis of 9", kernelPreemphasis, preemph(9, 1, 1), 1},
 		{"pre-emphasis of 9, two channels", kernelPreemphasis, preemph(9, 2, 1), 1},
 		{"pre-emphasis at 24 kHz", kernelPreemphasis, preemph(32, 1, 2), 0},
+		{"MDCT fold, overlap 8", kernelMDCTFold, fold(8), 0},
 		{"MDCT fold, overlap 20", kernelMDCTFold, fold(20), 0},
 		{"MDCT fold, overlap 16", kernelMDCTFold, fold(16), 1},
 	} {

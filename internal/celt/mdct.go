@@ -214,6 +214,7 @@ func cltMDCTForward(l *mdctLookup, in, out []int32, window []int16, overlap, shi
 		// Bounded by len, as the kernel checks nothing.
 		mdctFoldARMv6(f, in[:N2+overlap:len(in)], window[:overlap:len(window)], N2)
 	} else if hasEncoderKernels64 && overlap >= 16 && overlap <= N2 && (overlap|N2)&7 == 0 {
+		// No window value may be negative: at -32768 the NEON kernel saturates.
 		observeEncoderKernelDispatch(kernelMDCTFold)
 		mdctFoldKernel(f, in[:N2+overlap:len(in)], window[:overlap:len(window)], N2)
 	} else {

@@ -343,6 +343,37 @@ func TestMDCTMatchesFrozenRef(t *testing.T) {
 	}
 }
 
+// TestMDCTFoldOverlaps runs the forward MDCT at overlaps other than the one of the mode,
+// which the kernels of the fold take too: with and without a middle part, and with ends of
+// whole and of split groups. The window is random and, as the kernels require, not negative.
+func TestMDCTFoldOverlaps(t *testing.T) {
+	m := mode48000_960
+	if slices.Min(m.window) < 0 {
+		t.Error("the window of the mode has a negative value")
+	}
+	r := rand.New(rand.NewPCG(0x3d7d, 0x9e3779b97f4a7c15))
+	var sc scratch
+	for shift := range 4 {
+		N2 := m.mdct.n >> shift >> 1
+		for m.overlap = 0; m.overlap <= N2; m.overlap += 4 {
+			m.window = make([]int16, m.overlap)
+			for i := range m.window {
+				m.window[i] = int16(r.IntN(math.MaxInt16 + 1))
+			}
+			in := make([]int32, N2+m.overlap)
+			for i := range in {
+				in[i] = int32(r.Uint32())
+			}
+			got, want := make([]int32, N2), make([]int32, N2)
+			cltMDCTForward(&m.mdct, in, got, m.window, m.overlap, shift, 1, &sc)
+			forwardMDCTRef(&m, in, want, shift, 1)
+			if i := firstDiff(got, want); i >= 0 {
+				t.Fatalf("shift %d overlap %d: out[%d] got=%d want=%d", shift, m.overlap, i, got[i], want[i])
+			}
+		}
+	}
+}
+
 // firstDiff returns the first index where a and b differ, or -1.
 func firstDiff(a, b []int32) int {
 	for i := range a {

@@ -86,15 +86,15 @@ func TestPreemphasisKernelsGuardPages(t *testing.T) {
 	}
 }
 
-// TestMDCTFoldKernelGuardPages does the same for the fold of the forward MDCT.
+// TestMDCTFoldKernelGuardPages does the same for the fold of the forward MDCT, at overlaps of
+// one group, of a split group and without a middle part, and at the one of the mode.
 func TestMDCTFoldKernelGuardPages(t *testing.T) {
 	needEncoderKernels64(t)
-	m := &mode48000_960
 	for _, atEnd := range []bool{false, true} {
-		window := guarded[int16](t, m.overlap, atEnd)
-		copy(window, m.window)
 		for _, n2 := range []int{120, 240, 480, 960} {
-			mdctFoldKernel(guarded[int32](t, n2, atEnd), guarded[int32](t, n2+m.overlap, atEnd), window, n2)
+			for _, overlap := range []int{16, 24, 120, n2} {
+				mdctFoldKernel(guarded[int32](t, n2, atEnd), guarded[int32](t, n2+overlap, atEnd), guarded[int16](t, overlap, atEnd), n2)
+			}
 		}
 	}
 }
