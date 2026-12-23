@@ -557,6 +557,8 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz norm inner product SIMD differential
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProdNormShift$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the norm scale-down and folding scale SIMD differential
+        run: go test -run='^$' -fuzz='^FuzzNormScales$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz the haar step and L1 sum of the tf analysis against the reference
         run: go test -run='^$' -fuzz='^FuzzTfL1Kernels$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz DTX frame energy SIMD differential

@@ -53,44 +53,61 @@ func FuzzCeltInnerProdNormShift(f *testing.F) {
 	})
 }
 
-// TestNormScaledownMatchesScalar compares normScaledown with its C loop. The buffer is
-// longer than any length, so a kernel that runs past it differs.
-func TestNormScaledownMatchesScalar(t *testing.T) {
+// normSlack is the number of values behind the band in the buffers of the two checks below,
+// so that a kernel that runs past the band differs.
+const normSlack = 8
+
+// checkNormScaledown compares normScaledown with its C loop on the first n values of x,
+// which has normSlack more.
+func checkNormScaledown(t *testing.T, x []int32, n, shift int) {
+	t.Helper()
+	got, want := slices.Clone(x), slices.Clone(x)
+	normScaledown(got, n, shift)
+	normScaledownGeneric(want, n, shift)
+	if !slices.Equal(got, want) {
+		t.Fatalf("normScaledown of %d, shift %d:\ngot  %v\nwant %v", n, shift, got, want)
+	}
+}
+
+// checkFoldScale compares i32.ScaleQ15, which quantBand calls for the folding scale, with
+// the C loop on the first n values of x, which has normSlack more.
+func checkFoldScale(t *testing.T, x []int32, n int, k int16) {
+	t.Helper()
+	got, want := sentinelBuf(len(x)), sentinelBuf(len(x))
+	i32.ScaleQ15(got[:n], x[:n], k)
+	foldScaleGeneric(want, x, n, k)
+	if !slices.Equal(got, want) {
+		t.Fatalf("ScaleQ15 of %d by %d:\ngot  %v\nwant %v", n, k, got, want)
+	}
+}
+
+// TestNormScalesMatchScalar runs both checks at every length up to 200. The call in
+// quantBand itself is covered by TestGoldenPackets (opus) for its values and by
+// TestShortSlicePanics for its bound.
+func TestNormScalesMatchScalar(t *testing.T) {
 	r := rand.New(rand.NewSource(0x3b))
-	const maxLen, slack = 200, 8
-	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511}, maxLen+slack)
+	const maxLen = 200
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511}, maxLen+normSlack)
 	for n := range maxLen + 1 {
-		for _, x := range [][]int32{fillRandI32(r, maxLen+slack), edges} {
+		for _, x := range [][]int32{fillRandI32(r, maxLen+normSlack), edges} {
 			for _, shift := range []int{-1, 1, normShift - 14, 12} {
-				got, want := slices.Clone(x), slices.Clone(x)
-				normScaledown(got, n, shift)
-				normScaledownGeneric(want, n, shift)
-				if !slices.Equal(got, want) {
-					t.Fatalf("normScaledown of %d, shift %d:\ngot  %v\nwant %v", n, shift, got, want)
-				}
+				checkNormScaledown(t, x, n, shift)
+			}
+			for _, k := range []int16{math.MinInt16, -1, 23170, math.MaxInt16} {
+				checkFoldScale(t, x, n, k)
 			}
 		}
 	}
 }
 
-// TestFoldScaleQ15MatchesScalar compares i32.ScaleQ15, which quantBand calls for the folding
-// scale, with the C loop. The output is longer than any length, so a kernel that runs past
-// it differs. TestGoldenPackets (opus) covers the values of the call itself and
-// TestShortSlicePanics its bound.
-func TestFoldScaleQ15MatchesScalar(t *testing.T) {
-	r := rand.New(rand.NewSource(0x3c))
-	const maxLen, slack = 200, 8
-	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511}, maxLen+slack)
-	for n := range maxLen + 1 {
-		for _, x := range [][]int32{fillRandI32(r, maxLen+slack), edges} {
-			for _, k := range []int16{math.MinInt16, -1, 23170, math.MaxInt16} {
-				got, want := sentinelBuf(maxLen+slack), sentinelBuf(maxLen+slack)
-				i32.ScaleQ15(got[:n], x[:n], k)
-				foldScaleGeneric(want, x, n, k)
-				if !slices.Equal(got, want) {
-					t.Fatalf("ScaleQ15 of %d by %d:\ngot  %v\nwant %v", n, k, got, want)
-				}
-			}
-		}
-	}
+func FuzzNormScales(f *testing.F) {
+	f.Add(fuzzBand(16), uint8(0), uint8(normShift-14), int16(16384))
+	f.Add(fuzzBand(176), uint8(5), uint8(1), int16(-23170))
+	f.Fuzz(func(t *testing.T, data []byte, shiftX, shift uint8, k int16) {
+		band := fuzzI32(data, 200, shiftX)
+		x := sentinelBuf(len(band) + normSlack)
+		copy(x, band)
+		checkNormScaledown(t, x, len(band), int(shift%32))
+		checkFoldScale(t, x, len(band), k)
+	})
 }
