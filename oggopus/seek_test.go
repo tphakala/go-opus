@@ -1691,8 +1691,8 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 }
 
 // TestSeekThroughDamagedMiddle pins that a corrupt page or a foreign page inside
-// the stream makes a landing walk fail with a latched error, as sequential decoding
-// does at the same page.
+// the stream makes a seek past it fail with a latched error, as sequential decoding
+// does at the same page, while Length still reports the whole stream.
 func TestSeekThroughDamagedMiddle(t *testing.T) {
 	base := repage(t, seekFixture(t, 1, 20, 3*48000, 64000), &repageOpts{maxSegs: 3})
 	offs, _, _ := pageMetaOf(t, base)
