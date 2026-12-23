@@ -9,16 +9,16 @@
 //
 // # Limits
 //
-// The decoder bounds the memory a packet that spans Ogg pages can take. An audio
-// packet over the limit described for ErrPacketTooLarge fails with that error.
-// OpusHead and OpusTags are cut instead: each keeps its first 61,440 bytes and
-// the rest is read and dropped, so a stream with large tags still decodes (a cut
-// OpusTags keeps whichever of its vendor string and comments lie wholly within
-// its first 61,440 bytes; see Decoder.Vendor and Decoder.Tags). A header packet
-// that spans more than 32 MiB, pages without segments included, fails NewDecoder
-// and Reset with ErrPacketTooLarge, so a header that never ends is not read
-// forever. The ceiling on one-shot decoded output,
-// ErrDecodeLimit, is separate.
+// The decoder bounds the memory a packet that spans Ogg pages can take, and how much
+// it reads without completing an audio packet. Going over either limit, described for
+// ErrPacketTooLarge, fails with that error. OpusHead and OpusTags are cut instead:
+// each keeps its first 61,440 bytes and the rest is read and dropped, so a stream
+// with large tags still decodes (a cut OpusTags keeps whichever of its vendor string
+// and comments lie wholly within its first 61,440 bytes; see Decoder.Vendor and
+// Decoder.Tags). A header packet that spans more than 32 MiB, pages without segments
+// included, fails NewDecoder and Reset with ErrPacketTooLarge, so a header that never
+// ends is not read forever. The ceiling on one-shot decoded output, ErrDecodeLimit,
+// is separate.
 //
 // Once the first Read has decoded a packet, reading a stream of any mode (CELT,
 // SILK or hybrid) that decodes without error allocates nothing, with the

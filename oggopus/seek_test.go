@@ -919,7 +919,8 @@ func TestSeekLandingMatchesLinearScan(t *testing.T) {
 // panic or hang, and when SeekToSample succeeds on a stream whose Length comes from
 // an end trim the drain must not exceed what Length says remains. When
 // SeekToSampleExact succeeds on a target below Length, the bytes Read yields after
-// it must equal sequential decoding from the position it returned. Each input
+// it must equal sequential decoding from the position it returned. Length and the
+// container reader must also agree on the end trim (checkEndTrim). Each input
 // runs a second time with its page checksums recomputed (resignPages), so a
 // mutation inside a page reaches the granule arithmetic instead of failing the
 // page check.
@@ -1016,15 +1017,52 @@ func FuzzDecoderSeek(f *testing.F) {
 	offs, _, _ := pageMetaOf(f, noEnd)
 	noEnd[offs[1]+5] |= byte(flagEOS)
 	f.Add(resignPages(noEnd), int64(1000))
+	// An end-of-stream page that only ends a packet begun on the page before it, and
+	// the same stream without that earlier page.
+	split := limitStream(f, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), slices.Repeat([][]byte{long}, 3), 1, true)
+	f.Add(split, int64(1000))
+	lost, _ := withoutPage(f, split, func(_ *page, before int) bool { return before == 4 })
+	f.Add(lost, int64(1000))
 	f.Add(goldenHeadPage(), int64(3))
 	f.Add([]byte("OggS garbage"), int64(-1))
 
-	f.Fuzz(func(_ *testing.T, data []byte, target int64) {
+	f.Fuzz(func(t *testing.T, data []byte, target int64) {
 		fuzzSeek(data, target)
+		checkEndTrim(t, data)
 		if signed := resignPages(data); !bytes.Equal(signed, data) {
 			fuzzSeek(signed, target)
+			checkEndTrim(t, signed)
 		}
 	})
+}
+
+// checkEndTrim fails when Length and the container reader disagree on whether the
+// stream ends with an end trim, or on the count it leaves. The two find that out
+// from opposite ends of the stream. A stream is compared when it is whole pages from
+// end to end, none of them holding the capture pattern in its packets, where the
+// backward scan could find a page of its own, and the reader reads all of it.
+func checkEndTrim(t *testing.T, data []byte) {
+	t.Helper()
+	if offs, _, _ := pageMetaOf(t, data); len(offs) != bytes.Count(data, capture) {
+		return
+	}
+	d, err := NewDecoder(bytes.NewReader(data))
+	if err != nil {
+		return
+	}
+	length, err := d.Length()
+	if err != nil {
+		return
+	}
+	for err == nil {
+		_, err = d.cr.nextPacket()
+	}
+	if !errors.Is(err, io.EOF) || d.cr.consumed != int64(len(data)) {
+		return
+	}
+	if total, trims := d.cr.totalSamples(); trims != d.idx.trimmed || trims && total != length {
+		t.Fatalf("Length = %d (from an end trim: %v), the reader trims to %d (%v)", length, d.idx.trimmed, total, trims)
+	}
 }
 
 // fuzzSeek is the body of FuzzDecoderSeek for one stream.
@@ -1119,15 +1157,16 @@ func checkExactSeek(d *Decoder, data []byte, target, got int64) {
 
 // TestLengthFinalGranuleOnPageWithoutPacket pins what trims and measures a stream
 // in which a page on which no packet completes carries a granule position, or the
-// end-of-stream page has none. Read, Length and the seeks all ignore a position of
-// zero or more on a page that completes nothing, one without segments or with only
-// an empty packet included. Read trims only the packets of the end-of-stream page,
-// so the length is counted when that page completes a packet but has no position
-// (-1), whatever positions earlier pages carry, and when it completes nothing. In a
-// stream that ends with an end-of-stream page, a position below -1 after the last
-// page that carries a position is still taken as the final one, which no length can
-// describe, so Length and the seeks refuse the stream while Read decodes it
-// untrimmed.
+// end-of-stream page has none. Read and Length ignore a position of zero or more on
+// a page that completes nothing, one without segments, with only an empty packet or
+// with only the end of a packet the reader does not have included, and so does a
+// seek to 0, which needs no page to land on. Read trims only the packets of the
+// end-of-stream page, so the length is counted when that page completes a packet but
+// has no position (-1), whatever positions earlier pages carry, and when it completes
+// nothing. In a stream that ends with an end-of-stream page, a position below -1
+// after the last page that carries a position is still taken as the final one, which
+// no length can describe, so Length and the seeks refuse the stream while Read
+// decodes it untrimmed.
 func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	pkt := filled(600) // lacing [255 255 90]
 	type rawPage struct {
@@ -1141,9 +1180,13 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 	// one more, and ends the stream with no granule position of its own.
 	rest := rawPage{flagContinued | flagEOS, granuleNone, []byte{255, 90, 255, 255, 90}, slices.Concat(pkt[255:], pkt)}
 	two := rawPage{segs: three.segs[:6], body: three.body[:1200]}
+	// The first two pages of a packet that takes three, with lacing [255], [255] and [90].
+	start := rawPage{0, granuleNone, []byte{255}, pkt[:255]}
+	middle := rawPage{flagContinued, granuleNone, []byte{255}, pkt[255:510]}
 	rows := []struct {
 		name        string
 		pages       []rawPage
+		drop        int   // when not 0, pages[drop] is missing from the stream
 		unsupported bool  // Length and both seeks fail with an error wrapping ErrSeekUnsupported
 		length      int64 // otherwise, samples per channel Length reports and every seek from 0 yields
 		decoded     int64 // samples per channel Read yields
@@ -1244,6 +1287,46 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 			length:  5*960 - 312,
 			decoded: 5*960 - 312,
 		},
+		{
+			name:    "end page with a skipped tail, an empty packet and an unfinished one",
+			pages:   []rawPage{three, {flagContinued | flagEOS, 2000, []byte{50, 0, 255}, filled(305)}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "end page with a skipped tail and a packet",
+			pages:   []rawPage{three, {flagContinued | flagEOS, 3500, []byte{50, 255, 255, 90}, slices.Concat(filled(50), pkt)}},
+			length:  3500 - 312,
+			decoded: 3500 - 312,
+		},
+		{
+			// 200 is below the pre-skip, so as the final position it would be refused.
+			name:    "end page that ends a packet whose middle page is missing",
+			pages:   []rawPage{three, start, middle, {flagContinued | flagEOS, 200, []byte{90}, pkt[510:]}},
+			drop:    2,
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "end page that ends a packet whose first page is missing",
+			pages:   []rawPage{three, start, middle, {flagContinued | flagEOS, 9000, []byte{90}, pkt[510:]}},
+			drop:    1,
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
+		{
+			name:    "end page that ends a packet of three pages, with one without segments between",
+			pages:   []rawPage{three, start, {gran: granuleNone}, middle, {flagContinued | flagEOS, 3500, []byte{90}, pkt[510:]}},
+			length:  3500 - 312,
+			decoded: 3500 - 312,
+		},
+		{
+			// The length is counted, here from the start and not from the first page's 5000.
+			name:    "first audio page that ends only a skipped tail",
+			pages:   []rawPage{{flagContinued, 5000, []byte{50}, filled(50)}, three, {gran: granuleNone, flags: flagEOS}},
+			length:  3*960 - 312,
+			decoded: 3*960 - 312,
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -1257,6 +1340,9 @@ func TestLengthFinalGranuleOnPageWithoutPacket(t *testing.T) {
 				}
 			}
 			stream := out.Bytes()
+			if row.drop > 0 {
+				stream, _ = withoutPage(t, stream, func(_ *page, before int) bool { return before == row.drop })
+			}
 			if got := int64(len(streamingDecode(t, stream)) / 2); got != row.decoded {
 				t.Fatalf("Read yields %d samples, want %d", got, row.decoded)
 			}
@@ -1605,8 +1691,8 @@ func TestLengthWithNothingToMeasure(t *testing.T) {
 }
 
 // TestSeekThroughDamagedMiddle pins that a corrupt page or a foreign page inside
-// the stream makes a landing walk fail with a latched error, as sequential decoding
-// does at the same page.
+// the stream makes a seek past it fail with a latched error, as sequential decoding
+// does at the same page, while Length still reports the whole stream.
 func TestSeekThroughDamagedMiddle(t *testing.T) {
 	base := repage(t, seekFixture(t, 1, 20, 3*48000, 64000), &repageOpts{maxSegs: 3})
 	offs, _, _ := pageMetaOf(t, base)
@@ -1623,12 +1709,29 @@ func TestSeekThroughDamagedMiddle(t *testing.T) {
 	}
 	foreign.Write(base[mid:])
 
-	for name, stream := range map[string][]byte{"corrupt page": corrupt, "foreign page": foreign.Bytes()} {
+	// With one lacing value a page, the end page only ends a packet begun on an
+	// earlier page. Read never gets there past the damage right before it, and Length
+	// still trusts the end page's position.
+	split := repage(t, seekFixture(t, 1, 20, 3*48000, 128000), &repageOpts{maxSegs: 1})
+	offs, _, _ = pageMetaOf(t, split)
+	end := offs[len(offs)-1]
+	if pg, _, err := parsePage(split[end:]); err != nil || !pg.tailOnly() {
+		t.Fatalf("the end page (%v) does not only end a packet", err)
+	}
+	splitCorrupt := bytes.Clone(split)
+	splitCorrupt[end-2] ^= 0xff
+	splitForeign := slices.Concat(split[:end], emptyPage(0, 5, 99, 0), split[end:])
+	want := int64(len(streamingDecode(t, base)) / 2)
+
+	for name, stream := range map[string][]byte{
+		"corrupt page": corrupt, "foreign page": foreign.Bytes(),
+		"corrupt page before the end of a packet": splitCorrupt, "foreign page before the end of a packet": splitForeign,
+	} {
 		t.Run(name, func(t *testing.T) {
 			d := seekDecoder(t, stream)
 			length, err := d.Length()
-			if err != nil {
-				t.Fatalf("Length: %v", err)
+			if err != nil || length != want {
+				t.Fatalf("Length = %d, %v; want %d", length, err, want)
 			}
 			if _, err := d.SeekToSample(length - 100); err == nil {
 				t.Fatal("SeekToSample succeeded across a damaged page")
@@ -1646,9 +1749,22 @@ func TestSeekThroughDamagedMiddle(t *testing.T) {
 // TestLengthIOErrorsAreNotCached fails every source operation of the first Length
 // call in turn. Each failure surfaces, and a later call measures correctly.
 func TestLengthIOErrorsAreNotCached(t *testing.T) {
+	// The end page only ends a skipped tail, at a position that would give another
+	// length, and the page before the tail is further back than one scan window.
+	tail := bytes.NewBuffer(limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), slices.Repeat([][]byte{filled(600)}, 3), maxPageSegments, false))
+	const tailPages = scanWindow/maxPageBodyLen + 1
+	for i := range tailPages {
+		if err := writePage(tail, flagContinued, granuleNone, 0x1234, uint32(3+i), bytes.Repeat([]byte{maxSegmentLen}, maxPageSegments), make([]byte, maxPageBodyLen)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writePage(tail, flagContinued|flagEOS, 9000, 0x1234, 3+tailPages, []byte{50}, filled(50)); err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string][]byte{
-		"plain":   repage(t, seekFixture(t, 1, 20, 2*48000, 64000), &repageOpts{maxSegs: 3}),
-		"chained": append(repage(t, seekFixture(t, 1, 20, 4800, 64000), &repageOpts{maxSegs: 3, serial: 1}), repage(t, seekFixture(t, 1, 20, 6*48000, 510000), &repageOpts{maxSegs: 3, serial: 2})...),
+		"plain":                             repage(t, seekFixture(t, 1, 20, 2*48000, 64000), &repageOpts{maxSegs: 3}),
+		"chained":                           append(repage(t, seekFixture(t, 1, 20, 4800, 64000), &repageOpts{maxSegs: 3, serial: 1}), repage(t, seekFixture(t, 1, 20, 6*48000, 510000), &repageOpts{maxSegs: 3, serial: 2})...),
+		"end page with a long skipped tail": tail.Bytes(),
 	}
 	for name, stream := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1665,6 +1781,9 @@ func TestLengthIOErrorsAreNotCached(t *testing.T) {
 				if err == nil {
 					if l != want {
 						t.Fatalf("Length = %d, want %d", l, want)
+					}
+					if src.ops > failAt {
+						t.Fatalf("Length succeeded although operation %d failed", failAt)
 					}
 					break
 				}
@@ -1930,6 +2049,9 @@ func TestLengthReadsSmallTrailingPagesOnce(t *testing.T) {
 		}},
 		{"with an empty packet", func(b *bytes.Buffer, seq uint32) error {
 			return writePage(b, 0, granuleNone, serials[0], seq, []byte{0}, nil)
+		}},
+		{"that end a skipped tail at a position", func(b *bytes.Buffer, seq uint32) error {
+			return writePage(b, flagContinued, 7000, serials[0], seq, []byte{1}, []byte{0})
 		}},
 	} {
 		t.Run(row.name, func(t *testing.T) {
