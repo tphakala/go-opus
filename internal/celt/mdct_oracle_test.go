@@ -278,6 +278,13 @@ func mdctInputs(n int, r *rand.Rand) []mdctInput {
 			}
 			return math.MinInt32
 		})},
+		// The scan before the inverse skips MinInt32, so the peak here is 999.
+		{"one minint among negatives", fill(func(i int) int32 {
+			if i == n/3 {
+				return math.MinInt32
+			}
+			return -int32(i % 1000)
+		})},
 		{"full", fill(func(int) int32 { return int32(r.Uint32()) })},
 	}
 	for _, bits := range []int{4, 12, 20, 28} {

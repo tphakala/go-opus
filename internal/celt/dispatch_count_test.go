@@ -350,6 +350,8 @@ func TestMDCTRotationDispatchObserved(t *testing.T) {
 			{"forward post", &mdctPostRotateDispatches, strided},
 			{"inverse pre", &imdctPreRotateDispatches, strided},
 			{"inverse post", &imdctPostRotateDispatches, plain},
+			// simd runs the scan on every CPU, but only over contiguous input.
+			{"inverse input scan", &imdctRangeDispatches, uint64(b2i(s.stride == 1))},
 		}
 		before := make([]uint64, len(counters))
 		for i, c := range counters {

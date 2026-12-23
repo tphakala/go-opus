@@ -249,6 +249,10 @@ func TestShortSlicePanics(t *testing.T) {
 	opustest.ProbeShort(t, "transientHighPass in", 240, 239, simdSentinel, func(s []int32, n int) {
 		transientHighPass(make([]int16, n), s, 0)
 	})
+	// Called directly: in cltMDCTBackward the pre-rotation checks in as well.
+	opustest.ProbeShort(t, "imdctRange in", 120, 119, simdSentinel, func(s []int32, n int) {
+		imdctRange(s, n, 1)
+	})
 	// Called directly too: both callers settle the length of the signal first.
 	opustest.ProbeShort(t, "decimate2 src", 65, 64, simdSentinel, func(s []int32, n int) {
 		decimate2(make([]int16, n/2), s, 0)
