@@ -53,7 +53,7 @@ func FuzzCeltInnerProdNormShift(f *testing.F) {
 	})
 }
 
-// normSlack is the number of values behind the band in the buffers of the two checks below,
+// normSlack is the number of values behind the band in the buffers of the checks below,
 // so that a kernel that runs past the band differs.
 const normSlack = 8
 
@@ -78,6 +78,59 @@ func checkFoldScale(t *testing.T, x []int32, n int, k int16) {
 	foldScaleGeneric(want, x, n, k)
 	if !slices.Equal(got, want) {
 		t.Fatalf("ScaleQ15 of %d by %d:\ngot  %v\nwant %v", n, k, got, want)
+	}
+}
+
+// checkSaturate compares i32.Clamp at the bounds of celtSynthesis with the C loop, in place on
+// the first n values of x, which has normSlack more.
+func checkSaturate(t *testing.T, x []int32, n int) {
+	t.Helper()
+	got, want := slices.Clone(x), slices.Clone(x)
+	i32.Clamp(got[:n], got[:n], -sigSat, sigSat)
+	saturateGeneric(want[:n])
+	if !slices.Equal(got, want) {
+		t.Fatalf("Clamp of %d:\ngot  %v\nwant %v", n, got, want)
+	}
+}
+
+// TestSaturateMatchesScalar runs the check at every length up to 200.
+// TestSynthesisSaturates covers the call in celtSynthesis.
+func TestSaturateMatchesScalar(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3f))
+	const maxLen = 200
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, sigSat, sigSat + 1, -sigSat, -sigSat - 1}, maxLen+normSlack)
+	for n := range maxLen + 1 {
+		checkSaturate(t, fillRandI32(r, maxLen+normSlack), n)
+		checkSaturate(t, edges, n)
+	}
+}
+
+// TestSynthesisSaturates runs celtSynthesis on a stereo frame so loud that the inverse MDCT
+// passes +-sigSat, and compares it with the frozen inverse MDCT and saturateGeneric. Only the N
+// samples of the frame are limited: the overlap behind them is not finished yet.
+func TestSynthesisSaturates(t *testing.T) {
+	m := &mode48000_960
+	r := rand.New(rand.NewSource(0x40))
+	const N, CC, end = 960, 2, 21
+	X := fillRandI32(r, CC*N)
+	for i := range X {
+		X[i] >>= 31 - normShift
+	}
+	bandE := edgeFill([]int32{12 << dbShift}, CC*m.nbEBands)
+	outSyn := [][]int32{make([]int32, N+m.overlap), make([]int32, N+m.overlap)}
+	celtSynthesis(m, X, outSyn, bandE, 0, end, CC, CC, 0, 3, 1, 0, &scratch{})
+	freq := make([]int32, N)
+	for c, got := range outSyn {
+		want := make([]int32, N+m.overlap)
+		denormaliseBands(m, X[c*N:], freq, bandE, 0, end, 8, 1, 0)
+		inverseMDCTRef(m, freq, want, 0, 1)
+		if slices.Max(want[:N]) <= sigSat || slices.Min(want[:N]) >= -sigSat || slices.Max(want[N:]) <= sigSat {
+			t.Fatalf("channel %d: the frame does not pass sigSat at both ends and in the overlap", c)
+		}
+		saturateGeneric(want[:N])
+		if i := firstDiff(got, want); i >= 0 {
+			t.Fatalf("channel %d: out[%d] = %d, want %d", c, i, got[i], want[i])
+		}
 	}
 }
 
@@ -109,5 +162,6 @@ func FuzzNormScales(f *testing.F) {
 		copy(x, band)
 		checkNormScaledown(t, x, len(band), int(shift%32))
 		checkFoldScale(t, x, len(band), k)
+		checkSaturate(t, x, len(band))
 	})
 }

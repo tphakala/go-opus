@@ -19,6 +19,8 @@ import (
 	"errors"
 	"hash/fnv"
 
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
@@ -442,12 +444,11 @@ func celtSynthesis(m *celtMode, X []int32, outSyn [][]int32, oldBandE []int32, s
 			}
 		}
 	}
-	// Saturate IMDCT output so the post-filter and de-emphasis can't overflow.
+	// Saturate IMDCT output so the post-filter and de-emphasis can't overflow. i32.Clamp is
+	// SATURATE per sample; saturateGeneric (norm_ref.go) is the C loop.
 	for c := 0; c < CC; c++ {
 		oc := outSyn[c][:N:len(outSyn[c])]
-		for i := range oc {
-			oc[i] = fixedmath.SATURATE(oc[i], sigSat)
-		}
+		i32.Clamp(oc, oc, -sigSat, sigSat)
 	}
 }
 

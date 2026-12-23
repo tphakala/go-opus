@@ -32,6 +32,14 @@ func foldScaleGeneric(dst, x []int32, n int, k int16) {
 	}
 }
 
+// saturateGeneric is the last loop of celt_synthesis (celt_decoder.c:508), the scalar
+// reference for the i32.Clamp call in celtSynthesis (celt_decoder.go).
+func saturateGeneric(x []int32) {
+	for i := range x {
+		x[i] = fixedmath.SATURATE(x[i], sigSat)
+	}
+}
+
 // computeBandEnergiesGeneric is compute_band_energies (bands.c:95), the scalar reference for
 // computeBandEnergies in bands.go, both its simd-backed form and its ARMv6 kernel.
 func computeBandEnergiesGeneric(m *celtMode, X, bandE []int32, end, C, LM int) {
