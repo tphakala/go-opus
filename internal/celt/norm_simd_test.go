@@ -75,7 +75,8 @@ func TestNormScaledownMatchesScalar(t *testing.T) {
 
 // TestFoldScaleQ15MatchesScalar compares i32.ScaleQ15, which quantBand calls for the folding
 // scale, with the C loop. The output is longer than any length, so a kernel that runs past
-// it differs. The call itself is covered by TestGoldenPackets (opus).
+// it differs. TestGoldenPackets (opus) covers the values of the call itself and
+// TestShortSlicePanics its bound.
 func TestFoldScaleQ15MatchesScalar(t *testing.T) {
 	r := rand.New(rand.NewSource(0x3c))
 	const maxLen, slack = 200, 8

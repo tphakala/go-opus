@@ -133,6 +133,12 @@ func TestShortSlicePanics(t *testing.T) {
 		{"normScaledown X", 16, simdSentinel, func(s []int32, n int) {
 			normScaledown(s, n, normShift-14)
 		}},
+		{"quantBand lowbandOut", 16, simdSentinel, func(s []int32, n int) {
+			// Band 8 has 16 values at LM 3. Without bits and without fill the band is
+			// cleared, so the folding scale writes zeros over the sentinel.
+			ctx := bandCtx{resynth: 1, m: m, i: 8, spread: spreadNormal}
+			quantBand(&ctx, make([]int32, n), n, 0, 1, nil, 3, s, q31one, nil, 0)
+		}},
 		{"opPvqSearch X", 16, simdSentinel, func(s []int32, n int) {
 			opPvqSearch(s, make([]int32, n), 3, n, &scratch{})
 		}},
