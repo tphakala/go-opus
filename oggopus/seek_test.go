@@ -1782,6 +1782,9 @@ func TestLengthIOErrorsAreNotCached(t *testing.T) {
 					if l != want {
 						t.Fatalf("Length = %d, want %d", l, want)
 					}
+					if src.ops > failAt {
+						t.Fatalf("Length succeeded although operation %d failed", failAt)
+					}
 					break
 				}
 				failed++
