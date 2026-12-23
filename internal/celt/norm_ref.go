@@ -13,6 +13,17 @@ func celtInnerProdNormShiftGeneric(x, y []int32, length int) int32 {
 	return int32(sum >> (2 * (normShift - 14)))
 }
 
+// normScaledownGeneric is norm_scaledown (vq.c:51), the scalar reference for normScaledown
+// in vq.go.
+func normScaledownGeneric(X []int32, n, shift int) {
+	if shift <= 0 {
+		return
+	}
+	for i := 0; i < n; i++ {
+		X[i] = fixedmath.PSHR32(X[i], shift)
+	}
+}
+
 // computeBandEnergiesGeneric is compute_band_energies (bands.c:95), the scalar reference for
 // computeBandEnergies in bands.go, both its simd-backed form and its ARMv6 kernel.
 func computeBandEnergiesGeneric(m *celtMode, X, bandE []int32, end, C, LM int) {

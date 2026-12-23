@@ -3,6 +3,7 @@ package celt
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 )
 
@@ -48,4 +49,24 @@ func FuzzCeltInnerProdNormShift(f *testing.F) {
 		n := min(len(data)/8, 176)
 		checkInnerProdNormShift(t, fuzzI32(data, n, shiftX), fuzzI32(data[4*n:], n, shiftY), n)
 	})
+}
+
+// TestNormScaledownMatchesScalar compares normScaledown with its C loop. The buffer is
+// longer than any length, so a kernel that runs past it differs.
+func TestNormScaledownMatchesScalar(t *testing.T) {
+	r := rand.New(rand.NewSource(0x3b))
+	const maxLen, slack = 200, 8
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511}, maxLen+slack)
+	for n := range maxLen + 1 {
+		for _, x := range [][]int32{fillRandI32(r, maxLen+slack), edges} {
+			for _, shift := range []int{-1, 1, normShift - 14, 12} {
+				got, want := slices.Clone(x), slices.Clone(x)
+				normScaledown(got, n, shift)
+				normScaledownGeneric(want, n, shift)
+				if !slices.Equal(got, want) {
+					t.Fatalf("normScaledown of %d, shift %d:\ngot  %v\nwant %v", n, shift, got, want)
+				}
+			}
+		}
+	}
 }

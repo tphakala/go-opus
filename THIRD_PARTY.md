@@ -31,19 +31,19 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   (compute_band_energies) through i32.SumSqShiftedQ31, the FFT downshift
   (fft_downshift) through i32.ShiftRight and i32.ShiftRightRound, the in-place
   Q31 scale of the haar1 transform through i32.ScaleQ31, the inner product of
-  the normalised bands (celt_inner_prod_norm_shift) through i32.DotProduct, the
-  band-gain requant on both paths (normaliseBands / denormaliseBands) through
-  i32.GainQ31, the post-filter comb (combFilterConst) through
-  i32.FIRSymValidQ15, and the peak scans (celt_maxabs16 and celt_maxabs32)
-  through i16.MaxAbs and i32.MaxAbs, mirroring the go-flac
-  scalar-reference-plus-SIMD structure. The library is pure Go plus its own
-  per-arch assembly (SMLAL/SMLAL2 on arm64, PMADDWD/AVX2 on amd64, SMLAD on
-  32-bit ARM Linux from ARMv6) and has no cgo; it pulls golang.org/x/sys
-  (indirect, also cgo-free) for CPU-feature detection. Each kernel keeps a
-  scalar reference (internal/celt/pitch_ref.go for pitch,
+  the normalised bands (celt_inner_prod_norm_shift) through i32.DotProduct and
+  their scale-down (norm_scaledown) through i32.ShiftRightRound, the band-gain
+  requant on both paths (normaliseBands / denormaliseBands) through i32.GainQ31,
+  the post-filter comb (combFilterConst) through i32.FIRSymValidQ15, and the
+  peak scans (celt_maxabs16 and celt_maxabs32) through i16.MaxAbs and
+  i32.MaxAbs, mirroring the go-flac scalar-reference-plus-SIMD structure. The
+  library is pure Go plus its own per-arch assembly (SMLAL/SMLAL2 on arm64,
+  PMADDWD/AVX2 on amd64, SMLAD on 32-bit ARM Linux from ARMv6) and has no cgo;
+  it pulls golang.org/x/sys (indirect, also cgo-free) for CPU-feature detection.
+  Each kernel keeps a scalar reference (internal/celt/pitch_ref.go for pitch,
   internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32
-  kernels, internal/celt/norm_ref.go for the norm inner product and the band
-  energies, internal/celt/comb_ref.go for the comb filter,
+  kernels, internal/celt/norm_ref.go for the norm inner product and scale-down
+  and the band energies, internal/celt/comb_ref.go for the comb filter,
   internal/celt/maxabs_ref.go for the peak scans, internal/opusenc/dtx_ref.go
   for the frame energy, and the frozen fftDownshiftRef in
   internal/celt/fft_oracle_test.go for the downshift) that the library results
