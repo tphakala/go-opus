@@ -437,6 +437,9 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		{"MDCT fold", func() {
 			cltMDCTForward(&m.mdct, frame, make([]int32, 960), m.window, m.overlap, 0, 1, sc)
 		}, counts{kernelMDCTFold: 1}},
+		{"MDCT fold of a short block", func() {
+			cltMDCTForward(&m.mdct, frame, make([]int32, 960), m.window, m.overlap, 3, 8, sc)
+		}, counts{kernelMDCTFold: 1}},
 		{"MDCT without an overlap", func() {
 			cltMDCTForward(&m.mdct, frame, make([]int32, 960), nil, 0, 0, 1, sc)
 		}, nil},
@@ -451,7 +454,7 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		c.run()
 		for k := range before {
 			want := uint64(0)
-			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelDecimate2, kernelPreemphasis}, encoderKernel(k))
+			on64 := slices.Contains([]encoderKernel{kernelPvqSearch, kernelTfHaar1L1, kernelCeltFir5, kernelMDCTFold, kernelDecimate2, kernelPreemphasis}, encoderKernel(k))
 			if (cpu.ARM.ARMv6 && encoderKernel(k) <= kernelMDCTFold) || (on64 && (cpu.X86.AVX2 || cpu.ARM64.NEON)) {
 				want = c.want[encoderKernel(k)]
 			}
@@ -484,6 +487,12 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 	preemph := func(n, CC, upsample int) func() {
 		return func() { CeltPreemphasis(make([]int16, n*CC), n, CC, upsample, 0) }
 	}
+	fold := func(overlap int) func() {
+		l := &mode48000_960.mdct
+		return func() {
+			cltMDCTForward(l, make([]int32, 960+overlap), make([]int32, 960), make([]int16, overlap), overlap, 0, 1, sc)
+		}
+	}
 	for _, c := range []struct {
 		name   string
 		kernel encoderKernel
@@ -508,6 +517,8 @@ func TestEncoderKernel64DispatchObserved(t *testing.T) {
 		{"pre-emphasis of 9", kernelPreemphasis, preemph(9, 1, 1), 1},
 		{"pre-emphasis of 9, two channels", kernelPreemphasis, preemph(9, 2, 1), 1},
 		{"pre-emphasis at 24 kHz", kernelPreemphasis, preemph(32, 1, 2), 0},
+		{"MDCT fold, overlap 20", kernelMDCTFold, fold(20), 0},
+		{"MDCT fold, overlap 16", kernelMDCTFold, fold(16), 1},
 	} {
 		want := c.want
 		if !cpu.X86.AVX2 && !cpu.ARM64.NEON {

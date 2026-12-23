@@ -14,3 +14,4 @@ func celtFir5Kernel(x []int16, num *[5]int16)                    { panic("unreac
 func decimate2Kernel(dst []int16, src []int32, shift, keep int)  { panic("unreachable") }
 func preemphMonoKernel(out []int32, pcm []int16, coef int)       { panic("unreachable") }
 func preemphStereoKernel(out []int32, pcm []int16, coef, ch int) { panic("unreachable") }
+func mdctFoldKernel(f, in []int32, window []int16, n2 int)       { panic("unreachable") }

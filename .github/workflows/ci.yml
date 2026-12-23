@@ -234,8 +234,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y qemu-user qemu-user-binfmt
       - name: Run tests on an emulated ARM1176
         run: go test -exec 'qemu-arm -cpu arm1176' ./internal/... ./opus/... ./pcm/...
-      # Only this target's kernels write the MDCT fold into pooled scratch, and its PVQ
-      # search lays its state out in its own way, so the poison run on amd64 does not
+      # This target has its own kernel for the MDCT fold, which fills pooled scratch, and its
+      # PVQ search lays its state out in its own way, so the poison run on amd64 does not
       # cover them.
       - name: Run codec tests with the scratch poison harness on an emulated ARM1176
         run: go test -tags poison -count=1 -exec 'qemu-arm -cpu arm1176' ./internal/celt/ ./opus/
@@ -581,7 +581,7 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzPreemphasisKernel$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz FFT stages against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzFFT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
-      - name: Fuzz MDCT rotations against the frozen reference
+      - name: Fuzz the MDCT fold and rotations against the frozen reference
         run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz transient analysis passes against the C-shaped reference
         run: go test -run='^$' -fuzz='^FuzzTransientPasses$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt

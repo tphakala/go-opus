@@ -612,3 +612,137 @@ stereolast:
     VTBL V17.B16, [V6.B16, V7.B16], V1.B16
     PREEMPH(V0, V1, R5)
     RET
+
+// The windowing and folding of cltMDCTForward (mdct.go).
+//
+// LDODDR(a, v) puts words 7, 5, 3 and 1 of the eight at a in v. Clobbers V20.
+#define LDODDR(a, v) \
+    VLD2   (a), [V20.S4, V21.S4] \
+    VREV64 V21.S4, V21.S4 \
+    VEXT   $8, V21.B16, V21.B16, v.B16
+
+// func mdctFoldNEON(f, in []int32, window []int16, n2 int)
+//
+// The two windowed ends go by eights; when h is not a multiple of 8, four are left, and one
+// more group overlaps the last.
+//
+// The samples and the window are read at every other place, up from one end and down from
+// the other: LD2 separates them, and ST2 interleaves the two sequences of outputs. SQDMULH
+// with a window value in the high half is MULT16_32_Q15, truncated.
+//
+// With h = overlap/2, w = window and k even:
+//   f[k]        = in[n2+h+k]*w[h-1-k] + in[n2+h-1-k]*w[h+k]           k < h
+//   f[k+1]      = in[h+k]*w[h+k] - in[h-1-k]*w[h-1-k]
+//   f[h+k]      = in[n2-1-k], f[h+k+1] = in[overlap+k]                k < n2-overlap
+//   f[n2-h+k]   = in[overlap-1-k]*w[overlap-1-k] - in[k]*w[k]         k < h
+//   f[n2-h+k+1] = in[n2+k]*w[overlap-1-k] + in[n2+overlap-1-k]*w[k]
+TEXT ·mdctFoldNEON(SB), NOSPLIT, $0-80
+    MOVD f_base+0(FP), R0
+    MOVD in_base+24(FP), R1
+    MOVD window_base+48(FP), R2
+    MOVD window_len+56(FP), R4      // overlap
+    MOVD n2+72(FP), R3
+    VEOR V31.B16, V31.B16, V31.B16
+    ADD  R4<<1, R1, R5            // in[h]
+    SUB  $32, R5, R6
+    ADD  R3<<2, R5, R7            // in[n2+h]
+    SUB  $32, R7, R8
+    ADD  R4, R2, R9               // w[h]
+    SUB  $16, R9, R10
+    LSR  $1, R4, R11
+foldstart:
+    VLD2.P 16(R9), [V0.H4, V1.H4]
+    VLD2 (R10), [V1.H4, V2.H4]
+    VREV64 V2.H4, V1.H4
+    VZIP1 V0.H8, V31.H8, V0.H8
+    VZIP1 V1.H8, V31.H8, V1.H8
+    VLD2.P 32(R7), [V2.S4, V3.S4]
+    LDODDR(R8, V3)
+    VLD2.P 32(R5), [V4.S4, V5.S4]
+    LDODDR(R6, V5)
+    WORD $0x4EA1B442 // SQDMULH V2.4S, V2.4S, V1.4S
+    WORD $0x4EA0B463 // SQDMULH V3.4S, V3.4S, V0.4S
+    WORD $0x4EA0B484 // SQDMULH V4.4S, V4.4S, V0.4S
+    WORD $0x4EA1B4A5 // SQDMULH V5.4S, V5.4S, V1.4S
+    VADD V3.S4, V2.S4, V16.S4
+    VSUB V5.S4, V4.S4, V17.S4
+    VST2.P [V16.S4, V17.S4], 32(R0)
+    SUB  $32, R8
+    SUB  $32, R6
+    SUB  $16, R10
+    SUBS $8, R11
+    BEQ  foldstartdone
+    CMP  $4, R11
+    BNE  foldstart
+    MOVD $8, R11                  // four left: once more, half a group back
+    SUB  $8, R9
+    ADD  $8, R10
+    SUB  $16, R7
+    ADD  $16, R8
+    SUB  $16, R5
+    ADD  $16, R6
+    SUB  $16, R0
+    B    foldstart
+foldstartdone:
+
+    ADD  R4<<2, R1, R5
+    SUB  $4, R5                   // in[overlap-1]
+    ADD  R3<<2, R1, R6
+    SUB  $32, R6                  // in[n2-8]
+    SUBS R4, R3, R11
+    BEQ  foldend
+foldmid:
+    VLD1.P 32(R5), [V0.S4, V1.S4]
+    VLD1 (R6), [V2.S4, V3.S4]
+    SUB  $32, R6
+    VEXT $8, V3.B16, V3.B16, V3.B16
+    VEXT $8, V2.B16, V2.B16, V2.B16
+    VTRN2 V0.S4, V3.S4, V4.S4
+    VTRN2 V1.S4, V2.S4, V5.S4
+    VST1.P [V4.S4, V5.S4], 32(R0)
+    SUBS $8, R11
+    BNE  foldmid
+
+foldend:
+    ADD  R4<<2, R1, R6            // in[overlap]
+    SUB  $32, R6
+    ADD  R3<<2, R1, R7            // in[n2]
+    ADD  R3<<2, R6, R8            // in[n2+overlap-8]
+    ADD  R4<<1, R2, R10
+    SUB  $16, R10                 // w[overlap-8]
+    LSR  $1, R4, R11
+foldtail:
+    VLD2.P 16(R2), [V0.H4, V1.H4]
+    VLD2 (R10), [V1.H4, V2.H4]
+    VREV64 V2.H4, V1.H4
+    VZIP1 V0.H8, V31.H8, V0.H8
+    VZIP1 V1.H8, V31.H8, V1.H8
+    LDODDR(R6, V2)
+    VLD2.P 32(R1), [V3.S4, V4.S4]
+    VLD2.P 32(R7), [V4.S4, V5.S4]
+    LDODDR(R8, V5)
+    WORD $0x4EA1B442 // SQDMULH V2.4S, V2.4S, V1.4S
+    WORD $0x4EA0B463 // SQDMULH V3.4S, V3.4S, V0.4S
+    WORD $0x4EA1B484 // SQDMULH V4.4S, V4.4S, V1.4S
+    WORD $0x4EA0B4A5 // SQDMULH V5.4S, V5.4S, V0.4S
+    VSUB V3.S4, V2.S4, V16.S4
+    VADD V5.S4, V4.S4, V17.S4
+    VST2.P [V16.S4, V17.S4], 32(R0)
+    SUB  $32, R6
+    SUB  $32, R8
+    SUB  $16, R10
+    SUBS $8, R11
+    BEQ  foldtaildone
+    CMP  $4, R11
+    BNE  foldtail
+    MOVD $8, R11
+    SUB  $8, R2
+    ADD  $8, R10
+    SUB  $16, R1
+    ADD  $16, R6
+    SUB  $16, R7
+    ADD  $16, R8
+    SUB  $16, R0
+    B    foldtail
+foldtaildone:
+    RET

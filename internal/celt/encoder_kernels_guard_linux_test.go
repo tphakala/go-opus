@@ -87,3 +87,18 @@ func TestPreemphasisKernelsGuardPages(t *testing.T) {
 		}
 	}
 }
+
+// TestMDCTFoldKernelGuardPages does the same for the fold of the forward MDCT.
+func TestMDCTFoldKernelGuardPages(t *testing.T) {
+	if !hasEncoderKernels64 {
+		t.Skip("no NEON or AVX2 encoder kernels on this CPU or build; the Go loops are bounds checked")
+	}
+	m := &mode48000_960
+	for _, atEnd := range []bool{false, true} {
+		window := guarded[int16](t, m.overlap, atEnd)
+		copy(window, m.window)
+		for _, n2 := range []int{120, 240, 480, 960} {
+			mdctFoldKernel(guarded[int32](t, n2, atEnd), guarded[int32](t, n2+m.overlap, atEnd), window, n2)
+		}
+	}
+}

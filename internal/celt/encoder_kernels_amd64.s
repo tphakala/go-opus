@@ -701,3 +701,124 @@ stereolast:
     VMOVDQU Y1, (R8)
     VZEROUPPER
     RET
+
+// The windowing and folding of cltMDCTForward (mdct.go).
+
+DATA foldRev<>+0x00(SB)/8, $0x0000000600000007
+DATA foldRev<>+0x08(SB)/8, $0x0000000400000005
+DATA foldRev<>+0x10(SB)/8, $0x0000000200000003
+DATA foldRev<>+0x18(SB)/8, $0x0000000000000001
+GLOBL foldRev<>(SB), RODATA|NOPTR, $32
+
+// func mdctFoldAVX2(f, in []int32, window []int16, n2 int)
+//
+// The samples and the window are read at every other place, up from one end and down from
+// the other. VPMULDQ takes just these, the even dwords, once those that run down are
+// reversed. A product shifted right by 15 has the output in its low half, and one shifted
+// left by 17 has it in its high half, where the odd outputs go.
+//
+// With h = overlap/2, w = window and k even:
+//   f[k]        = in[n2+h+k]*w[h-1-k] + in[n2+h-1-k]*w[h+k]           k < h
+//   f[k+1]      = in[h+k]*w[h+k] - in[h-1-k]*w[h-1-k]
+//   f[h+k]      = in[n2-1-k], f[h+k+1] = in[overlap+k]                k < n2-overlap
+//   f[n2-h+k]   = in[overlap-1-k]*w[overlap-1-k] - in[k]*w[k]         k < h
+//   f[n2-h+k+1] = in[n2+k]*w[overlap-1-k] + in[n2+overlap-1-k]*w[k]
+//
+// The two windowed ends go by eights, and their last group overlaps the one before it when
+// h is not a multiple of 8.
+TEXT ·mdctFoldAVX2(SB), NOSPLIT, $0-80
+    MOVQ f_base+0(FP), DI
+    MOVQ in_base+24(FP), SI
+    MOVQ window_base+48(FP), DX
+    MOVQ window_len+56(FP), BX    // overlap
+    MOVQ n2+72(FP), CX
+    VMOVDQU foldRev<>(SB), Y15
+    SHRQ $1, BX                   // h
+    LEAQ (SI)(BX*4), R8           // in[h]
+    LEAQ (R8)(CX*4), R9           // in[n2+h]
+    LEAQ (DX)(BX*2), R10          // w[h]
+    LEAQ -8(BX), R12              // the last group
+    XORL AX, AX
+foldstart:
+    MOVQ AX, R11
+    NEGQ R11
+    VPMOVSXWD (R10)(AX*2), Y0
+    VPMOVSXWD -16(R10)(R11*2), Y1
+    VPERMD Y1, Y15, Y1
+    VPERMD -32(R9)(R11*4), Y15, Y3
+    VPERMD -32(R8)(R11*4), Y15, Y5
+    VPMULDQ (R9)(AX*4), Y1, Y2
+    VPMULDQ Y3, Y0, Y3
+    VPMULDQ (R8)(AX*4), Y0, Y4
+    VPMULDQ Y5, Y1, Y5
+    VPSRLQ $15, Y2, Y2
+    VPSRLQ $15, Y3, Y3
+    VPSLLQ $17, Y4, Y4
+    VPSLLQ $17, Y5, Y5
+    VPADDD Y3, Y2, Y2
+    VPSUBD Y5, Y4, Y4
+    VPBLENDD $0xAA, Y4, Y2, Y2
+    VMOVDQU Y2, (DI)(AX*4)
+    CMPQ AX, R12
+    JGE  foldstartdone
+    ADDQ $8, AX
+    CMPQ AX, R12
+    CMOVQGT R12, AX
+    JMP  foldstart
+foldstartdone:
+
+    LEAQ (DI)(BX*4), R8           // f[h]
+    LEAQ -4(SI)(BX*8), R9         // in[overlap-1]
+    LEAQ -32(SI)(CX*4), R10       // in[n2-8]
+    MOVQ CX, R11
+    SUBQ BX, R11
+    SUBQ BX, R11
+    JEQ  foldmiddone
+foldmid:
+    VPERMD (R10), Y15, Y0
+    VPBLENDD $0xAA, (R9), Y0, Y0
+    VMOVDQU Y0, (R8)
+    ADDQ $32, R8
+    ADDQ $32, R9
+    SUBQ $32, R10
+    SUBQ $8, R11
+    JNE  foldmid
+foldmiddone:
+
+    LEAQ (SI)(BX*8), R8           // in[overlap]
+    LEAQ (SI)(CX*4), R9           // in[n2]
+    LEAQ (R8)(CX*4), R10          // in[n2+overlap]
+    LEAQ (DX)(BX*4), R13          // w[overlap]
+    MOVQ CX, AX
+    SUBQ BX, AX
+    LEAQ (DI)(AX*4), DI           // f[n2-h]
+    XORL AX, AX
+foldtail:
+    MOVQ AX, R11
+    NEGQ R11
+    VPMOVSXWD (DX)(AX*2), Y0
+    VPMOVSXWD -16(R13)(R11*2), Y1
+    VPERMD Y1, Y15, Y1
+    VPERMD -32(R8)(R11*4), Y15, Y2
+    VPERMD -32(R10)(R11*4), Y15, Y5
+    VPMULDQ Y2, Y1, Y2
+    VPMULDQ (SI)(AX*4), Y0, Y3
+    VPMULDQ (R9)(AX*4), Y1, Y4
+    VPMULDQ Y5, Y0, Y5
+    VPSRLQ $15, Y2, Y2
+    VPSRLQ $15, Y3, Y3
+    VPSLLQ $17, Y4, Y4
+    VPSLLQ $17, Y5, Y5
+    VPSUBD Y3, Y2, Y2
+    VPADDD Y5, Y4, Y4
+    VPBLENDD $0xAA, Y4, Y2, Y2
+    VMOVDQU Y2, (DI)(AX*4)
+    CMPQ AX, R12
+    JGE  foldtaildone
+    ADDQ $8, AX
+    CMPQ AX, R12
+    CMOVQGT R12, AX
+    JMP  foldtail
+foldtaildone:
+    VZEROUPPER
+    RET
