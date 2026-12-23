@@ -125,24 +125,25 @@ jobs:
           files: coverage.out
           fail_ci_if_error: false
 
-  # Forced pure-Go SIMD fallback (#38). The pitch, shifted sum and DTX frame
-  # energy (i16) and haar1/band-gain/comb/FFT downshift/norm/band energy (i32)
-  # kernels are backed by tphakala/simd, which runs
-  # hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts and a pure-Go
-  # fallback on the other 64-bit architectures (riscv64, ppc64le, s390x, loong64,
-  # wasm). The `test` job therefore only ever exercises the assembly; the Go fallback's
-  # bit-exactness on those arches would otherwise rest solely on the simd
-  # library's own suite, not go-opus's differential gate. SIMD_DISABLE=all makes
-  # the simd cpu package clear every detected feature at init, so every dispatch
-  # falls to the exact Go functions the exotic arches run, letting the existing
-  # differential suites (pitch/haar1/band-gain/comb/downshift/norm/band energy in internal/celt and
-  # the frame energy in internal/opusenc) cover the fallback on a
-  # native amd64 runner. The in-tree kernels (spreading histogram, FFT stages, MDCT
-  # rotations, the encoder kernels) read the same simd flags,
-  # so this leg also runs their Go forms. -count=1 is mandatory: the outcome depends on an env var
-  # the go test cache does not track, so a cached SIMD result would defeat the
-  # leg. TestSIMDFallbackForced asserts the features really were cleared, so a
-  # green run that quietly kept running SIMD fails instead of passing hollow.
+  # Forced pure-Go SIMD fallback (#38). The pitch, shifted sum and DTX frame energy
+  # (i16) and haar1/band-gain/comb/FFT downshift/norm/band energy/shifted
+  # magnitude/inverse MDCT scan and saturation (i32) kernels are backed by
+  # tphakala/simd, which runs hand-written NEON/SSE2/AVX2 on the arm64/amd64 CI hosts
+  # and a pure-Go fallback on the other 64-bit architectures (riscv64, ppc64le, s390x,
+  # loong64, wasm). The `test` job therefore only ever exercises the assembly; the Go
+  # fallback's bit-exactness on those arches would otherwise rest solely on the simd
+  # library's own suite, not go-opus's differential gate. SIMD_DISABLE=all makes the
+  # simd cpu package clear every detected feature at init, so every dispatch falls to
+  # the exact Go functions the exotic arches run, letting the existing differential
+  # suites (pitch/haar1/band-gain/comb/downshift/norm/band energy/shifted
+  # magnitude/inverse MDCT in internal/celt and the frame energy in internal/opusenc)
+  # cover the fallback on a native amd64 runner. The in-tree kernels (spreading
+  # histogram, FFT stages, MDCT rotations, the encoder kernels) read the same simd
+  # flags, so this leg also runs their Go forms. -count=1 is mandatory: the outcome
+  # depends on an env var the go test cache does not track, so a cached SIMD result
+  # would defeat the leg. TestSIMDFallbackForced asserts the features really were
+  # cleared, so a green run that quietly kept running SIMD fails instead of passing
+  # hollow.
   forcego:
     name: Test (forced Go SIMD fallback)
     runs-on: ubuntu-latest
@@ -557,7 +558,7 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProd$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz norm inner product SIMD differential
         run: go test -run='^$' -fuzz='^FuzzCeltInnerProdNormShift$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
-      - name: Fuzz the norm scale-down and folding scale SIMD differential
+      - name: Fuzz the norm shift, folding scale, residual and saturation SIMD differential
         run: go test -run='^$' -fuzz='^FuzzNormScales$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz the haar step and L1 sum of the tf analysis against the reference
         run: go test -run='^$' -fuzz='^FuzzTfL1Kernels$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt

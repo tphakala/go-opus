@@ -30,6 +30,8 @@ import (
 //     a shape above the branch (counter MUST move) and one below it (counter must
 //     NOT move), so the counter is proven to track the branch, not merely the call.
 //     This is the case issue #72 was filed for and it is fully closed here.
+//     normaliseResidual (16 values) and imdctRange (stride 1) call simd past such a
+//     branch too, on every CPU.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
 //     kernels' counters must move once per call when simd reports a CPU that the
 //     kernel is for, ARMv6, AVX2 or NEON (most of these kernels also turn down the
