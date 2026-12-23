@@ -1709,21 +1709,29 @@ func TestSeekThroughDamagedMiddle(t *testing.T) {
 	}
 	foreign.Write(base[mid:])
 
-	// Every packet spans two pages, so the end page only ends the packet that the
-	// corrupt page before it starts. Read never gets there, and Length still trusts
-	// the end page's position.
+	// With one lacing value a page, the end page only ends a packet begun on an
+	// earlier page. Read never gets there past the damage right before it, and Length
+	// still trusts the end page's position.
 	split := repage(t, seekFixture(t, 1, 20, 3*48000, 128000), &repageOpts{maxSegs: 1})
 	offs, _, _ = pageMetaOf(t, split)
-	split[offs[len(offs)-1]-2] ^= 0xff
+	end := offs[len(offs)-1]
+	if pg, _, err := parsePage(split[end:]); err != nil || !pg.tailOnly() {
+		t.Fatalf("the end page (%v) does not only end a packet", err)
+	}
+	splitCorrupt := bytes.Clone(split)
+	splitCorrupt[end-2] ^= 0xff
+	splitForeign := slices.Concat(split[:end], emptyPage(0, 5, 99, 0), split[end:])
+	want := int64(len(streamingDecode(t, base)) / 2)
 
 	for name, stream := range map[string][]byte{
-		"corrupt page": corrupt, "foreign page": foreign.Bytes(), "corrupt page before the end of its packet": split,
+		"corrupt page": corrupt, "foreign page": foreign.Bytes(),
+		"corrupt page before the end of a packet": splitCorrupt, "foreign page before the end of a packet": splitForeign,
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := seekDecoder(t, stream)
 			length, err := d.Length()
-			if err != nil {
-				t.Fatalf("Length: %v", err)
+			if err != nil || length != want {
+				t.Fatalf("Length = %d, %v; want %d", length, err, want)
 			}
 			if _, err := d.SeekToSample(length - 100); err == nil {
 				t.Fatal("SeekToSample succeeded across a damaged page")
@@ -1741,9 +1749,22 @@ func TestSeekThroughDamagedMiddle(t *testing.T) {
 // TestLengthIOErrorsAreNotCached fails every source operation of the first Length
 // call in turn. Each failure surfaces, and a later call measures correctly.
 func TestLengthIOErrorsAreNotCached(t *testing.T) {
+	// The end page only ends a skipped tail, at a position that would give another
+	// length, and the page before the tail is further back than one scan window.
+	tail := bytes.NewBuffer(limitStream(t, testHead(1, 312).marshal(), opusTags{vendor: "v"}.marshal(), slices.Repeat([][]byte{filled(600)}, 3), maxPageSegments, false))
+	const tailPages = scanWindow/maxPageBodyLen + 1
+	for i := range tailPages {
+		if err := writePage(tail, flagContinued, granuleNone, 0x1234, uint32(3+i), bytes.Repeat([]byte{maxSegmentLen}, maxPageSegments), make([]byte, maxPageBodyLen)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writePage(tail, flagContinued|flagEOS, 9000, 0x1234, 3+tailPages, []byte{50}, filled(50)); err != nil {
+		t.Fatal(err)
+	}
 	cases := map[string][]byte{
-		"plain":   repage(t, seekFixture(t, 1, 20, 2*48000, 64000), &repageOpts{maxSegs: 3}),
-		"chained": append(repage(t, seekFixture(t, 1, 20, 4800, 64000), &repageOpts{maxSegs: 3, serial: 1}), repage(t, seekFixture(t, 1, 20, 6*48000, 510000), &repageOpts{maxSegs: 3, serial: 2})...),
+		"plain":                             repage(t, seekFixture(t, 1, 20, 2*48000, 64000), &repageOpts{maxSegs: 3}),
+		"chained":                           append(repage(t, seekFixture(t, 1, 20, 4800, 64000), &repageOpts{maxSegs: 3, serial: 1}), repage(t, seekFixture(t, 1, 20, 6*48000, 510000), &repageOpts{maxSegs: 3, serial: 2})...),
+		"end page with a long skipped tail": tail.Bytes(),
 	}
 	for name, stream := range cases {
 		t.Run(name, func(t *testing.T) {
