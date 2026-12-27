@@ -435,9 +435,10 @@ func (c *byteCountingReader) Read(p []byte) (int, error) {
 // TestDecoderHeaderSpanLimit pins the ceiling on how long NewDecoder reads one
 // header packet: a header that never ends fails with ErrPacketTooLarge after a
 // bounded number of source bytes instead of reading forever, and a header packet
-// of exactly maxHeaderSpan bytes still opens. The source is built lazily, so the
+// of exactly the documented 32 MiB still opens. The source is built lazily, so the
 // test does not allocate the ceiling.
 func TestDecoderHeaderSpanLimit(t *testing.T) {
+	const span = 32 << 20 // the documented ceiling
 	// full is a page of 255 segments of 255 bytes: it never completes a packet.
 	full := func(flags headerType, magic string) []byte {
 		body := bytes.Repeat([]byte{'x'}, maxPageBodyLen)
@@ -472,8 +473,8 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 			&repeatReader{page: cont, n: pages - 1}, bytes.NewReader(tail))}
 	}
 	noSegs := emptyPage(0, granuleNone, 0x1234, 1)
-	pages := maxHeaderSpan/maxPageBodyLen + 16
-	atCeiling := maxHeaderSpan / maxPageBodyLen // full pages of a header packet of maxHeaderSpan bytes, less the tail
+	const pages = span/maxPageBodyLen + 16
+	const atCeiling = span / maxPageBodyLen // full pages of a header packet of span bytes, less the tail
 	tests := []struct {
 		name   string
 		src    *byteCountingReader
@@ -485,11 +486,11 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 		// Without flagContinued every page drops the previous fragment; the span
 		// must still add up, or this stream would restart the count forever.
 		{"OpusTags never ends, pages not continued", endless(headPage, full(0, "OpusTags"), full(0, ""), pages, nil), len(headPage), true},
-		{"pages without segments never end", endless(headPage, noSegs, noSegs, maxHeaderSpan/len(noSegs)+16, nil), len(headPage), true},
-		{"OpusTags of maxHeaderSpan bytes", endless(headPage, full(0, "OpusTags"), full(flagContinued, ""),
-			atCeiling, tailPage(maxHeaderSpan%maxPageBodyLen)), len(headPage), false},
-		{"OpusTags of maxHeaderSpan+1 bytes", endless(headPage, full(0, "OpusTags"), full(flagContinued, ""),
-			atCeiling, tailPage(maxHeaderSpan%maxPageBodyLen+1)), len(headPage), true},
+		{"pages without segments never end", endless(headPage, noSegs, noSegs, span/len(noSegs)+16, nil), len(headPage), true},
+		{"OpusTags of 32 MiB", endless(headPage, full(0, "OpusTags"), full(flagContinued, ""),
+			atCeiling, tailPage(span%maxPageBodyLen)), len(headPage), false},
+		{"OpusTags of 32 MiB and a byte", endless(headPage, full(0, "OpusTags"), full(flagContinued, ""),
+			atCeiling, tailPage(span%maxPageBodyLen+1)), len(headPage), true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -505,7 +506,7 @@ func TestDecoderHeaderSpanLimit(t *testing.T) {
 			}
 			// The ceiling, the page overhead of the pages that reach it, one page more
 			// and the read-ahead buffer.
-			bound := tc.prefix + maxHeaderSpan + (maxHeaderSpan/maxPageBodyLen+2)*(pageHeaderFixedLen+maxPageSegments) +
+			bound := tc.prefix + span + (span/maxPageBodyLen+2)*(pageHeaderFixedLen+maxPageSegments) +
 				maxPageBodyLen + sourceBufSize
 			if tc.src.n > bound {
 				t.Fatalf("NewDecoder read %d bytes before failing, want at most %d", tc.src.n, bound)
