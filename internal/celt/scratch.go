@@ -29,8 +29,8 @@
 // window before reading it, which collapses those three behaviours into one. That
 // is not luck: libopus is valgrind-clean, so a plain ALLOC it reads before writing
 // would be reading uninitialised stack, and the codec would not be deterministic.
-// The ENCODE sites where C does NOT rely on that keep an explicit clear at the
-// point of use, and there are three:
+// The sites where C does NOT rely on that keep an explicit clear at the point of
+// use, and there are four, all on the ENCODE path and the last one on both:
 //
 //	offsets           C itself issues OPUS_CLEAR(offsets, nbEBands) (celt_encoder.c:1066),
 //	                  so dynalloc_analysis re-initialises it on every call.
@@ -38,13 +38,16 @@
 //	importance        no OPUS_CLEAR in C, but its read window in tf_analysis exceeds
 //	                  dynalloc_analysis' write window when start>0, so a pooled buffer
 //	                  would read the previous frame there.
+//	pitchXcorr        C writes 0 at every lag that the fine pass of pitch_search skips
+//	                  (pitch.c:376). pitchSearch writes the other lags only, so it clears
+//	                  the buffer first. Concealment runs it on the decode path.
 //
 // Each is commented at its clear.
 //
-// THE DECODE PATH NEEDS NO CLEARS. The comment at celt_decoder.go's quantAllBands
+// THE DECODE PATH NEEDS NO OTHER CLEARS. The comment at celt_decoder.go's quantAllBands
 // call once warned that the encoder audit above did NOT cover decode; this is that
-// audit. Every decode buffer was checked the same way, and all of them write their
-// entire read window before any read, so none needs a clear:
+// audit. Every other decode buffer was checked the same way, and all of them write
+// their entire read window before any read, so none needs a clear:
 //
 //	decIy             cwrsi (decode_pulses) fills all N before normalise_residual /
 //	                  extract_collapse_mask read it.

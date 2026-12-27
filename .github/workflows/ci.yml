@@ -585,3 +585,5 @@ jobs:
         run: go test -run='^$' -fuzz='^FuzzMDCT$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
       - name: Fuzz transient analysis passes against the C-shaped reference
         run: go test -run='^$' -fuzz='^FuzzTransientPasses$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt
+      - name: Fuzz the pitch search against the C-shaped reference
+        run: go test -run='^$' -fuzz='^FuzzPitchSearch$' -fuzztime=15s -fuzzminimizetime=1x ./internal/celt

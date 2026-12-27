@@ -254,10 +254,10 @@ func TestShortSlicePanics(t *testing.T) {
 		decimate2(make([]int16, n/2), s, 0)
 	})
 	opustest.ProbeShort(t, "findBestPitch xcorr", 16, 15, simdSentinel, func(s []int32, n int) {
-		findBestPitch(s, make([]int16, 32+n), 0, 32, n, make([]int, 2), 0, simdSentinel)
+		findBestPitch(s, make([]int16, 32+n), 32, 0, simdSentinel, []lagRange{{0, n}})
 	})
 	opustest.ProbeShort(t, "findBestPitch y", 32+16, 32+15, 1000, func(s []int16, n int) {
-		findBestPitch(make([]int32, 16), s, 0, 32, n-32, make([]int, 2), 0, 1)
+		findBestPitch(make([]int32, 16), s, 32, 0, 1, []lagRange{{0, n - 32}})
 	})
 	opustest.ProbeShort(t, "tfAnalysis X", int(m.eBands[m.nbEBands]), int(m.eBands[m.nbEBands])-1, simdSentinel, func(s []int32, n int) {
 		nb := m.nbEBands

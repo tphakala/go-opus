@@ -25,7 +25,11 @@
 
 package celt
 
-import "github.com/tphakala/go-opus/internal/fixedmath"
+import (
+	"math"
+
+	"github.com/tphakala/go-opus/internal/fixedmath"
+)
 
 // PLC pitch-lag search bounds (celt_decoder.c:62-65). PLC_PITCH_LAG_MAX (720)
 // corresponds to a 66.67 Hz pitch, PLC_PITCH_LAG_MIN (100) to 480 Hz.
@@ -34,7 +38,7 @@ const (
 	plcPitchLagMin = 100
 )
 
-// pitchIabs is abs() for the small int lag arithmetic in pitch_search.
+// pitchIabs is abs() for the small int lag arithmetic in remove_doubling and run_prefilter.
 func pitchIabs(x int) int {
 	if x < 0 {
 		return -x
@@ -76,54 +80,84 @@ func celtPitchXcorr(x, y []int16, xcorr []int32, len_, maxPitch int) int32 {
 	return maxcorr
 }
 
-// findBestPitch is find_best_pitch (pitch.c:45) for FIXED_POINT: pick the two
-// lags maximising xcorr[i]^2 / Syy, where Syy is the sliding energy of y over a
-// window of length len_. bestPitch receives the top-two lags. y is indexed from
-// yOff.
-func findBestPitch(xcorr []int32, y []int16, yOff, len_, maxPitch int, bestPitch []int, yshift int, maxcorr int32) {
-	Syy := int32(1)
-	var bestNum [2]int16
-	var bestDen [2]int32
-	xshift := fixedmath.Celt_ilog2(maxcorr) - 14
+// lagRange is the lags lo to hi-1.
+type lagRange struct{ lo, hi int }
 
-	bestNum[0] = -1
-	bestNum[1] = -1
-	bestDen[0] = 0
-	bestDen[1] = 0
-	bestPitch[0] = 0
-	bestPitch[1] = 1
-	Syy += celtInnerProdShifted(y, yOff, y, yOff, len_, yshift)
+// findBestPitch is find_best_pitch (pitch.c:45) for FIXED_POINT: return the two
+// lags maximising xcorr[i]^2 / Syy, the best one first, where Syy is the sliding energy
+// of y over a window of length len_. lags are the ranges to look at, in rising order and
+// without overlap; outside them xcorr must hold no positive value. xcorr reaches the end of
+// each range and y another len_ samples further. An empty range is ignored.
+//
+// The C carries Syy through every lag, also where xcorr rules the lag out. Each step adds
+// the term that enters the window and takes off the one that leaves it, so while no sum
+// overflows, Syy is 1 plus the energy of the window, the limit to 1 never acts, and a
+// range can start from the energy of its own first window. Where a sum may overflow, the
+// loop runs from lag 0 like the C. findBestPitchRef in pitch_oracle_test.go is the C loop.
+func findBestPitch(xcorr []int32, y []int16, len_, yshift int, maxcorr int32, lags []lagRange) [2]int {
+	bestNum := [2]int16{-1, -1}
+	bestDen := [2]int32{0, 0}
+	bestPitch := [2]int{0, 1}
+	xshift := fixedmath.Celt_ilog2(maxcorr) - 14
 	// yshift is 0 in the coarse search and at most 13 in the fine one; the mask lets the
 	// compiler see that.
 	ys := yshift & 31
-	// Bounded by len, so a short xcorr or y panics instead of being read into its spare
-	// capacity.
-	xcorr = xcorr[:maxPitch:len(xcorr)]
-	yOut, yIn := y[yOff:], y[yOff+len_:]
-	yOut = yOut[:len(xcorr):len(yOut)]
-	yIn = yIn[:len(xcorr):len(yIn)]
-	for i := range xcorr {
-		if xcorr[i] > 0 {
-			xcorr16 := fixedmath.EXTRACT16(fixedmath.VSHR32(xcorr[i], xshift))
-			num := fixedmath.EXTRACT16(fixedmath.MULT16_16_Q15(xcorr16, xcorr16))
-			if fixedmath.MULT16_32_Q15(num, bestDen[1]) > fixedmath.MULT16_32_Q15(bestNum[1], Syy) {
-				if fixedmath.MULT16_32_Q15(num, bestDen[0]) > fixedmath.MULT16_32_Q15(bestNum[0], Syy) {
-					bestNum[1] = bestNum[0]
-					bestDen[1] = bestDen[0]
-					bestPitch[1] = bestPitch[0]
-					bestNum[0] = num
-					bestDen[0] = Syy
-					bestPitch[0] = i
-				} else {
-					bestNum[1] = num
-					bestDen[1] = Syy
-					bestPitch[1] = i
+	end := 0
+	for _, r := range lags {
+		if r.lo < r.hi {
+			end = r.hi
+		}
+	}
+	if all := (lagRange{0, end}); end > 0 && lags[0] != all {
+		ymax := celtMaxabs16(y, all.hi+len_)
+		if int64(ymax*ymax>>ys)*int64(len_) >= math.MaxInt32 {
+			lags = []lagRange{all}
+		}
+	}
+	for _, r := range lags {
+		if r.lo >= r.hi {
+			continue
+		}
+		Syy := 1 + celtInnerProdShifted(y, r.lo, y, r.lo, len_, yshift)
+		// Bounded by len, so a short xcorr or y panics instead of being read into its spare
+		// capacity.
+		xc := xcorr[r.lo:r.hi:len(xcorr)]
+		yOut, yIn := y[r.lo:], y[r.lo+len_:]
+		yOut = yOut[:len(xc):len(yOut)]
+		yIn = yIn[:len(xc):len(yIn)]
+		for i := range xc {
+			if xc[i] > 0 {
+				xcorr16 := fixedmath.EXTRACT16(fixedmath.VSHR32(xc[i], xshift))
+				num := fixedmath.EXTRACT16(fixedmath.MULT16_16_Q15(xcorr16, xcorr16))
+				if fixedmath.MULT16_32_Q15(num, bestDen[1]) > fixedmath.MULT16_32_Q15(bestNum[1], Syy) {
+					if fixedmath.MULT16_32_Q15(num, bestDen[0]) > fixedmath.MULT16_32_Q15(bestNum[0], Syy) {
+						bestNum[1] = bestNum[0]
+						bestDen[1] = bestDen[0]
+						bestPitch[1] = bestPitch[0]
+						bestNum[0] = num
+						bestDen[0] = Syy
+						bestPitch[0] = r.lo + i
+					} else {
+						bestNum[1] = num
+						bestDen[1] = Syy
+						bestPitch[1] = r.lo + i
+					}
 				}
 			}
+			a, b := int32(yIn[i]), int32(yOut[i])
+			Syy = max(1, Syy+a*a>>ys-b*b>>ys)
 		}
-		a, b := int32(yIn[i]), int32(yOut[i])
-		Syy = max(1, Syy+a*a>>ys-b*b>>ys)
 	}
+	return bestPitch
+}
+
+// fineLags returns the lags below n that the fine search looks at, the ones within 2 of
+// twice a peak of the coarse search, as findBestPitch takes them. The second range is
+// empty when the first covers both peaks.
+func fineLags(coarse [2]int, n int) [2]lagRange {
+	a, b := 2*min(coarse[0], coarse[1]), 2*max(coarse[0], coarse[1])
+	first := lagRange{max(0, a-2), min(n, a+3)}
+	return [2]lagRange{first, {max(first.hi, b-2), min(n, b+3)}}
 }
 
 // celtFir5 is celt_fir5 (pitch.c:105): an in-place order-5 FIR whitening filter
@@ -276,6 +310,18 @@ func pitchWhiten(xLp []int16, len_ int, sc *scratch) {
 	celtFir5(xLp, lpc2[:], len_)
 }
 
+// evenSamples is the "Downsample by 2 again" loop of pitch_search (pitch.c:333): dst[j] =
+// src[2*j]. Taking four at a time off the front of both leaves no bounds check inside.
+func evenSamples(dst, src []int16) {
+	for len(dst) >= 4 && len(src) >= 8 {
+		dst[0], dst[1], dst[2], dst[3] = src[0], src[2], src[4], src[6]
+		dst, src = dst[4:], src[8:]
+	}
+	for j := range dst {
+		dst[j] = src[2*j]
+	}
+}
+
 // pitchSearch is pitch_search (pitch.c:307) for FIXED_POINT: a coarse cross-
 // correlation search at 4x decimation, a finer search at 2x decimation restricted
 // to the coarse candidates, then pseudo-interpolation, writing the estimated
@@ -283,7 +329,6 @@ func pitchWhiten(xLp []int16, len_ int, sc *scratch) {
 // y is the history it is correlated against (length >= lag>>1). len_ and maxPitch
 // are the full-rate search parameters.
 func pitchSearch(xLp []int16, y []int16, len_, maxPitch int, pitch *int, sc *scratch) {
-	bestPitch := [2]int{0, 0}
 	var offset int
 
 	lag := len_ + maxPitch
@@ -293,12 +338,8 @@ func pitchSearch(xLp []int16, y []int16, len_, maxPitch int, pitch *int, sc *scr
 	xcorr := alloc(&sc.pitchXcorr, maxPitch>>1) // VARDECL(opus_val32, xcorr)
 
 	// Downsample by 2 again.
-	for j := 0; j < len_>>2; j++ {
-		xLp4[j] = xLp[2*j]
-	}
-	for j := 0; j < lag>>2; j++ {
-		yLp4[j] = y[2*j]
-	}
+	evenSamples(xLp4, xLp)
+	evenSamples(yLp4, y)
 
 	xmax := celtMaxabs16(xLp4, len_>>2)
 	ymax := celtMaxabs16(yLp4, lag>>2)
@@ -318,21 +359,23 @@ func pitchSearch(xLp []int16, y []int16, len_, maxPitch int, pitch *int, sc *scr
 
 	// Coarse search with 4x decimation.
 	maxcorr := celtPitchXcorr(xLp4, yLp4, xcorr, len_>>2, maxPitch>>2)
-	findBestPitch(xcorr, yLp4, 0, len_>>2, maxPitch>>2, bestPitch[:], 0, maxcorr)
+	bestPitch := findBestPitch(xcorr, yLp4, len_>>2, 0, maxcorr, []lagRange{{0, maxPitch >> 2}})
 
-	// Finer search with 2x decimation.
+	// Finer search with 2x decimation. The C walks every lag and writes 0 at the ones that
+	// are not near a coarse peak. Here the clear does that: xcorr holds the coarse pass and,
+	// behind it, the lags of an earlier call.
 	maxcorr = 1
-	for i := 0; i < maxPitch>>1; i++ {
-		xcorr[i] = 0
-		if pitchIabs(i-2*bestPitch[0]) > 2 && pitchIabs(i-2*bestPitch[1]) > 2 {
-			continue
+	clear(xcorr)
+	lags := fineLags(bestPitch, maxPitch>>1)
+	for _, r := range lags {
+		for i := r.lo; i < r.hi; i++ {
+			// pitch.c:381-382: for (j=0;j<len>>1;j++) sum += SHR32(MULT16_16(x_lp[j],y[i+j]), shift);
+			sum := celtInnerProdShifted(xLp, 0, y, i, len_>>1, shift)
+			xcorr[i] = fixedmath.MAX32(-1, sum)
+			maxcorr = fixedmath.MAX32(maxcorr, sum)
 		}
-		// pitch.c:380-381: for (j=0;j<len>>1;j++) sum += SHR32(MULT16_16(x_lp[j],y[i+j]), shift);
-		sum := celtInnerProdShifted(xLp, 0, y, i, len_>>1, shift)
-		xcorr[i] = fixedmath.MAX32(-1, sum)
-		maxcorr = fixedmath.MAX32(maxcorr, sum)
 	}
-	findBestPitch(xcorr, y, 0, len_>>1, maxPitch>>1, bestPitch[:], shift+1, maxcorr)
+	bestPitch = findBestPitch(xcorr, y, len_>>1, shift+1, maxcorr, lags[:])
 
 	// Refine by pseudo-interpolation.
 	if bestPitch[0] > 0 && bestPitch[0] < (maxPitch>>1)-1 {
