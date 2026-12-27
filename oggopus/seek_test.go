@@ -489,6 +489,9 @@ func TestSeekErrors(t *testing.T) {
 				src.armed, src.failAt = true, failAt
 				_, err = d.SeekToSample(target)
 				if err == nil {
+					if src.ops > failAt {
+						t.Fatalf("target %d: seek succeeded although operation %d failed", target, failAt)
+					}
 					break
 				}
 				failed++
@@ -1770,7 +1773,10 @@ func TestLengthIOErrorsAreNotCached(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			want := int64(len(streamingDecode(t, stream)) / 2)
 			failed := 0
-			for failAt := range 200 {
+			for failAt := 0; ; failAt++ {
+				if failAt > 200 {
+					t.Fatal("Length never completed")
+				}
 				src := newFlaky(stream)
 				d, err := NewDecoder(src)
 				if err != nil {
@@ -1803,8 +1809,8 @@ func TestLengthIOErrorsAreNotCached(t *testing.T) {
 	}
 }
 
-// TestSeekSurvivesDeterministicScanFailure keeps the rewind path honest when the
-// source cannot seek back to its start.
+// TestSeekRewindSeekFailure keeps the rewind path honest when the source cannot
+// seek back to its start.
 func TestSeekRewindSeekFailure(t *testing.T) {
 	stream := repage(t, seekFixture(t, 1, 20, 48000, 64000), &repageOpts{maxSegs: 3})
 	src := newFlaky(stream)

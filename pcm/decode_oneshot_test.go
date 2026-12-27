@@ -38,8 +38,8 @@ func TestDecodeInterleavedForwarders(t *testing.T) {
 	if _, _, err := DecodeInterleavedLimit(bytes.NewReader(stream.Bytes()), 16); !errors.Is(err, ErrDecodeLimit) {
 		t.Fatalf("DecodeInterleavedLimit(16): err = %v, want ErrDecodeLimit", err)
 	}
-	if DefaultMaxDecodedBytes <= 0 {
-		t.Errorf("DefaultMaxDecodedBytes = %d, want positive", DefaultMaxDecodedBytes)
+	if DefaultMaxDecodedBytes != 1<<30 {
+		t.Errorf("DefaultMaxDecodedBytes = %d, want the documented 1 GiB", DefaultMaxDecodedBytes)
 	}
 
 	// The aliased Decoder exposes Reset (defined on oggopus.Decoder).
