@@ -23,7 +23,7 @@ import (
 // which is an opus_val32 because tmp is celt_norm (int32 in v1.6). So NO 16-bit
 // narrowing happens on that path, and i32.SumAbsShifted takes the absolute value in 32
 // bits, after the shift: fixedmath.ABS16 takes an int16 and would silently truncate the
-// value. The sum wraps, as in C. sumAbsShiftedGeneric (celt_encoder_test.go) is the C loop.
+// value. The sum wraps, as in C. sumAbsShiftedGeneric (norm_ref.go) is the C loop.
 //
 // MAC16_32_Q15 (fixed_generic.h:183) has no OPUS_FAST_INT64 variant: it is
 // always the two-part MULT16_16 decomposition, whose (opus_val16) casts are what

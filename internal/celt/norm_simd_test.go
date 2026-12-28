@@ -117,7 +117,7 @@ func TestNormaliseResidualMatchesScalar(t *testing.T) {
 	edges := edgeFill([]int32{128, -128, 0, 1, -1, 127, 3}, maxLen+normSlack)
 	for n := range maxLen + 1 {
 		for ryy := int32(1); ryy <= 128*128; ryy *= 2 {
-			for _, gain := range []int32{q31one, 1518500250, 1} {
+			for _, gain := range []int32{q31one, sqrt2Inv31, 1} {
 				checkResidual(t, random, n, ryy, gain)
 				checkResidual(t, edges, n, ryy, gain)
 			}
@@ -126,7 +126,7 @@ func TestNormaliseResidualMatchesScalar(t *testing.T) {
 }
 
 // checkSaturate compares i32.Clamp at the bounds of celtSynthesis with the C loop, in place on
-// the first n values of x, which has normSlack more.
+// the first n values of x, which has normSlack more. TestSynthesisSaturates covers the call.
 func checkSaturate(t *testing.T, x []int32, n int) {
 	t.Helper()
 	got, want := slices.Clone(x), slices.Clone(x)
@@ -137,36 +137,24 @@ func checkSaturate(t *testing.T, x []int32, n int) {
 	}
 }
 
-// TestSaturateMatchesScalar runs the check at every length up to 200.
-// TestSynthesisSaturates covers the call in celtSynthesis.
-func TestSaturateMatchesScalar(t *testing.T) {
-	r := rand.New(rand.NewSource(0x3f))
-	const maxLen = 200
-	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, sigSat, sigSat + 1, -sigSat, -sigSat - 1}, maxLen+normSlack)
-	for n := range maxLen + 1 {
-		checkSaturate(t, fillRandI32(r, maxLen+normSlack), n)
-		checkSaturate(t, edges, n)
-	}
-}
-
 // TestSynthesisSaturates runs celtSynthesis on a stereo frame so loud that the inverse MDCT
 // passes +-sigSat, and compares it with the frozen inverse MDCT and saturateGeneric. Only the N
 // samples of the frame are limited: the overlap behind them is not finished yet.
 func TestSynthesisSaturates(t *testing.T) {
 	m := &mode48000_960
 	r := rand.New(rand.NewSource(0x40))
-	const N, CC, end = 960, 2, 21
+	const N, CC = 960, 2
 	X := fillRandI32(r, CC*N)
 	for i := range X {
 		X[i] >>= 31 - normShift
 	}
 	bandE := edgeFill([]int32{12 << dbShift}, CC*m.nbEBands)
 	outSyn := [][]int32{make([]int32, N+m.overlap), make([]int32, N+m.overlap)}
-	celtSynthesis(m, X, outSyn, bandE, 0, end, CC, CC, 0, 3, 1, 0, &scratch{})
+	celtSynthesis(m, X, outSyn, bandE, 0, m.nbEBands, CC, CC, 0, 3, 1, 0, &scratch{})
 	freq := make([]int32, N)
 	for c, got := range outSyn {
 		want := make([]int32, N+m.overlap)
-		denormaliseBands(m, X[c*N:], freq, bandE, 0, end, 8, 1, 0)
+		denormaliseBands(m, X[c*N:], freq, bandE, 0, m.nbEBands, 8, 1, 0)
 		inverseMDCTRef(m, freq, want, 0, 1)
 		if slices.Max(want[:N]) <= sigSat || slices.Min(want[:N]) >= -sigSat || slices.Max(want[N:]) <= sigSat {
 			t.Fatalf("channel %d: the frame does not pass sigSat at both ends and in the overlap", c)
@@ -178,19 +166,21 @@ func TestSynthesisSaturates(t *testing.T) {
 	}
 }
 
-// TestNormScalesMatchScalar runs the three checks at every length up to 200. The call in
+// TestNormScalesMatchScalar runs the four checks at every length up to 200. The call in
 // quantBand itself is covered by TestGoldenPackets (opus) for its values and by
 // TestShortSlicePanics for its bound.
 func TestNormScalesMatchScalar(t *testing.T) {
 	r := rand.New(rand.NewSource(0x3b))
 	const maxLen = 200
-	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511}, maxLen+normSlack)
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -512, 511,
+		sigSat, sigSat + 1, -sigSat, -sigSat - 1}, maxLen+normSlack)
 	for n := range maxLen + 1 {
 		for _, x := range [][]int32{fillRandI32(r, maxLen+normSlack), edges} {
 			for _, shift := range []int{-1, 1, normShift - 14, 12} {
 				checkNormScaledown(t, x, n, shift)
 			}
 			checkNormScaleup(t, x, n, normShift-14)
+			checkSaturate(t, x, n)
 			for _, k := range []int16{math.MinInt16, -1, 23170, math.MaxInt16} {
 				checkFoldScale(t, x, n, k)
 			}

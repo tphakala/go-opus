@@ -49,19 +49,20 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   scalar reference (internal/celt/pitch_ref.go for pitch,
   internal/celt/haar1_ref.go and internal/celt/bandgain_ref.go for the i32
   kernels, internal/celt/norm_ref.go for the norm inner product, the shifts,
-  the folding scale, normalise_residual, the saturation and the band energies,
-  internal/celt/comb_ref.go for the comb filter, internal/celt/maxabs_ref.go
-  for the peak scans, internal/celt/celt_encoder_test.go for the sums of
-  shifted magnitudes, the frozen inverseMDCTRef in
-  internal/celt/mdct_oracle_test.go for the scan before the inverse MDCT,
+  the folding scale, normalise_residual, the saturation, the sums of shifted
+  magnitudes and the band energies, internal/celt/comb_ref.go for the comb
+  filter, internal/celt/maxabs_ref.go for the peak scans,
   internal/opusenc/dtx_ref.go for the frame energy, and the frozen
-  fftDownshiftRef in internal/celt/fft_oracle_test.go for the downshift) that
-  the library results are asserted bit-exact against
+  inverseMDCTRef in internal/celt/mdct_oracle_test.go for the scan before the
+  inverse MDCT and fftDownshiftRef in internal/celt/fft_oracle_test.go for the
+  downshift) that the library results are asserted bit-exact against
   (internal/celt/pitch_simd_test.go, internal/celt/haar1_simd_test.go,
   internal/celt/bandgain_simd_test.go, internal/celt/norm_simd_test.go,
   internal/celt/encoder_kernels_test.go for the band energies,
   internal/celt/comb_simd_test.go, internal/celt/maxabs_simd_test.go,
-  internal/celt/fft_oracle_test.go, internal/opusenc/dtx_test.go).
+  internal/celt/celt_encoder_test.go for the sums of shifted magnitudes,
+  internal/celt/mdct_oracle_test.go, internal/celt/fft_oracle_test.go,
+  internal/opusenc/dtx_test.go).
 - The FFT stage kernels in internal/celt (fft_kernels_amd64.s, fft_kernels_arm64.s,
   fft_kernels_arm.s) are ported from github.com/tphakala/simd 45b9bce (package
   cint) by the same author and are covered by this module's license. They are

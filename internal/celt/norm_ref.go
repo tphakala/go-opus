@@ -62,6 +62,17 @@ func saturateGeneric(x []int32) {
 	}
 }
 
+// sumAbsShiftedGeneric is the loop of l1_metric (celt_encoder.c:650) with its shift as a
+// parameter, the scalar reference for i32.SumAbsShifted, which l1_metric, run_prefilter and
+// the scan before the inverse MDCT call, and for the tf kernels.
+func sumAbsShiftedGeneric(x []int32, shift int) int32 {
+	var sum int32
+	for _, v := range x {
+		sum = fixedmath.ADD32(sum, fixedmath.ABS32(fixedmath.SHR32(v, shift)))
+	}
+	return sum
+}
+
 // computeBandEnergiesGeneric is compute_band_energies (bands.c:95), the scalar reference for
 // computeBandEnergies in bands.go, both its simd-backed form and its ARMv6 kernel.
 func computeBandEnergiesGeneric(m *celtMode, X, bandE []int32, end, C, LM int) {

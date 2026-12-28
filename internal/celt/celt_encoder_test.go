@@ -90,17 +90,6 @@ func TestToneLpcGolden(t *testing.T) {
 	}
 }
 
-// sumAbsShiftedGeneric is the loop of l1_metric (celt_encoder.c:650) with its shift as a
-// parameter, the scalar reference for i32.SumAbsShifted, which l1_metric, run_prefilter and
-// the scan before the inverse MDCT call, and for the tf kernels.
-func sumAbsShiftedGeneric(x []int32, shift int) int32 {
-	var sum int32
-	for _, v := range x {
-		sum = fixedmath.ADD32(sum, fixedmath.ABS32(fixedmath.SHR32(v, shift)))
-	}
-	return sum
-}
-
 // TestSumAbsShiftedMatchesScalar compares i32.SumAbsShifted with the C expression at every
 // length up to 200 and at the shifts of its callers. Full-range input tells an absolute value
 // taken before the shift, or narrowed to 16 bits, from the right one.

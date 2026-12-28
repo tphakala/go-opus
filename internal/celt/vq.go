@@ -209,8 +209,8 @@ func expRotation(X []int32, length, dir, stride, k, spread int) {
 	for i := 0; i < stride; i++ {
 		block := X[i*length : (i+1)*length : len(X)]
 		// Bridge celt_norm's storage shift to the Q14 rotation domain once around
-		// all of this block's passes (the C celt_norm is already opus_val16 so it
-		// has no equivalent). Consecutive expRotation1 passes then share the Q14
+		// all of this block's passes (the C does it in every exp_rotation1, vq.c:82
+		// and 100). Consecutive expRotation1 passes then share the Q14
 		// domain rather than each round-tripping it through scaleup/scaledown, which
 		// is the identity for the int16-range values EXTRACT16 produces.
 		normScaledown(block, length, normShift-14)
@@ -236,9 +236,9 @@ func ExpRotation(X []int32, length, dir, stride, k, spread int) {
 	expRotation(X, length, dir, stride, k, spread)
 }
 
-// minResidualSIMD is the shortest band that normaliseResidual sends to simd. Below it the two
-// calls take about as long as the loop or longer: at 12 values on an i5-7260U 38 ns against 35,
-// at 16 on it 33 against 38, on a Cortex-A76 46 against 53.
+// minResidualSIMD is the shortest band that normaliseResidual sends to simd. Measured, simd
+// against the loop: 38 ns against 35 at 12 values and 33 against 38 at 16 on an i5-7260U,
+// 46 against 53 at 16 on a Cortex-A76.
 const minResidualSIMD = 16
 
 // normaliseResidual normalises the decoded integer pulse vector iy to unit norm,
