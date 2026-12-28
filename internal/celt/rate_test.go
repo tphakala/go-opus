@@ -18,7 +18,7 @@ func TestBits2PulsesMatchesGeneric(t *testing.T) {
 			}
 		}
 		cache := m.cache.bits[off:]
-		if got, want := int(m.cache.split[i]), int(cache[cache[0]])+12; got != want {
+		if got, want := m.cache.rows[i].split, int(cache[cache[0]])+12; got != want {
 			t.Errorf("band %d LM %d: split limit %d, want %d", band, LM, got, want)
 		}
 	}

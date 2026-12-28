@@ -41,20 +41,19 @@ func TestIcwrsMatchesRef(t *testing.T) {
 	}
 }
 
-// TestPVQUByNMatchesTable compares every entry of celtPVQUByN with celtPVQU. 2175 is the
-// number of U(n,k) with n from 2 to 176 that the table of the C holds.
+// TestPVQUByNMatchesTable compares every entry of celtPVQUByN with celtPVQU. 2529 is the
+// number of pairs (n,k) that the table of the C can look up.
 func TestPVQUByNMatchesTable(t *testing.T) {
-	if len(celtPVQUByN) != 2175 {
-		t.Errorf("celtPVQUByN has %d entries, want 2175", len(celtPVQUByN))
+	entries := 0
+	for n, row := range celtPVQUByN {
+		entries += len(row)
+		for k, got := range row {
+			if want := celtPVQU(n, k); got != want {
+				t.Fatalf("U(%d,%d) = %d, want %d", n, k, got, want)
+			}
+		}
 	}
-	n, k := 1, 0
-	for i, got := range celtPVQUByN {
-		if n+1 < len(celtPVQUByNOffset) && i == int(celtPVQUByNOffset[n+1]) {
-			n, k = n+1, 0
-		}
-		if want := celtPVQU(n, k); got != want {
-			t.Fatalf("U(%d,%d) = %d, want %d", n, k, got, want)
-		}
-		k++
+	if entries != 2529 {
+		t.Errorf("celtPVQUByN has %d entries, want 2529", entries)
 	}
 }
