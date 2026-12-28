@@ -77,12 +77,12 @@ func TestDeemphasisMatchesGeneric(t *testing.T) {
 	}
 }
 
-// TestDeemphasisShortPCMPanics checks that the mono and stereo loops bound their output
+// TestDeemphasisShortSlicePanics checks that the mono and stereo loops bound their output
 // by len(pcm), not cap(pcm): a pcm one sample short must panic like the general loop's
 // strided stores without writing into the spare capacity, and an exact fit must not panic
 // or write past its length. The input and the sentinel are nonzero, so any stray store
-// changes a spare element.
-func TestDeemphasisShortPCMPanics(t *testing.T) {
+// changes a spare element. The mono loop bounds its input by len as well.
+func TestDeemphasisShortSlicePanics(t *testing.T) {
 	const n = 120
 	r := rand.New(rand.NewPCG(1, 105))
 	in := [][]int32{deemphInput(r, "within-sigsat", n), deemphInput(r, "within-sigsat", n)}
@@ -92,6 +92,10 @@ func TestDeemphasisShortPCMPanics(t *testing.T) {
 			deemphasis(in[:C], s, n, C, 1, mode48000_960.preemph, &mem, 0, new(scratch))
 		})
 	}
+	opustest.ProbeShort(t, "deemphasisMono input", n, n-1, int32(1), func(s []int32, _ int) {
+		var mem [2]int32
+		deemphasisMono(s, make([]int16, n), n, mode48000_960.preemph[0], &mem)
+	})
 }
 
 func BenchmarkDeemphasisStereo(b *testing.B) {

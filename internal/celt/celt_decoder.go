@@ -315,10 +315,10 @@ func deemphasisStereoSimple(in [][]int32, pcm []int16, N int, coef0 int16, mem *
 }
 
 // deemphasisMono is the mono counterpart of deemphasisStereoSimple, which C does not have:
-// the general loop for one channel without its strided stores. pcm is bounded by len for
-// the reason given there.
+// the general loop for one channel without its strided stores. in and pcm are bounded by
+// len, so a short one panics instead of reaching into its spare capacity.
 func deemphasisMono(in []int32, pcm []int16, N int, coef0 int16, mem *[2]int32) {
-	x := in[:N]
+	x := in[:N:len(in)]
 	y := pcm[:len(x):len(pcm)]
 	m := mem[0]
 	for j, v := range x {
