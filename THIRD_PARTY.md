@@ -35,8 +35,9 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   their scale-down (norm_scaledown) through i32.ShiftRightRound, their scale-up
   (norm_scaleup) through i32.ShiftLeft and the folding scale of quant_band
   through i32.ScaleQ15, the longer bands of normalise_residual through
-  i32.GainQ31 and i32.ShiftLeft, the scan before the inverse MDCT through
-  i32.MinMax and i32.SumAbsShifted, the saturation after it through i32.Clamp,
+  i32.GainQ31 and i32.ShiftLeft, the scan before the inverse MDCT at stride 1
+  through i32.MinMax and i32.SumAbsShifted, the saturation after every inverse
+  MDCT through i32.Clamp,
   the sums of shifted magnitudes in tf_analysis and run_prefilter through
   i32.SumAbsShifted, the band-gain requant on both paths (normaliseBands /
   denormaliseBands) through i32.GainQ31, the post-filter comb (combFilterConst)

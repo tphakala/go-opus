@@ -130,7 +130,7 @@ jobs:
   # init, so here the differential suites of internal/celt and internal/opusenc run the
   # exact Go functions that riscv64, ppc64le, s390x, loong64 and wasm run, and the Go forms
   # of the in-tree kernels, which read the same flags. The header of
-  # internal/celt/simd_forcego_test.go lists the kernels and the suites. -count=1 is
+  # internal/celt/simd_forcego_test.go lists the kernels. -count=1 is
   # mandatory: the outcome depends on an env var the go test cache does not track, so a
   # cached SIMD result would defeat the leg. TestSIMDFallbackForced asserts the features
   # really were cleared, so a green run that quietly kept running SIMD fails instead of
