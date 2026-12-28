@@ -899,8 +899,8 @@ func quantPartition(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM in
 	dec := ctx.dec
 
 	// If we need 1.5 more bit than we can produce, split the band in two.
-	cache := m.cache.bits[int(m.cache.index[(LM+1)*m.nbEBands+i]):]
-	if LM != -1 && b > int(cache[cache[0]])+12 && N > 2 {
+	// split holds the limit of the C, cache[cache[0]]+12 (see buildPulseTables).
+	if LM != -1 && b > int(m.cache.split[(LM+1)*m.nbEBands+i]) && N > 2 {
 		var mbits, sbits, delta int
 		var itheta int
 		var qalloc int

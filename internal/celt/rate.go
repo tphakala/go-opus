@@ -29,6 +29,9 @@
 package celt
 
 import (
+	"math"
+	"slices"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
@@ -60,9 +63,49 @@ func getPulses(i int) int {
 	return (8 + (i & 7)) << ((i >> 3) - 1)
 }
 
-// bits2pulses mirrors bits2pulses (rate.h:53): binary-search the prebuilt pulse
-// cache for the pulse count whose bit cost is closest to `bits`.
+func init() {
+	mode48000_960.buildPulseTables()
+}
+
+// buildPulseTables fills the row, pulses and split tables of the pulse cache. Column b of
+// a pulses row is bits2pulsesGeneric for a budget of b+1. No cache entry exceeds 255, so a
+// larger budget gives the count of column 255, and one below 1 the count of column 0.
+func (m *celtMode) buildPulseTables() {
+	c := &m.cache
+	c.row = make([]uint8, len(c.index))
+	c.split = make([]int16, len(c.index))
+	var offsets []int16
+	for i, off := range c.index {
+		if off < 0 {
+			c.row[i] = math.MaxUint8 // half of a one-bin band: no such row, so a lookup panics
+			continue
+		}
+		cache := c.bits[off:]
+		c.split[i] = int16(cache[cache[0]]) + 12
+		row := slices.Index(offsets, off)
+		if row < 0 {
+			row = len(offsets)
+			offsets = append(offsets, off)
+			var pulses [256]uint8
+			for b := range pulses {
+				pulses[b] = uint8(bits2pulsesGeneric(m, i%m.nbEBands, i/m.nbEBands-1, b+1))
+			}
+			c.pulses = append(c.pulses, pulses)
+		}
+		c.row[i] = uint8(row)
+	}
+}
+
+// bits2pulses is bits2pulsesGeneric read from the tables of buildPulseTables.
 func bits2pulses(m *celtMode, band, LM, bits int) int {
+	c := &m.cache
+	return int(c.pulses[c.row[(LM+1)*m.nbEBands+band]][uint8(min(max(bits-1, 0), 255))])
+}
+
+// bits2pulsesGeneric mirrors bits2pulses (rate.h:53): binary-search the prebuilt pulse
+// cache for the pulse count whose bit cost is closest to `bits`. buildPulseTables fills
+// the table of bits2pulses with it, and it is the reference of that table.
+func bits2pulsesGeneric(m *celtMode, band, LM, bits int) int {
 	var i int
 	var lo, hi int
 	var cache []byte

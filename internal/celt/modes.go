@@ -70,6 +70,13 @@ type pulseCache struct {
 	index []int16
 	bits  []byte
 	caps  []byte
+	// The table form of bits2pulses and of the split test in quantPartition. pulses has one
+	// row per distinct offset in index, row gives the row number for each entry of index, and
+	// split the budget above which its band is split. They are written only during init and
+	// read-only thereafter. See buildPulseTables in rate.go.
+	row    []uint8
+	pulses [][256]uint8
+	split  []int16
 }
 
 // celtMode mirrors celt/modes.h OpusCustomMode (typedef CELTMode) for the
