@@ -7,7 +7,7 @@
 //
 // In this build celt_norm is opus_val32 (arch.h:145) and NORM_SHIFT is 24
 // (arch.h:183), so the norm buffers are int32 and the rotation runs in a scaled
-// Q14 domain via normScaledown/normScaleup by NORM_SHIFT-14. Because celt_norm is
+// Q14 domain via normScaledown and i32.ShiftLeft by NORM_SHIFT-14. Because celt_norm is
 // 32-bit here, MULT16_16(coef, x) in the C source degenerates to a plain 32-bit
 // product (the norm sample already fits well inside int16 after scaledown), so
 // the rotation arithmetic is written out with explicit int32 products rather than
@@ -28,7 +28,7 @@ import (
 )
 
 // normShift is celt/arch.h NORM_SHIFT (24): the fixed-point scale of a celt_norm
-// (opus_val32) unit-norm band sample. normScaledown/normScaleup shift between the
+// (opus_val32) unit-norm band sample. normScaledown and i32.ShiftLeft shift between the
 // storage domain and the Q14 rotation domain by normShift-14. (arch.h:183)
 const normShift = 24
 
@@ -38,17 +38,6 @@ const spreadNone = 0
 // spreadFactor is celt/vq.c exp_rotation's SPREAD_FACTOR[3] for spread values
 // LIGHT/NORMAL/AGGRESSIVE (1/2/3, indexed spread-1). (vq.c:106)
 var spreadFactor = [3]int{15, 10, 5}
-
-// normScaleup shifts each band sample left by shift (a no-op for shift<=0). The
-// FIXED_POINT norm_scaleup (vq.c:44).
-func normScaleup(X []int32, n, shift int) {
-	if shift <= 0 {
-		return
-	}
-	for i := 0; i < n; i++ {
-		X[i] = fixedmath.SHL32(X[i], shift)
-	}
-}
 
 // normScaledown shifts each band sample right (rounding) by shift (a no-op for
 // shift<=0). The FIXED_POINT norm_scaledown (vq.c:51). i32.ShiftRightRound is PSHR32 per
@@ -218,10 +207,10 @@ func expRotation(X []int32, length, dir, stride, k, spread int) {
 	}
 	length = int(fixedmath.Celt_udiv(uint32(length), uint32(stride)))
 	for i := 0; i < stride; i++ {
-		block := X[i*length:]
+		block := X[i*length : (i+1)*length : len(X)]
 		// Bridge celt_norm's storage shift to the Q14 rotation domain once around
-		// all of this block's passes (the C celt_norm is already opus_val16 so it
-		// has no equivalent). Consecutive expRotation1 passes then share the Q14
+		// all of this block's passes (the C does it in every exp_rotation1, vq.c:82
+		// and 100). Consecutive expRotation1 passes then share the Q14
 		// domain rather than each round-tripping it through scaleup/scaledown, which
 		// is the identity for the int16-range values EXTRACT16 produces.
 		normScaledown(block, length, normShift-14)
@@ -236,7 +225,9 @@ func expRotation(X []int32, length, dir, stride, k, spread int) {
 				expRotation1(block, length, stride2, s, int16(fixedmath.NEG16(c)))
 			}
 		}
-		normScaleup(block, length, normShift-14)
+		// norm_scaleup (vq.c:44), called without a wrapper, which would not be inlined.
+		// normScaleupGeneric (norm_ref.go) is the C loop.
+		i32.ShiftLeft(block, block, normShift-14)
 	}
 }
 
@@ -245,16 +236,34 @@ func ExpRotation(X []int32, length, dir, stride, k, spread int) {
 	expRotation(X, length, dir, stride, k, spread)
 }
 
+// minResidualSIMD is the shortest band that normaliseResidual sends to simd. Measured, simd
+// against the loop: 38 ns against 35 at 12 values and 33 against 38 at 16 on an i5-7260U,
+// 46 against 53 at 16 on a Cortex-A76.
+const minResidualSIMD = 16
+
 // normaliseResidual normalises the decoded integer pulse vector iy to unit norm,
 // writing the result into X. Ryy is the sum of squares from DecodePulses, gain is
 // the band gain (Q31). The ENABLE_QEXT shift path is omitted (shift is always 0
 // here). (vq.c:150)
+//
+// The C shifts each value by VSHR32(..., k+15-NORM_SHIFT). A band has at most 128 pulses, so ryy
+// is at most 2^14 and k at most 7: the shift is always to the left, by 2 to 9 bits, and both
+// paths take it out of the loop. normaliseResidualGeneric (norm_ref.go) is the C loop.
 func normaliseResidual(iy []int32, X []int32, n int, ryy, gain int32) {
 	k := fixedmath.Celt_ilog2(ryy) >> 1
 	t := fixedmath.VSHR32(ryy, 2*(k-7)-15)
 	g := fixedmath.MULT32_32_Q31(fixedmath.Celt_rsqrt_norm32(t), gain)
-	for i := 0; i < n; i++ {
-		X[i] = fixedmath.VSHR32(fixedmath.MULT16_32_Q15(int16(iy[i]), g), k+15-normShift)
+	shift := normShift - 15 - k
+	iy, X = iy[:n:len(iy)], X[:n:len(X)]
+	if n >= minResidualSIMD {
+		observeResidualDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
+		// (iy<<16)*g >> 31 is MULT16_32_Q15(int16(iy), g).
+		i32.GainQ31(X, iy, g, 16, 0)
+		i32.ShiftLeft(X, X, shift)
+		return
+	}
+	for i, v := range iy {
+		X[i] = fixedmath.SHL32(fixedmath.MULT16_32_Q15(int16(v), g), shift&31)
 	}
 }
 
@@ -300,6 +309,7 @@ func algUnquant(X []int32, n, k, spread, b int, dec *rangecoding.Decoder, gain i
 // RenormaliseVector rescales the band X (length N) to unit norm times gain (Q31).
 // The decode side uses this for bands with no pulses. (vq.c:693)
 func RenormaliseVector(X []int32, n int, gain int32) {
+	X = X[:n:len(X)]
 	normScaledown(X, n, normShift-14)
 	e := int32(1) /* EPSILON */ + celtInnerProdNorm(X, X, n)
 	k := fixedmath.Celt_ilog2(e) >> 1
@@ -308,7 +318,7 @@ func RenormaliseVector(X []int32, n int, gain int32) {
 	for i := 0; i < n; i++ {
 		X[i] = int32(fixedmath.EXTRACT16(fixedmath.PSHR32(int32(g)*X[i], k+15-14)))
 	}
-	normScaleup(X, n, normShift-14)
+	i32.ShiftLeft(X, X, normShift-14) // norm_scaleup, as in expRotation
 }
 
 // opPvqSearch is the FIXED_POINT base op_pvq_search_c (vq.c:205): the greedy

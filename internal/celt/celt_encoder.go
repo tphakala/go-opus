@@ -25,6 +25,8 @@ package celt
 import (
 	"hash/fnv"
 
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
@@ -1012,7 +1014,7 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 			// The new samples of this channel. Bounded by len, so a short in panics
 			// instead of being read into its spare capacity.
 			x := in[c*(N+overlap)+overlap : c*(N+overlap)+overlap+N : len(in)]
-			before[c] = sumAbsShifted(x, 12)
+			before[c] = i32.SumAbsShifted(x, 12)
 			if offset != 0 {
 				combFilter(in, c*(N+overlap)+overlap, pre, preBase[c]+maxPeriod,
 					st.prefilterPeriod, st.prefilterPeriod, offset,
@@ -1023,7 +1025,7 @@ func (st *Encoder) runPrefilter(in, prefilterMem []int32, CC, N, prefilterTapset
 				st.prefilterPeriod, pitchIndex, N-offset,
 				-st.prefilterGain, -gain1,
 				st.prefilterTapset, prefilterTapset, overlap, mode.window)
-			after[c] = sumAbsShifted(x, 12)
+			after[c] = i32.SumAbsShifted(x, 12)
 		}
 		c++
 		if c >= CC {

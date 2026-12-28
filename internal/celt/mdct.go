@@ -15,7 +15,10 @@ package celt
 // encoder_kernels_<arch>.go on NEON and AVX2); elsewhere they run as written below.
 
 import (
+	"math"
 	"math/bits"
+
+	"github.com/tphakala/simd/i32"
 
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
@@ -41,6 +44,28 @@ func (l *mdctLookup) buildRotationTwiddles() {
 	}
 }
 
+// imdctRange is the input scan of clt_mdct_backward (celt/mdct.c:290): the peak magnitude of
+// the N2 values in[i*stride], and N2 plus the wrapping sum of their magnitudes after a shift
+// by 11. At stride 1, which every long block has, simd computes both.
+//
+// ABS32 leaves MinInt32 negative, so the C skips that value in the peak. No min/max scan does,
+// so an input that holds one takes the C loop. The decoder never produces it.
+func imdctRange(in []int32, N2, stride int) (maxval, sumval int32) {
+	if stride == 1 {
+		x := in[:N2:len(in)]
+		if lo, hi := i32.MinMax(x); lo != math.MinInt32 {
+			observeIMDCTRangeDispatch() // dispatch-observation hook, compiled out unless -tags dispatchcount
+			return max(hi, -lo), int32(N2) + i32.SumAbsShifted(x, 11)
+		}
+	}
+	sumval = int32(N2)
+	for i := 0; i < N2; i++ {
+		maxval = fixedmath.MAX32(maxval, fixedmath.ABS32(in[i*stride]))
+		sumval = fixedmath.ADD32_ovflw(sumval, fixedmath.ABS32(fixedmath.SHR32(in[i*stride], 11)))
+	}
+	return maxval, sumval
+}
+
 // clt_mdct_backward computes a backward MDCT (no scaling) and performs the
 // weighted overlap-add (implicit 1/2 scale). l is the mode's mdct_lookup, in the
 // frequency-domain input (read with the given stride), out the time-domain
@@ -62,12 +87,7 @@ func cltMDCTBackward(l *mdctLookup, in, out []int32, window []int16, overlap, sh
 	// Fixed-point headroom: derive pre/post/fft shifts from the input range.
 	var preShift, postShift, fftShift int
 	{
-		sumval := int32(N2)
-		maxval := int32(0)
-		for i := 0; i < N2; i++ {
-			maxval = fixedmath.MAX32(maxval, fixedmath.ABS32(in[i*stride]))
-			sumval = fixedmath.ADD32_ovflw(sumval, fixedmath.ABS32(fixedmath.SHR32(in[i*stride], 11)))
-		}
+		maxval, sumval := imdctRange(in, N2, stride)
 		preShift = fixedmath.IMAX(0, 29-fixedmath.Celt_zlog2(1+maxval))
 		// Worst-case where all the energy goes to a single sample.
 		postShift = fixedmath.IMAX(0, 19-fixedmath.Celt_ilog2(fixedmath.ABS32(sumval)))

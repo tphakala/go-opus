@@ -134,8 +134,17 @@ func TestShortSlicePanics(t *testing.T) {
 		{"expRotation X", 16, simdSentinel, func(s []int32, n int) {
 			expRotation(s, n, 1, 1, 2, spreadNormal)
 		}},
+		{"RenormaliseVector X", 16, simdSentinel, func(s []int32, n int) {
+			RenormaliseVector(s, n, q31one)
+		}},
 		{"normScaledown X", 16, simdSentinel, func(s []int32, n int) {
 			normScaledown(s, n, normShift-14)
+		}},
+		{"normaliseResidual X", 16, simdSentinel, func(s []int32, n int) {
+			normaliseResidual(make([]int32, n), s, n, 1, q31one)
+		}},
+		{"normaliseResidual iy", 16, simdSentinel, func(s []int32, n int) {
+			normaliseResidual(s, make([]int32, n), n, 1, q31one)
 		}},
 		{"quantBand lowbandOut", 16, simdSentinel, func(s []int32, n int) {
 			// Band 8 has 16 values at LM 3. Without bits and without fill the band is
@@ -248,6 +257,10 @@ func TestShortSlicePanics(t *testing.T) {
 	// Called directly: in transientAnalysis celtMaxabs32 checks in first.
 	opustest.ProbeShort(t, "transientHighPass in", 240, 239, simdSentinel, func(s []int32, n int) {
 		transientHighPass(make([]int16, n), s, 0)
+	})
+	// Called directly: in cltMDCTBackward the pre-rotation checks in as well.
+	opustest.ProbeShort(t, "imdctRange in", 120, 119, simdSentinel, func(s []int32, n int) {
+		imdctRange(s, n, 1)
 	})
 	// Called directly too: both callers settle the length of the signal first.
 	opustest.ProbeShort(t, "decimate2 src", 65, 64, simdSentinel, func(s []int32, n int) {

@@ -5,7 +5,8 @@ package celt
 // Dispatch observation, default build. The observe* calls the SIMD dispatchers
 // make (comb_simd.go, bandgain_simd.go, pitch_simd.go, maxabs_simd.go,
 // spreading_hist_{amd64,arm64}.go, fft_kernels_{amd64,arm64,arm}.go,
-// mdct_kernels_{amd64,arm64,arm}.go, the FFT downshift in kiss_fft.go, and the
+// mdct_kernels_{amd64,arm64,arm}.go, the FFT downshift in kiss_fft.go, the input scan of
+// the inverse MDCT in mdct.go, normaliseResidual in vq.go, and the
 // encoder kernels (encoder_kernels.go lists them)) compile to these empty functions, which
 // the compiler inlines to nothing, so a normal build carries no counter and no cost (the
 // comb zero-alloc guarantee and the tuned hot-path codegen are unaffected). The counting
@@ -16,7 +17,8 @@ package celt
 // scalar reference that is ALSO the dispatcher's fallback, so a green suite cannot
 // tell "the vector kernel produced the right answer" from "the vector kernel never
 // ran" (issue #72). For the dispatchers with a real fallback BRANCH (comb, spreading
-// histogram, FFT stages, MDCT rotations, encoder kernels) the counter sits on the vector
+// histogram, FFT stages, MDCT rotations, the input scan of the inverse MDCT,
+// normaliseResidual, encoder kernels) the counter sits on the vector
 // side of it, so a threshold retune or a lost CPU check that silently demoted every call
 // into the scalar fallback drops the count to zero and turns the -tags dispatchcount test
 // red.
@@ -56,6 +58,13 @@ func observeMDCTPreRotateDispatch()   {}
 func observeMDCTPostRotateDispatch()  {}
 func observeIMDCTPreRotateDispatch()  {}
 func observeIMDCTPostRotateDispatch() {}
+
+// observeIMDCTRangeDispatch marks the simd scan of a contiguous input in imdctRange (mdct.go).
+func observeIMDCTRangeDispatch() {}
+
+// observeResidualDispatch marks the simd calls of a band long enough for them in
+// normaliseResidual (vq.go).
+func observeResidualDispatch() {}
 
 // observeEncoderKernelDispatch marks the encoder kernels, one counter per kernel
 // (encoder_kernels.go).

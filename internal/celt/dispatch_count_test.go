@@ -30,6 +30,8 @@ import (
 //     a shape above the branch (counter MUST move) and one below it (counter must
 //     NOT move), so the counter is proven to track the branch, not merely the call.
 //     This is the case issue #72 was filed for and it is fully closed here.
+//     normaliseResidual (16 values) and imdctRange (stride 1) call simd past such a
+//     branch too, on every CPU.
 //     The in-tree kernels branch on the CPU instead of on a shape: the encoder
 //     kernels' counters must move once per call when simd reports a CPU that the
 //     kernel is for, ARMv6, AVX2 or NEON (most of these kernels also turn down the
@@ -124,6 +126,18 @@ func TestCombDispatchObserved(t *testing.T) {
 	combFilterConst(fout, fxb, fbuf, fxb, fbT, fbN, g10, g11, g12)
 	if combDispatches.Load() != mid {
 		t.Fatalf("comb fallback shape T=%d N=%d wrongly counted as a vector dispatch", fbT, fbN)
+	}
+}
+
+// TestResidualDispatchObserved checks that normaliseResidual runs through simd from 16 values
+// up, and in the loop below that. simd is called on every CPU.
+func TestResidualDispatchObserved(t *testing.T) {
+	for n, want := range map[int]uint64{15: 0, 16: 1} {
+		before := residualDispatches.Load()
+		normaliseResidual(make([]int32, n), make([]int32, n), n, 1, q31one)
+		if got := residualDispatches.Load() - before; got != want {
+			t.Errorf("%d values: %d simd runs, want %d", n, got, want)
+		}
 	}
 }
 
@@ -350,6 +364,8 @@ func TestMDCTRotationDispatchObserved(t *testing.T) {
 			{"forward post", &mdctPostRotateDispatches, strided},
 			{"inverse pre", &imdctPreRotateDispatches, strided},
 			{"inverse post", &imdctPostRotateDispatches, plain},
+			// simd runs the scan on every CPU, but only over contiguous input.
+			{"inverse input scan", &imdctRangeDispatches, uint64(b2i(s.stride == 1))},
 		}
 		before := make([]uint64, len(counters))
 		for i, c := range counters {

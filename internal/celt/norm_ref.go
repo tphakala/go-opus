@@ -13,6 +13,17 @@ func celtInnerProdNormShiftGeneric(x, y []int32, length int) int32 {
 	return int32(sum >> (2 * (normShift - 14)))
 }
 
+// normScaleupGeneric is norm_scaleup (vq.c:44), the scalar reference for the
+// i32.ShiftLeft calls in expRotation and RenormaliseVector (vq.go).
+func normScaleupGeneric(X []int32, n, shift int) {
+	if shift <= 0 {
+		return
+	}
+	for i := 0; i < n; i++ {
+		X[i] = fixedmath.SHL32(X[i], shift)
+	}
+}
+
 // normScaledownGeneric is norm_scaledown (vq.c:51), the scalar reference for normScaledown
 // in vq.go.
 func normScaledownGeneric(X []int32, n, shift int) {
@@ -30,6 +41,36 @@ func foldScaleGeneric(dst, x []int32, n int, k int16) {
 	for j := 0; j < n; j++ {
 		dst[j] = fixedmath.MULT16_32_Q15(k, x[j])
 	}
+}
+
+// normaliseResidualGeneric is normalise_residual (vq.c:150), the scalar reference for
+// normaliseResidual in vq.go.
+func normaliseResidualGeneric(iy, X []int32, n int, ryy, gain int32) {
+	k := fixedmath.Celt_ilog2(ryy) >> 1
+	t := fixedmath.VSHR32(ryy, 2*(k-7)-15)
+	g := fixedmath.MULT32_32_Q31(fixedmath.Celt_rsqrt_norm32(t), gain)
+	for i := 0; i < n; i++ {
+		X[i] = fixedmath.VSHR32(fixedmath.MULT16_32_Q15(int16(iy[i]), g), k+15-normShift)
+	}
+}
+
+// saturateGeneric is the last loop of celt_synthesis (celt_decoder.c:508), the scalar
+// reference for the i32.Clamp call in celtSynthesis (celt_decoder.go).
+func saturateGeneric(x []int32) {
+	for i := range x {
+		x[i] = fixedmath.SATURATE(x[i], sigSat)
+	}
+}
+
+// sumAbsShiftedGeneric is the loop of l1_metric (celt_encoder.c:650) with its shift as a
+// parameter, the scalar reference for i32.SumAbsShifted, which l1_metric, run_prefilter and
+// the scan before the inverse MDCT call, and for the tf kernels.
+func sumAbsShiftedGeneric(x []int32, shift int) int32 {
+	var sum int32
+	for _, v := range x {
+		sum = fixedmath.ADD32(sum, fixedmath.ABS32(fixedmath.SHR32(v, shift)))
+	}
+	return sum
 }
 
 // computeBandEnergiesGeneric is compute_band_energies (bands.c:95), the scalar reference for

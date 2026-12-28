@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tphakala/simd/i32"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 )
 
@@ -88,25 +90,20 @@ func TestToneLpcGolden(t *testing.T) {
 	}
 }
 
-// sumAbsShiftedGeneric is the loop of l1_metric (celt_encoder.c:650) with its shift as a
-// parameter, the scalar reference for sumAbsShifted and the tf kernels.
-func sumAbsShiftedGeneric(x []int32, shift int) int32 {
-	var sum int32
-	for _, v := range x {
-		sum = fixedmath.ADD32(sum, fixedmath.ABS32(fixedmath.SHR32(v, shift)))
-	}
-	return sum
-}
-
-// TestSumAbsShiftedMatchesScalar compares the branchless sum with the C expression, at the
-// shifts of l1_metric and run_prefilter. Full-range input tells an absolute value taken
-// before the shift, or narrowed to 16 bits, from the right one.
+// TestSumAbsShiftedMatchesScalar compares i32.SumAbsShifted with the C expression at every
+// length up to 200 and at the shifts of its callers. Full-range input tells an absolute value
+// taken before the shift, or narrowed to 16 bits, from the right one.
 func TestSumAbsShiftedMatchesScalar(t *testing.T) {
-	x := randI32(1, 160)
-	for _, shift := range []int{normShift - 14, 12} {
-		want := sumAbsShiftedGeneric(x, shift)
-		if got := sumAbsShifted(x, shift); got != want {
-			t.Errorf("shift %d: %d, want %d", shift, got, want)
+	r := rand.New(rand.NewSource(0x3e))
+	const maxLen = 200
+	edges := edgeFill([]int32{math.MinInt32, math.MaxInt32, 0, -1, 1, -2048, 2047}, maxLen)
+	for n := range maxLen + 1 {
+		for _, x := range [][]int32{fillRandI32(r, n), edges[:n]} {
+			for _, shift := range []int{normShift - 14, 11, 12} {
+				if got, want := i32.SumAbsShifted(x, shift), sumAbsShiftedGeneric(x, shift); got != want {
+					t.Fatalf("shift %d: %d, want %d\nx = %v", shift, got, want, x)
+				}
+			}
 		}
 	}
 }
