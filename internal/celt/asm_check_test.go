@@ -53,10 +53,11 @@ func TestAsmFileNames(t *testing.T) {
 	}
 }
 
-// TestAsmWordEncodings decodes every WORD $0x... directive in the ARM64 and
-// 32-bit ARM assembly and checks it against the instruction its comment names. A
-// WORD without a comment, or one the disassembler cannot decode, fails. Not
-// parallel: asmcheck's decoders write package state without synchronization.
+// TestAsmWordEncodings decodes every WORD directive in the ARM64 and 32-bit ARM
+// assembly and checks it against the instruction its comment names. A WORD without
+// a comment, or one the disassembler cannot decode, fails, and so does what
+// asmcheck cannot read, such as a DWORD or a block comment. Not parallel:
+// asmcheck's decoders write package state without synchronization.
 func TestAsmWordEncodings(t *testing.T) {
 	for suffix, decode := range map[string]func(uint32) (string, error){
 		"_arm64.s": asmcheck.Decode,
@@ -64,6 +65,10 @@ func TestAsmWordEncodings(t *testing.T) {
 	} {
 		for file, src := range asmSources(t, suffix) {
 			for _, d := range asmcheck.ScanSource(src) {
+				if d.Err != nil {
+					t.Errorf("%s:%d  %v", file, d.Line, d.Err)
+					continue
+				}
 				if d.Source == asmcheck.NoComment {
 					t.Errorf("%s:%d  0x%08X  has no comment naming its instruction", file, d.Line, d.Hex)
 					continue
@@ -83,13 +88,12 @@ func TestAsmWordEncodings(t *testing.T) {
 
 // TestAmd64KernelISALevel rejects an AVX2 or AVX-512 instruction in an amd64
 // kernel not named for it, and a V-prefixed instruction or YMM/ZMM operand in one
-// whose name does not contain AVX (an ...SSE2 kernel, say). asmcheck has no class
-// for SSE3 to SSE4.2, BMI or POPCNT, so those pass in an ...SSE2 kernel. The test
-// checks only these instruction classes, so no other extension (LZCNT, AES-NI,
-// PCLMULQDQ and the rest) is caught either; asmcheck counts a hand-encoded BYTE,
-// WORD, LONG or QUAD directive as AVX2.
-// asmcheck does not expand macros, so a kernel's ISA-defining instructions must
-// stay outside them.
+// whose name does not contain AVX (an ...SSE2 kernel, say). ScanX86Source has no
+// class for SSE3 to SSE4.2, BMI or POPCNT, so those pass in an ...SSE2 kernel. The
+// test checks only these instruction classes, so no other extension (LZCNT, AES-NI,
+// PCLMULQDQ and the rest) is caught either; ScanX86Source counts a hand-encoded
+// BYTE, WORD, LONG or QUAD directive as AVX2. It does not expand macros, so a
+// kernel's ISA-defining instructions must stay outside them.
 func TestAmd64KernelISALevel(t *testing.T) {
 	for file, src := range asmSources(t, "_amd64.s") {
 		kernels := asmcheck.ScanX86Source(src)

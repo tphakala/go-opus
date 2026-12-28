@@ -68,7 +68,7 @@ is licensed under the same 3-clause BSD license (see LICENSE).
   internal/celt/mdct_oracle_test.go.
 - The asmcheck package of github.com/tphakala/simd checks the hand-written
   assembly in internal/celt (internal/celt/asm_check_test.go). It pulls
-  golang.org/x/arch (BSD 3-clause, indirect) for its ARM disassemblers. Only
+  golang.org/x/arch (BSD 3-clause, indirect) for its disassemblers. Only
   test files import it, so neither is compiled into the module.
 
 ## Test corpus and conformance vectors
