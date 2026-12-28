@@ -17,16 +17,23 @@ import (
 // tap; tapsets 1 and 2 have g12 == 0 (and tapset 2 a small g11). The edge triples
 // (Max/MinInt16, single-nonzero, mixed sign) exercise the per-product Q15
 // truncation, the negative-gain paths, and the wrapping pair-adds across the whole
-// int16 gain range, which the production values alone do not reach.
+// int16 gain range, which the production values alone do not reach. The negated
+// triples are there as well because a kernel may pick its loop by the size of the
+// coefficients: simd's ARMv6 one runs its fast loop only with both pairs in
+// [-2^14, 2^14), which holds for the production gains of either sign but for none
+// of the edge triples that have a negative value.
 var combGainTriples = [][3]int16{
-	{10048, 7112, 4248}, // tapset 0, full gain
-	{15200, 8784, 0},    // tapset 1, full gain
-	{26208, 3280, 0},    // tapset 2, full gain
-	{5024, 3556, 2124},  // tapset 0, half gain
-	{0, 0, 0},           // no-op
-	{26208, 0, 0},       // center only
-	{0, 8784, 0},        // one pair only
-	{0, 0, 4248},        // outer pair only
+	{10048, 7112, 4248},    // tapset 0, full gain
+	{15200, 8784, 0},       // tapset 1, full gain
+	{26208, 3280, 0},       // tapset 2, full gain
+	{5024, 3556, 2124},     // tapset 0, half gain
+	{-10048, -7112, -4248}, // tapset 0, negated
+	{-15200, -8784, 0},     // tapset 1, negated
+	{-26208, -3280, 0},     // tapset 2, negated
+	{0, 0, 0},              // no-op
+	{26208, 0, 0},          // center only
+	{0, 8784, 0},           // one pair only
+	{0, 0, 4248},           // outer pair only
 	{math.MaxInt16, math.MaxInt16, math.MaxInt16},
 	{math.MinInt16, math.MinInt16, math.MinInt16},
 	{math.MinInt16, 0, math.MaxInt16},
@@ -52,9 +59,9 @@ func combValues(seed uint32) func(i int) int32 {
 // nothing to the Q15 truncation; over the committed gain table it is 91890123. The in-place path re-amplifies through the recurrence, so it does
 // clamp: about 11 percent of in-band outputs against about 75 percent at full range.
 // Clamping collapses a genuine per-sample divergence onto an equal value, so the
-// in-band pass is strictly more sensitive: over the 768 vector cells a one-sample
-// block-width error is caught in 140 cells in band against 108 at full range, and
-// the in-band set is a strict superset.
+// in-band pass is strictly more sensitive: measured on a grid of 768 vector cells, a
+// one-sample block-width error was caught in 140 cells in band against 108 at full
+// range, and the in-band set was a strict superset.
 func combValuesInBand(seed uint32) func(i int) int32 {
 	base := combValues(seed)
 	return func(i int) int32 { return base(i) >> 6 }
