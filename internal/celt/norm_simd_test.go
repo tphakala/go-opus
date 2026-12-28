@@ -137,31 +137,52 @@ func checkSaturate(t *testing.T, x []int32, n int) {
 	}
 }
 
-// TestSynthesisSaturates runs celtSynthesis on a stereo frame so loud that the inverse MDCT
-// passes +-sigSat, and compares it with the frozen inverse MDCT and saturateGeneric. Only the N
-// samples of the frame are limited: the overlap behind them is not finished yet.
+// TestSynthesisSaturates runs celtSynthesis on 20 ms frames so loud that the inverse MDCT
+// passes +-sigSat, for every pair of stream and output channels (C and CC) and for one long and
+// eight short blocks, and compares it with the frozen inverse MDCT and saturateGeneric. Only the
+// N samples of the frame are limited: the overlap behind them is not finished yet.
 func TestSynthesisSaturates(t *testing.T) {
 	m := &mode48000_960
 	r := rand.New(rand.NewSource(0x40))
-	const N, CC = 960, 2
-	X := fillRandI32(r, CC*N)
+	const N, LM = 960, 3
+	X := fillRandI32(r, 2*N)
 	for i := range X {
 		X[i] >>= 31 - normShift
 	}
-	bandE := edgeFill([]int32{12 << dbShift}, CC*m.nbEBands)
-	outSyn := [][]int32{make([]int32, N+m.overlap), make([]int32, N+m.overlap)}
-	celtSynthesis(m, X, outSyn, bandE, 0, m.nbEBands, CC, CC, 0, 3, 1, 0, &scratch{})
-	freq := make([]int32, N)
-	for c, got := range outSyn {
-		want := make([]int32, N+m.overlap)
-		denormaliseBands(m, X[c*N:], freq, bandE, 0, m.nbEBands, 8, 1, 0)
-		inverseMDCTRef(m, freq, want, 0, 1)
-		if slices.Max(want[:N]) <= sigSat || slices.Min(want[:N]) >= -sigSat || slices.Max(want[N:]) <= sigSat {
-			t.Fatalf("channel %d: the frame does not pass sigSat at both ends and in the overlap", c)
+	bandE := edgeFill([]int32{12 << dbShift}, 2*m.nbEBands)
+	for _, tc := range []struct{ C, CC, isTransient int }{
+		{1, 1, 0}, {2, 2, 0}, {1, 2, 0}, {2, 1, 0},
+		{1, 1, 1}, {2, 2, 1}, {1, 2, 1}, {2, 1, 1},
+	} {
+		outSyn := [][]int32{make([]int32, N+m.overlap), make([]int32, N+m.overlap)}[:tc.CC]
+		celtSynthesis(m, X, outSyn, bandE, 0, m.nbEBands, tc.C, tc.CC, tc.isTransient, LM, 1, 0, &scratch{})
+
+		freq := [][]int32{make([]int32, N), make([]int32, N)}[:tc.C]
+		for c := range freq {
+			denormaliseBands(m, X[c*N:], freq[c], bandE[c*m.nbEBands:], 0, m.nbEBands, 1<<LM, 1, 0)
 		}
-		saturateGeneric(want[:N])
-		if i := firstDiff(got, want); i >= 0 {
-			t.Fatalf("channel %d: out[%d] = %d, want %d", c, i, got[i], want[i])
+		if tc.C > tc.CC {
+			for i := range freq[0] {
+				freq[0][i] = freq[0][i]>>1 + freq[1][i]>>1
+			}
+		}
+		B, shift := 1, 0
+		if tc.isTransient != 0 {
+			B, shift = 1<<LM, LM
+		}
+		for c, got := range outSyn {
+			want := make([]int32, N+m.overlap)
+			for b := range B {
+				inverseMDCTRef(m, freq[min(c, tc.C-1)][b:], want[N/B*b:], shift, B)
+			}
+			last := want[N-N/B : N]
+			if slices.Max(last) <= sigSat || slices.Min(last) >= -sigSat || slices.Max(want[N:]) <= sigSat {
+				t.Fatalf("%+v, channel %d: the last block does not pass sigSat at both ends and in the overlap", tc, c)
+			}
+			saturateGeneric(want[:N])
+			if i := firstDiff(got, want); i >= 0 {
+				t.Fatalf("%+v, channel %d: out[%d] = %d, want %d", tc, c, i, got[i], want[i])
+			}
 		}
 	}
 }
