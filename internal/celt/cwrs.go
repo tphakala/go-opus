@@ -2,7 +2,8 @@
 // 3da9f7a6) for the frozen non-SMALL_FOOTPRINT, non-CUSTOM_MODES, non-ENABLE_QEXT
 // build: the CELT PVQ (pulse vector) codeword decoder. cwrsi turns a codebook
 // index into a vector of signed pulses, and DecodePulses reads that index from
-// the range decoder. The combinatorial U(N,K) table lives in cwrs_tables.go.
+// the range decoder. The combinatorial U(N,K) table lives in cwrs_tables.go; icwrsGo has a
+// copy of it laid out by N.
 //
 // The table macros CELT_PVQ_U / CELT_PVQ_V are functions here (celtPVQU /
 // celtPVQV); pvqURow mirrors the C "row = CELT_PVQ_U_ROW[n]" pointer so the
@@ -173,7 +174,7 @@ func iabs(x int32) int {
 
 // icwrs returns the codebook index of the pulse vector y (length n, sum of
 // absolute values k) with its associated sign bits, the encode inverse of cwrsi.
-// Direct transliteration of the non-SMALL_FOOTPRINT icwrs (cwrs.c:444). Static in
+// It is the non-SMALL_FOOTPRINT icwrs (cwrs.c:444), transliterated in icwrsGeneric. Static in
 // C; exposed here as Icwrs for the differential test. Requires n>=2 and that
 // the table holds U(n,k) and U(n,k+1), as for every band the pulse cache allows. Nothing
 // checks that here: otherwise both forms can read a wrong entry, and past the end of the
@@ -186,8 +187,52 @@ func icwrs(n int, y []int32) uint32 {
 	return icwrsGo(n, y)
 }
 
-// icwrsGo is the transliterated loop of icwrs and the reference of icwrsARMv6.
+// celtPVQUByN holds U(N,K) again, laid out by N: U(n,k) is
+// celtPVQUByN[celtPVQUByNOffset[n]+k], for n from 2 to 176 and every k that celtPVQU can
+// look up. In a row by min(n,k), U(n,k) and U(n,k+1) can be in different rows; here they
+// are neighbours. Both variables are written only during init and read-only thereafter.
+var (
+	celtPVQUByN       []uint32
+	celtPVQUByNOffset [177]int32
+)
+
+func init() {
+	// The last column of row r of celtPVQUData lies just ahead of column r+1 of row r+1.
+	lastCol := func(r int) int {
+		if r == len(celtPVQURowOffset)-1 {
+			return len(celtPVQUData) - 1 - celtPVQURowOffset[r]
+		}
+		return celtPVQURowOffset[r+1] + r - celtPVQURowOffset[r]
+	}
+	for n := 2; n < len(celtPVQUByNOffset); n++ {
+		celtPVQUByNOffset[n] = int32(len(celtPVQUByN))
+		for k := 0; min(n, k) < len(celtPVQURowOffset) && max(n, k) <= lastCol(min(n, k)); k++ {
+			celtPVQUByN = append(celtPVQUByN, celtPVQU(n, k))
+		}
+	}
+}
+
+// icwrsGo is icwrsGeneric on celtPVQUByN, with the sign of each value as a mask instead of
+// a branch.
 func icwrsGo(n int, y []int32) uint32 {
+	y = y[:n:len(y)]
+	v := y[n-1]
+	i := uint32(v) >> 31
+	k := iabs(v)
+	for j := n - 2; j >= 0; j-- {
+		row := celtPVQUByN[celtPVQUByNOffset[n-j]:]
+		i += row[k]
+		v := y[j]
+		s := v >> 31 // -1 for a negative value, otherwise 0
+		k += int((v ^ s) - s)
+		i += row[k+1] & uint32(s)
+	}
+	return i
+}
+
+// icwrsGeneric is the transliterated loop of icwrs (cwrs.c:444), the reference of icwrsGo
+// and icwrsARMv6.
+func icwrsGeneric(n int, y []int32) uint32 {
 	// celt_assert(_n>=2)
 	j := n - 1
 	i := uint32(b2i(y[j] < 0))

@@ -12,15 +12,16 @@ import (
 // The tests in this file run an encoder function with hasEncoderKernels set and cleared
 // and compare what the two leave behind. The Go forms are pinned to libopus by the refc
 // tests on amd64 and arm64. The transient passes, the MDCT fold, the tf kernels, the PVQ
-// search, the band energies and the whitening filter are not here:
+// search, the band energies, the whitening filter and the pulse index are not here:
 // TestTransientPassesMatchRef, TestMDCTMatchesFrozenRef, TestTfL1MatchesRef,
-// TestPvqSearchMatchesGo, TestBandEnergiesMatchRef and TestCeltFir5MatchesRef run their
-// kernels on this target. The tests here change a package variable, so they must not run in
-// parallel with other tests.
+// TestPvqSearchMatchesGo, TestBandEnergiesMatchRef, TestCeltFir5MatchesRef and
+// TestIcwrsMatchesRef run their kernels on this target. The tests here change a package
+// variable, so they must not run in parallel with other tests.
 //
-// The fuzz targets at the end compare the same way and run in the test-armv6 CI job. They
+// The fuzz targets at the end run in the test-armv6 CI job. They compare the same way, except
+// FuzzIcwrsKernel, which takes the C loop as reference (checkIcwrs in cwrs_test.go). They
 // build only operands within the contracts of the kernels (band_kernels_arm.go,
-// frame_kernels_arm.go), so a failure is a difference between a kernel and its Go form.
+// frame_kernels_arm.go), so a failure is a difference between a kernel and its reference.
 // Go does not instrument 32-bit ARM, so they run without coverage guidance.
 
 // onAndOff runs f with the kernels on and off and returns both results.
@@ -33,13 +34,6 @@ func onAndOff[T any](t *testing.T, f func() T) (kernel, scalar T) {
 	kernel = f()
 	hasEncoderKernels = false
 	return kernel, f()
-}
-
-// pvqShapes are some of the band sizes of the encoder, from the smallest to the largest,
-// with the largest K it uses with each.
-var pvqShapes = []struct{ N, K int }{
-	{2, 128}, {3, 128}, {4, 128}, {6, 88}, {8, 36}, {9, 26}, {11, 18}, {12, 16},
-	{16, 12}, {24, 9}, {32, 7}, {48, 6}, {96, 5}, {176, 4},
 }
 
 // checkStereoItheta takes the two halves of x as the two operands.
@@ -109,34 +103,6 @@ func TestExpRotationKernelMatchesGo(t *testing.T) {
 			fillPvqBand(r, src, norm)
 		}
 		checkExpRotation(t, src, dir, stride, k, spread)
-	}
-}
-
-func checkIcwrs(t *testing.T, y []int32) {
-	t.Helper()
-	got, want := onAndOff(t, func() uint32 { return icwrs(len(y), y) })
-	if got != want {
-		t.Fatalf("N=%d %v: kernel %d, Go %d", len(y), y, got, want)
-	}
-}
-
-func TestIcwrsKernelMatchesGo(t *testing.T) {
-	r := rand.New(rand.NewSource(0x34))
-	for _, sh := range pvqShapes {
-		for k := 1; k <= sh.K; k++ {
-			for range 100 {
-				y := make([]int32, sh.N)
-				for range k {
-					j := r.Intn(sh.N)
-					if y[j] < 0 || (y[j] == 0 && r.Intn(2) == 0) {
-						y[j]--
-					} else {
-						y[j]++
-					}
-				}
-				checkIcwrs(t, y)
-			}
-		}
 	}
 }
 
