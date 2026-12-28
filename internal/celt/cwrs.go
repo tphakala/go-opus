@@ -177,7 +177,8 @@ func iabs(x int32) int {
 // It is the non-SMALL_FOOTPRINT icwrs (cwrs.c:444), transliterated in icwrsGeneric.
 // Static in C; exposed here as Icwrs for the differential test. Requires n>=2 and that
 // the table holds U(n,k) and U(n,k+1), as for every band the pulse cache allows. Nothing
-// checks that here: otherwise icwrsGo panics, and icwrsARMv6 reads a wrong entry.
+// checks that here: for n = 1 icwrsGo returns the sign bit, and past the table it panics
+// where icwrsARMv6 reads whatever lies there.
 func icwrs(n int, y []int32) uint32 {
 	if hasEncoderKernels && n >= 2 {
 		observeEncoderKernelDispatch(kernelIcwrs)
