@@ -314,20 +314,43 @@ func deemphasisStereoSimple(in [][]int32, pcm []int16, N int, coef0 int16, mem *
 	mem[1] = m1
 }
 
+// deemphasisMono is the mono counterpart of deemphasisStereoSimple, which C does not have:
+// the general loop for one channel without its strided stores. pcm is bounded by len for
+// the reason given there.
+func deemphasisMono(in []int32, pcm []int16, N int, coef0 int16, mem *[2]int32) {
+	x := in[:N]
+	y := pcm[:len(x):len(pcm)]
+	m := mem[0]
+	for j, v := range x {
+		tmp := fixedmath.SATURATE(v+m, sigSat) // VERY_SMALL == 0
+		m = fixedmath.MULT16_32_Q15(coef0, tmp)
+		y[j] = sig2word16(tmp)
+	}
+	mem[0] = m
+}
+
 // deemphasis is celt_decoder.c:318 for the frozen config (non-CUSTOM_MODES so
 // coef[1] is unused, non-RES24 so opus_res is int16). It runs the preemphasis
 // inverse (a 1-tap IIR) over each channel of out_syn, optional integer
 // downsampling, and writes interleaved int16 PCM. mem carries preemph_memD.
-// Stereo with downsample 1 and no accumulation dispatches to
-// deemphasisStereoSimple; the loop below handles mono, accum (hybrid) and
-// downsampling.
+// With downsample 1 and no accumulation, mono and stereo have a loop of their own;
+// deemphasisGeneric handles accum (hybrid) and downsampling.
 func deemphasis(outSyn [][]int32, pcm []int16, N, C, downsample int, coef [4]int16, mem *[2]int32, accum int, sc *scratch) {
 	// Short version for the common case (celt_decoder.c:327-334).
-	if downsample == 1 && C == 2 && accum == 0 {
+	switch {
+	case downsample == 1 && C == 2 && accum == 0:
 		deemphasisStereoSimple(outSyn, pcm, N, coef[0], mem)
-		return
+	case downsample == 1 && C == 1 && accum == 0:
+		deemphasisMono(outSyn[0], pcm, N, coef[0], mem)
+	default:
+		deemphasisGeneric(outSyn, pcm, N, C, downsample, coef[0], mem, accum, sc)
 	}
-	coef0 := coef[0]
+}
+
+// deemphasisGeneric is the general loop of deemphasis (celt_decoder.c:335). Its loop for
+// downsample 1 without accum no longer runs in the decoder: it is the reference of
+// deemphasisMono and deemphasisStereoSimple.
+func deemphasisGeneric(outSyn [][]int32, pcm []int16, N, C, downsample int, coef0 int16, mem *[2]int32, accum int, sc *scratch) {
 	Nd := N / downsample
 	// dScratch is C's VARDECL(celt_sig, scratch) (celt_decoder.c:335), pooled here.
 	// Each channel writes dScratch[0:N] in full before the downsampling read, so the

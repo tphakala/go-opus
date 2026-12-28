@@ -94,15 +94,18 @@ func ecTell(nbitsTotal int, rng uint32) int {
 	return nbitsTotal - ecIlog(rng)
 }
 
+// tellFracCorrection is the correction table of ec_tell_frac. A local array would be copied
+// to the stack on every call.
+var tellFracCorrection = [8]uint32{
+	35733, 38967, 42495, 46340,
+	50535, 55109, 60097, 65535,
+}
+
 // ecTellFrac returns the number of bits used so far scaled by 2**BITRES
 // (ec_tell_frac). This is the faster ec_tell_frac() that takes advantage of the
 // low (1/8 bit) resolution to use just a linear function followed by a lookup to
 // determine the exact transition thresholds.
 func ecTellFrac(nbitsTotal int, rng uint32) uint32 {
-	correction := [8]uint32{
-		35733, 38967, 42495, 46340,
-		50535, 55109, 60097, 65535,
-	}
 	var nbits uint32
 	var r uint32
 	var l int
@@ -111,7 +114,7 @@ func ecTellFrac(nbitsTotal int, rng uint32) uint32 {
 	l = ecIlog(rng)
 	r = rng >> (l - 16)
 	b = (r >> 12) - 8
-	if r > correction[b] {
+	if r > tellFracCorrection[b&7] { // r has 16 bits, so b is 0..7; the mask drops the bounds check
 		b++
 	}
 	l = (l << 3) + int(b)
