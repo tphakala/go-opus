@@ -576,10 +576,13 @@ func interleaveHadamard(X []int32, N0, stride, hadamard int, sc *scratch) {
 // haar1 (the CELT Hadamard/Haar step, bands.c:623) lives in haar1_simd.go
 // (library-backed) with its scalar reference haar1Generic in haar1_ref.go.
 
+// exp2Table8 is exp2_table8 of compute_qn (bands.c:640). A local array would be copied to
+// the stack on every call.
+var exp2Table8 = [8]int16{16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048}
+
 // computeQn is compute_qn (bands.c:638): pick the resolution qn for the split
 // angle theta.
 func computeQn(N, b, offset, pulseCap, stereo int) int {
-	exp2Table8 := [8]int16{16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048}
 	var qn, qb int
 	N2 := 2*N - 1
 	if stereo != 0 && N == 2 {
@@ -899,8 +902,8 @@ func quantPartition(ctx *bandCtx, X []int32, N, b, B int, lowband []int32, LM in
 	dec := ctx.dec
 
 	// If we need 1.5 more bit than we can produce, split the band in two.
-	cache := m.cache.bits[int(m.cache.index[(LM+1)*m.nbEBands+i]):]
-	if LM != -1 && b > int(cache[cache[0]])+12 && N > 2 {
+	// split is the limit of the C, cache[cache[0]]+12 (see buildPulseRows).
+	if LM != -1 && b > m.cache.rows[(LM+1)*m.nbEBands+i].split && N > 2 {
 		var mbits, sbits, delta int
 		var itheta int
 		var qalloc int

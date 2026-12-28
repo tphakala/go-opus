@@ -144,8 +144,11 @@ func TestRateCacheHelpers(t *testing.T) {
 			t.Fatalf("GetPulses(%d) = %d, want %d", i, got, want)
 		}
 	}
-	for LM := 0; LM <= 3; LM++ {
+	for LM := -1; LM <= 3; LM++ {
 		for band := 0; band < nb; band++ {
+			if LM < 0 && band < 8 {
+				continue // half of a one-bin band: no cache row
+			}
 			for bits := 0; bits <= 512; bits++ {
 				q := celt.Bits2Pulses(band, LM, bits)
 				if cq := cBits2Pulses(band, LM, bits); q != cq {

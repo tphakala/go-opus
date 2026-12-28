@@ -29,6 +29,8 @@
 package celt
 
 import (
+	"slices"
+
 	"github.com/tphakala/go-opus/internal/fixedmath"
 	"github.com/tphakala/go-opus/internal/rangecoding"
 )
@@ -60,9 +62,42 @@ func getPulses(i int) int {
 	return (8 + (i & 7)) << ((i >> 3) - 1)
 }
 
-// bits2pulses mirrors bits2pulses (rate.h:53): binary-search the prebuilt pulse
-// cache for the pulse count whose bit cost is closest to `bits`.
+func init() {
+	mode48000_960.buildPulseRows()
+}
+
+// buildPulseRows fills the rows of the pulse cache. pulses[b] is bits2pulsesGeneric for a
+// budget of b+1. No cache entry exceeds 255, so a larger budget gives the count of the last
+// column, and one below 1 the count of the first.
+func (m *celtMode) buildPulseRows() {
+	c := &m.cache
+	c.rows = make([]*pulseRow, len(c.index))
+	for i, off := range c.index {
+		if off < 0 {
+			continue // half of a one-bin band: it has no row
+		}
+		if j := slices.Index(c.index[:i], off); j >= 0 {
+			c.rows[i] = c.rows[j]
+			continue
+		}
+		cache := c.bits[off:]
+		row := &pulseRow{split: int(cache[cache[0]]) + 12}
+		for b := range row.pulses {
+			row.pulses[b] = uint8(bits2pulsesGeneric(m, i%m.nbEBands, i/m.nbEBands-1, b+1))
+		}
+		c.rows[i] = row
+	}
+}
+
+// bits2pulses is bits2pulsesGeneric read from the rows of buildPulseRows.
 func bits2pulses(m *celtMode, band, LM, bits int) int {
+	return int(m.cache.rows[(LM+1)*m.nbEBands+band].pulses[uint8(min(max(bits-1, 0), 255))])
+}
+
+// bits2pulsesGeneric mirrors bits2pulses (rate.h:53): binary-search the prebuilt pulse
+// cache for the pulse count whose bit cost is closest to `bits`. buildPulseRows fills
+// the rows of bits2pulses with it, and it is their reference.
+func bits2pulsesGeneric(m *celtMode, band, LM, bits int) int {
 	var i int
 	var lo, hi int
 	var cache []byte

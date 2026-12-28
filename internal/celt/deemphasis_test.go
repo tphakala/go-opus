@@ -3,8 +3,11 @@ package celt
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/tphakala/go-opus/internal/opustest"
 )
 
 // deemphInput fills n samples of one input class. Channels are drawn from the
@@ -34,79 +37,65 @@ func deemphSample(r *rand.Rand, class string, i int) int32 {
 	}
 }
 
-// TestDeemphasisStereoMatchesPerChannel checks that the stereo dispatch of
-// deemphasis (downsample 1, accum 0) equals two mono calls, which take the
-// general per-channel loop, in PCM and in the carried filter memory.
-func TestDeemphasisStereoMatchesPerChannel(t *testing.T) {
+// TestDeemphasisMatchesGeneric checks that the mono and stereo loops of deemphasis
+// (downsample 1, accum 0) equal the general loop, in PCM and in the carried filter memory.
+// Every class but "small" reaches the clamp.
+func TestDeemphasisMatchesGeneric(t *testing.T) {
 	classes := []string{"random-int32", "within-sigsat", "small", "near-sigsat", "int32-extremes"}
 	coef := mode48000_960.preemph
 	const frames = 4
 	const sentinel = int16(0x5a5a)
-	for _, n := range []int{120, 240, 480, 960} {
-		for _, class := range classes {
-			r := rand.New(rand.NewPCG(uint64(n), 105))
-			var mem, wantMem [2]int32
-			for c := range mem {
-				mem[c] = deemphSample(r, class, c)
-				wantMem[c] = mem[c]
-			}
-			for f := range frames {
-				in := [][]int32{deemphInput(r, class, n), deemphInput(r, class, n)}
-				got := make([]int16, 2*n+8)
-				want := make([]int16, 2*n+8)
-				for i := range got {
-					got[i], want[i] = sentinel, sentinel
+	for _, C := range []int{1, 2} {
+		for _, n := range []int{120, 240, 480, 960} {
+			for _, class := range classes {
+				r := rand.New(rand.NewPCG(uint64(n), 105))
+				var mem [2]int32
+				for c := range mem {
+					mem[c] = deemphSample(r, class, c)
 				}
-				for c := 0; c < 2; c++ {
-					mono := make([]int16, n)
-					mc := [2]int32{wantMem[c]}
-					deemphasis(in[c:c+1], mono, n, 1, 1, coef, &mc, 0, new(scratch))
-					for j, v := range mono {
-						want[2*j+c] = v
+				wantMem := mem
+				for f := range frames {
+					in := [][]int32{deemphInput(r, class, n), deemphInput(r, class, n)}[:C]
+					got := make([]int16, C*n+8)
+					for i := range got {
+						got[i] = sentinel
 					}
-					wantMem[c] = mc[0]
-				}
-				deemphasis(in, got, n, 2, 1, coef, &mem, 0, new(scratch))
-				for i := range got {
-					if got[i] != want[i] {
-						t.Fatalf("N=%d class=%s frame=%d: pcm[%d] = %d, want %d", n, class, f, i, got[i], want[i])
+					want := slices.Clone(got)
+					deemphasisGeneric(in, want, n, C, 1, coef[0], &wantMem, 0, new(scratch))
+					deemphasis(in, got, n, C, 1, coef, &mem, 0, new(scratch))
+					for i := range got {
+						if got[i] != want[i] {
+							t.Fatalf("C=%d N=%d class=%s frame=%d: pcm[%d] = %d, want %d", C, n, class, f, i, got[i], want[i])
+						}
 					}
-				}
-				if mem != wantMem {
-					t.Fatalf("N=%d class=%s frame=%d: mem = %v, want %v", n, class, f, mem, wantMem)
+					if mem != wantMem {
+						t.Fatalf("C=%d N=%d class=%s frame=%d: mem = %v, want %v", C, n, class, f, mem, wantMem)
+					}
 				}
 			}
 		}
 	}
 }
 
-// TestDeemphasisStereoShortPCMPanics checks that the stereo path bounds its
-// output by len(pcm), not cap(pcm): a pcm one sample short must panic like the
-// general loop's strided stores without writing into the spare capacity, and an
-// exact fit must not panic or write past its length. The input and the sentinel
-// are nonzero, so any stray store changes a spare element.
-func TestDeemphasisStereoShortPCMPanics(t *testing.T) {
-	const n, sentinel = 120, int16(0x5a5a)
+// TestDeemphasisShortSlicePanics checks that the mono and stereo loops bound their output
+// by len(pcm), not cap(pcm): a pcm one sample short must panic like the general loop's
+// strided stores without writing into the spare capacity, and an exact fit must not panic
+// or write past its length. The input and the sentinel are nonzero, so any stray store
+// changes a spare element. The mono loop bounds its input by len as well.
+func TestDeemphasisShortSlicePanics(t *testing.T) {
+	const n = 120
 	r := rand.New(rand.NewPCG(1, 105))
 	in := [][]int32{deemphInput(r, "within-sigsat", n), deemphInput(r, "within-sigsat", n)}
-	backing := make([]int16, 2*n+8)
-	for _, l := range []int{2*n - 1, 2 * n} {
-		wantPanic := l < 2*n
-		for i := range backing {
-			backing[i] = sentinel
-		}
-		var mem [2]int32
-		panicked := panics(func() { deemphasis(in, backing[:l], n, 2, 1, mode48000_960.preemph, &mem, 0, new(scratch)) })
-		if panicked != wantPanic {
-			t.Errorf("len(pcm)=%d cap=%d: panic=%v, want %v", l, cap(backing), panicked, wantPanic)
-		}
-		for i := l; i < len(backing); i++ {
-			if backing[i] != sentinel {
-				t.Errorf("len(pcm)=%d: spare pcm[%d] written (%d)", l, i, backing[i])
-				break
-			}
-		}
+	for C := 1; C <= 2; C++ {
+		opustest.ProbeShort(t, "deemphasis C="+strconv.Itoa(C), C*n, C*n-1, int16(0x5a5a), func(s []int16, _ int) {
+			var mem [2]int32
+			deemphasis(in[:C], s, n, C, 1, mode48000_960.preemph, &mem, 0, new(scratch))
+		})
 	}
+	opustest.ProbeShort(t, "deemphasisMono input", n, n-1, int32(1), func(s []int32, _ int) {
+		var mem [2]int32
+		deemphasisMono(s, make([]int16, n), n, mode48000_960.preemph[0], &mem)
+	})
 }
 
 func BenchmarkDeemphasisStereo(b *testing.B) {

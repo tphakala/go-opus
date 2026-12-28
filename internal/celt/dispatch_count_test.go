@@ -389,10 +389,10 @@ func TestMDCTRotationDispatchObserved(t *testing.T) {
 // TestEncoderKernelDispatchObserved checks that each encoder kernel runs once per call where
 // simd reports a CPU that has it, and never elsewhere, with SIMD_DISABLE=all, or for a shape
 // its dispatcher has to keep from it. These are left out: the Go path panics on
-// icwrs with n = 1, on computeBandEnergies with an end above nbEBands and on the fold with
-// an overlap up to N2 that is not a multiple of 4, it does not return from expRotation with
-// a stride of 0, and no FFT table has an odd N2 for the fold. The expected counts come from
-// simd's CPU flags; TestSIMDFallbackForced checks that SIMD_DISABLE=all clears them.
+// computeBandEnergies with an end above nbEBands and on the fold with an overlap up to N2
+// that is not a multiple of 4, it does not return from expRotation with a stride of 0, and
+// no FFT table has an odd N2 for the fold. The expected counts come from simd's CPU flags;
+// TestSIMDFallbackForced checks that SIMD_DISABLE=all clears them.
 func TestEncoderKernelDispatchObserved(t *testing.T) {
 	const N = 16
 	m := &mode48000_960
@@ -432,6 +432,7 @@ func TestEncoderKernelDispatchObserved(t *testing.T) {
 		{"rotation, stride 3", func() { expRotation(band(15), 15, 1, 3, 2, spreadNormal) }, nil},
 		{"rotation, stride above the length", func() { expRotation(band(8), 8, 1, 16, 1, spreadNormal) }, nil},
 		{"pulse index", func() { icwrs(4, []int32{1, 0, -1, 0}) }, counts{kernelIcwrs: 1}},
+		{"pulse index, one value", func() { icwrs(1, []int32{-1}) }, nil},
 		{"whitening filter", func() { celtFir5(make([]int16, 32), make([]int16, 5), 32) }, counts{kernelCeltFir5: 1}},
 		{"whitening filter, odd length", func() { celtFir5(make([]int16, 32), make([]int16, 5), 31) }, nil},
 		{"whitening filter, empty", func() { celtFir5(nil, make([]int16, 5), 0) }, nil},

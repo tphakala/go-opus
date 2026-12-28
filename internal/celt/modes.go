@@ -70,6 +70,17 @@ type pulseCache struct {
 	index []int16
 	bits  []byte
 	caps  []byte
+	// rows is the table form of the cache, indexed like index: entries with the same offset
+	// share a row, and those without one (offset below 0) are nil. Written only during init
+	// and read-only thereafter. See buildPulseRows in rate.go.
+	rows []*pulseRow
+}
+
+// pulseRow is one row of the pulse cache as quantPartition reads it: the budget above which
+// a band is split, and the result of bits2pulses for budgets of 1 to 256.
+type pulseRow struct {
+	split  int
+	pulses [256]uint8
 }
 
 // celtMode mirrors celt/modes.h OpusCustomMode (typedef CELTMode) for the
